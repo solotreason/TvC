@@ -1,5 +1,5 @@
 # TvC - Timecard Viewer 🕒📋🌴
-**Version 2.5.3 (Build 2026112601)**
+**Version 2.5.4 (Build 2026120201)**
 
 A fast, private, personal web dashboard and standalone Android application for tracking and auditing timecards, punch modifications, audit histories, and leave entitlements. Built with Python, FastAPI, SQLite, MongoDB Atlas cloud vault, Tailwind CSS, and Playwright for automated background sync.
 
@@ -64,26 +64,32 @@ Open **[http://localhost:8000](http://localhost:8000)** in your browser.
 - **Sync All Weeks**: Initial login automatically syncs your full multi-week history and leave bank.
 - **Current Week Sync**: Click **"Sync"** in the header to quickly refresh only the current pending week.
 
-### 3. Standalone Android App, SHA-256 Verified Auto-OTA & 1-Tap Native APK Updates 📱
+### 3. Standalone Android App, Zero-Binary Git & SHA-256 GitHub Releases Pipeline 📱
 - **100% Standalone On-Phone Operation**: Runs natively without a background server (`com.timecard.tracker`).
-- **SHA-256 Verified OTA + 1-Tap Native APK Self-Updater**:
-  - **Web UI & Parser Updates (`ota_bundle.zip`)**: Automatically download from GitHub (`raw.githubusercontent.com`, GitHub Releases `releases/latest/download/...`, and `jsDelivr` CDN failover), verify cryptographic **SHA-256 (`ota_sha256`)** & ZipSlip/size bounds before extraction, and apply silently without triggering APK reinstall prompts.
+- **Zero-Binary Git + Atomic GitHub Releases Architecture**:
+  - Binary build outputs (`Timecard-Tracker.apk` and `static/ota_bundle.zip`) are **not** committed to Git (`*.apk` and `static/*.zip` are gitignored), keeping the repository fast and bloat-free forever.
+  - Updaters query `https://github.com/<repo>/releases/latest/download/version.json` **first** (with `raw.githubusercontent.com` and `jsDelivr` fallbacks) so the manifest and binary SHA-256 digests are always served atomically together.
+  - **Web UI & Parser Updates (`ota_bundle.zip`)**: Download from GitHub Releases (`releases/latest/download/ota_bundle.zip`), verify cryptographic **SHA-256 (`ota_sha256`)** & ZipSlip/size bounds before extraction, and apply silently without triggering APK reinstall prompts.
   - **Native Android Updates (`Timecard-Tracker.apk`)**: Whenever background sync or native Java code is updated (`--build-apk`), the app displays a single **1-Tap "Install APK Update"** prompt, verifies **SHA-256 (`apk_sha256`)** on the downloaded APK (deleting any corrupted/tampered file immediately on mismatch), and launches Android's `PackageInstaller`.
-  - **Automated GitHub Releases (`.github/workflows/release.yml`)**: Pushing an updated `version.json` to `main` automatically publishes/updates the `latest` GitHub Release (`v<version>-<build>`) with `ota_bundle.zip` and `Timecard-Tracker.apk` attached.
-- **Package Web-Only OTA Update (Preserves Native APK Build)**:
+  - **Automated CI Build, Signing & Release Workflow (`.github/workflows/release.yml`)**: Pushing an updated `version.json` to `main` runs `python -m unittest discover tests -v` as a pre-release quality gate, compiles & signs `Timecard-Tracker.apk` with your `ANDROID_KEYSTORE_BASE64` secret (or carries forward the prior release APK in ~1s on web-only OTA updates), packages `ota_bundle.zip`, computes exact SHA-256 digests, and publishes `version.json`, `ota_bundle.zip`, and `Timecard-Tracker.apk` atomically to the `latest` GitHub Release (`v<version>-<build>`).
+- **One-Time GitHub Actions Signing Secret Setup (`ANDROID_KEYSTORE_BASE64`)**:
+  ```powershell
+  python run.py --export-keystore
+  ```
+  Encodes `~/.android/debug.keystore` as single-line Base64 and copies it to your clipboard. Add it once under **GitHub → Settings → Secrets and variables → Actions → `ANDROID_KEYSTORE_BASE64`** so CI-built APKs match your phone's installed signing key.
+- **Prepare Web-Only OTA Update (Preserves Native APK Build)**:
   ```powershell
   python run.py --pack-ota --notes "UI & parser improvements"
   ```
-- **Build & Package Both OTA Bundle and Standalone Native APK**:
+- **Prepare Full OTA + Native APK Release (Verifies Local Gradle Compile)**:
   ```powershell
-  python run.py --pack-ota --build-apk --ver 2.5.3 --notes "Native + web update"
+  python run.py --pack-ota --build-apk --ver 2.5.4 --notes "Native + web update"
   ```
-- **Push Live Update to GitHub & Purge CDN Cache**:
+- **Publish Live Release via GitHub Actions**:
   ```powershell
   git add .
   git commit -m "Release update"
   git push origin main
-  python run.py --purge-cdn
   ```
 
 ### 4. Run Automated Tests

@@ -2,7 +2,30 @@
 
 ## Status & Phases
 
-### Current Sprint: Single Consolidated Notifications, SHA-256 OTA/APK Verification & Full Codebase Audit (v2.5.3)
+### Completed Sprint: GitHub Releases Pipeline & Zero-Binary Git Architecture (v2.5.4)
+
+- [x] 1. **Untrack Binary Artifacts from Git (`.gitignore` + `git rm --cached`)**:
+  - Untrack `Timecard-Tracker.apk` and `static/ota_bundle.zip` (`git rm --cached`) without rewriting past history, and ignore `*.apk` and `static/*.zip` in `.gitignore`.
+
+- [x] 2. **Prioritize `releases/latest/download` in App & Backend Updaters (`MainActivity.java`, `backend/app.py`, `static/android_bridge.js`, `static/app.js`)**:
+  - Query `https://github.com/<repo>/releases/latest/download/version.json` **first** (so the manifest and binary SHA-256 digests are published atomically together), with `raw.githubusercontent.com` as fallback.
+  - Default `ota_bundle_url` to `https://github.com/<repo>/releases/latest/download/ota_bundle.zip` and `apk_url` to `https://github.com/<repo>/releases/latest/download/Timecard-Tracker.apk`.
+
+- [x] 3. **Upgrade `run.py` Release Bumper & Keystore Helper (`run.py`, `README.md`)**:
+  - Keep `python run.py --pack-ota` as the explicit release trigger (updates `version.json` `build` for web-only OTA while preserving `apk_build`, or updates both `build` and `apk_build` + Java/Gradle version codes when `--build-apk` is passed).
+  - Add `python run.py --export-keystore` to print/save the exact Base64 string of your local `~/.android/debug.keystore` for pasting once into GitHub Secrets (`ANDROID_KEYSTORE_BASE64`).
+
+- [x] 4. **Automated CI Build, Signing & GitHub Release Workflow (`.github/workflows/release.yml`)**:
+  - Trigger on pushes to `main` touching `version.json` (plus `workflow_dispatch`).
+  - Run `python -m unittest discover tests -v` as a pre-release gate.
+  - Package `ota_bundle.zip` from `static/` and compute `ota_sha256`.
+  - Smart APK build: when `apk_build == build` (or no prior release APK exists), decode `ANDROID_KEYSTORE_BASE64` into `~/.android/debug.keystore` and compile `Timecard-Tracker.apk` with Gradle so it matches your phone's installed signing key; on web-only OTA updates (`apk_build < build`), carry forward `Timecard-Tracker.apk` from the previous GitHub Release in ~1s without running Gradle.
+  - Generate the release `version.json` with exact `ota_sha256` and `apk_sha256` digests and publish `version.json`, `ota_bundle.zip`, and `Timecard-Tracker.apk` atomically to the `latest` GitHub Release.
+
+- [x] 5. **Verify Tests, Build v2.5.4 & Provide `ANDROID_KEYSTORE_BASE64` Setup**:
+  - Update unit tests in `tests/test_features.py` and `tests/test_api.py` for the GitHub Releases URL priority and workflow contracts, run full test suite + local APK build check, and walk through setting `ANDROID_KEYSTORE_BASE64` before pushing.
+
+### Completed Sprint: Single Consolidated Notifications, SHA-256 OTA/APK Verification & Full Codebase Audit (v2.5.3)
 
 - [x] 1. **Single Consolidated Notification Guarantee (`PortalHelper.java`, `TimecardSyncJobService.java`, `static/app.js`, `static/android_bridge.js`)**:
   - Made Android native (`AndroidNative.showTimecardNotificationForShift`) and web browser (`new Notification`) dispatch strictly mutually exclusive in `dispatchSystemNotification`.

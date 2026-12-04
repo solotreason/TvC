@@ -355,6 +355,71 @@ class TestNewFeatures(unittest.TestCase):
         self.assertIn("absorbBackgroundNotifiedStateFromStore", app_js_src)
         self.assertIn("getStoreSnapshot", bridge_src)
 
+    def test_github_releases_primary_updater_urls_contracts(self):
+        root_dir = os.path.dirname(os.path.dirname(__file__))
+        main_activity_path = os.path.join(
+            root_dir, "android", "app", "src", "main", "java", "com", "timecard", "tracker", "MainActivity.java"
+        )
+        backend_app_path = os.path.join(root_dir, "backend", "app.py")
+        bridge_path = os.path.join(root_dir, "static", "android_bridge.js")
+        app_js_path = os.path.join(root_dir, "static", "app.js")
+
+        with open(main_activity_path, "r", encoding="utf-8") as f:
+            main_src = f.read()
+        with open(backend_app_path, "r", encoding="utf-8") as f:
+            backend_src = f.read()
+        with open(bridge_path, "r", encoding="utf-8") as f:
+            bridge_src = f.read()
+        with open(app_js_path, "r", encoding="utf-8") as f:
+            app_js_src = f.read()
+
+        # 1. MainActivity.java: releases/latest/download must be primary for version.json, ota_bundle.zip, and Timecard-Tracker.apk
+        self.assertIn('"/releases/latest/download/version.json?t=" + nowTs', main_src)
+        self.assertIn('"/releases/latest/download/version.json?t=" + ts', main_src)
+        self.assertIn('"/releases/latest/download/ota_bundle.zip"', main_src)
+        self.assertIn('"/releases/latest/download/ota_bundle.zip?t=" + remoteBuild', main_src)
+        self.assertIn('"/releases/latest/download/Timecard-Tracker.apk"', main_src)
+        self.assertIn('"/releases/latest/download/Timecard-Tracker.apk?t=" + ts', main_src)
+
+        # Verify candidateVersionUrls, candidateBundleUrls, versionUrls, and candidateApkUrls put releases/latest/download ahead of raw.githubusercontent.com
+        ota_check_section = main_src.split("performOtaCheckAndDownload", 1)[1].split("downloadAndInstallApk", 1)[0]
+        self.assertLess(
+            ota_check_section.index("/releases/latest/download/version.json?t="),
+            ota_check_section.index("raw.githubusercontent.com/\" + repo + \"/main/version.json"),
+        )
+        self.assertLess(
+            ota_check_section.index("/releases/latest/download/ota_bundle.zip?t="),
+            ota_check_section.index("raw.githubusercontent.com/\" + repo + \"/main/static/ota_bundle.zip"),
+        )
+
+        apk_dl_section = main_src.split("private void downloadAndInstallApk", 1)[1]
+        self.assertLess(
+            apk_dl_section.index("/releases/latest/download/version.json?t="),
+            apk_dl_section.index("raw.githubusercontent.com/\" + repo + \"/main/version.json"),
+        )
+        self.assertLess(
+            apk_dl_section.index("/releases/latest/download/Timecard-Tracker.apk?t="),
+            apk_dl_section.index("raw.githubusercontent.com/\" + repo + \"/main/Timecard-Tracker.apk"),
+        )
+
+        # 2. backend/app.py: releases/latest/download/version.json is first in candidate_urls & allowlist permits github.com + objects.githubusercontent.com
+        self.assertIn('"github.com"', backend_src)
+        self.assertIn('"objects.githubusercontent.com"', backend_src)
+        self.assertIn("/releases/latest/download/version.json?t=", backend_src)
+        self.assertIn("/releases/latest/download/ota_bundle.zip", backend_src)
+        self.assertIn("/releases/latest/download/Timecard-Tracker.apk", backend_src)
+        check_ota_section = backend_src.split("def check_ota_updates", 1)[1]
+        self.assertLess(
+            check_ota_section.index("/releases/latest/download/version.json?t="),
+            check_ota_section.index("raw.githubusercontent.com/{repo}/main/version.json"),
+        )
+
+        # 3. static/android_bridge.js & static/app.js: fallback apk_url points to GitHub Releases, never raw.githubusercontent.com
+        self.assertIn("releases/latest/download/Timecard-Tracker.apk", bridge_src)
+        self.assertNotIn("raw.githubusercontent.com", bridge_src)
+        self.assertIn("https://github.com/solotreason/TvC/releases/latest/download/Timecard-Tracker.apk", app_js_src)
+        self.assertNotIn("raw.githubusercontent.com/solotreason/TvC/main/Timecard-Tracker.apk", app_js_src)
+
     def test_html_snapshot_stress_pipeline_all_alert_rules(self):
         from backend.parser import parse_timecard_html
         from backend.database import (

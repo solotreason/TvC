@@ -69,8 +69,8 @@ public class MainActivity extends Activity {
     private static final String OTA_VERSION_FILENAME = "ota_version.json";
     private static final String PREFS_NAME = "tvc_prefs";
     private static final String PREF_KEY_GITHUB_REPO = "github_repo";
-    private static final long APP_BASE_BUILD = 2026112601L;
-    private static final String APP_BASE_VERSION = "2.5.3";
+    private static final long APP_BASE_BUILD = 2026120201L;
+    private static final String APP_BASE_VERSION = "2.5.4";
 
     private static final int MAX_ZIP_ENTRIES = 256;
     private static final long MAX_ZIP_TOTAL_BYTES = 50L * 1024L * 1024L;
@@ -550,7 +550,7 @@ public class MainActivity extends Activity {
 
     private JSONObject getCurrentOtaInfo() {
         String repo = getActiveGitHubRepo();
-        String defaultApkUrl = "https://raw.githubusercontent.com/" + repo + "/main/Timecard-Tracker.apk";
+        String defaultApkUrl = "https://github.com/" + repo + "/releases/latest/download/Timecard-Tracker.apk";
         try {
             File f = new File(getFilesDir(), OTA_VERSION_FILENAME);
             if (f.exists()) {
@@ -561,7 +561,8 @@ public class MainActivity extends Activity {
                     info.put("apk_version", APP_BASE_VERSION);
                     long remoteApkBuild = info.optLong("remote_apk_build", 0L);
                     info.put("apk_update_available", remoteApkBuild > APP_BASE_BUILD);
-                    if (!info.has("apk_url")) {
+                    String existingApkUrl = info.optString("apk_url", "").trim();
+                    if (existingApkUrl.isEmpty() || existingApkUrl.contains("raw.githubusercontent.com/")) {
                         info.put("apk_url", defaultApkUrl);
                     }
                     return info;
@@ -734,8 +735,8 @@ public class MainActivity extends Activity {
                 String repo = getActiveGitHubRepo();
                 long nowTs = System.currentTimeMillis();
                 String[] candidateVersionUrls = uniqueNonEmptyUrls(
+                        "https://github.com/" + repo + "/releases/latest/download/version.json?t=" + nowTs,
                         "https://raw.githubusercontent.com/" + repo + "/main/version.json?t=" + nowTs,
-                        "https://github.com/" + repo + "/releases/latest/download/version.json",
                         "https://cdn.jsdelivr.net/gh/" + repo + "@main/version.json?t=" + nowTs
                 );
 
@@ -759,8 +760,12 @@ public class MainActivity extends Activity {
                 long remoteBuild = remote.optLong("build", 0L);
                 long remoteApkBuild = remote.optLong("apk_build", 0L);
                 String releaseNotes = remote.optString("release_notes", "Performance improvements.");
-                String bundleUrl = remote.optString("ota_bundle_url", "https://raw.githubusercontent.com/" + repo + "/main/static/ota_bundle.zip");
-                String apkUrl = remote.optString("apk_url", "https://raw.githubusercontent.com/" + repo + "/main/Timecard-Tracker.apk");
+                String defaultBundleUrl = "https://github.com/" + repo + "/releases/latest/download/ota_bundle.zip";
+                String defaultApkUrl = "https://github.com/" + repo + "/releases/latest/download/Timecard-Tracker.apk";
+                String rawBundleUrl = remote.optString("ota_bundle_url", defaultBundleUrl).trim();
+                String bundleUrl = rawBundleUrl.toLowerCase(Locale.ROOT).startsWith("https://") ? rawBundleUrl : defaultBundleUrl;
+                String rawApkUrl = remote.optString("apk_url", defaultApkUrl).trim();
+                String apkUrl = rawApkUrl.toLowerCase(Locale.ROOT).startsWith("https://") ? rawApkUrl : defaultApkUrl;
                 String expectedOtaSha256 = remote.optString("ota_sha256", "").trim().toLowerCase(Locale.ROOT);
                 String remoteApkSha256 = remote.optString("apk_sha256", "").trim().toLowerCase(Locale.ROOT);
                 final boolean apkUpdateAvailable = remoteApkBuild > APP_BASE_BUILD;
@@ -817,8 +822,8 @@ public class MainActivity extends Activity {
                 File zipFile = new File(getFilesDir(), "ota_temp.zip");
                 String cacheBustedBundleUrl = bundleUrl + (bundleUrl.contains("?") ? "&t=" : "?t=") + remoteBuild;
                 String[] candidateBundleUrls = uniqueNonEmptyUrls(
+                        "https://github.com/" + repo + "/releases/latest/download/ota_bundle.zip?t=" + remoteBuild,
                         cacheBustedBundleUrl,
-                        "https://github.com/" + repo + "/releases/latest/download/ota_bundle.zip",
                         "https://raw.githubusercontent.com/" + repo + "/main/static/ota_bundle.zip?t=" + remoteBuild,
                         "https://cdn.jsdelivr.net/gh/" + repo + "@main/static/ota_bundle.zip?t=" + remoteBuild
                 );
@@ -1446,8 +1451,8 @@ public class MainActivity extends Activity {
                 String expectedApkSha256 = "";
                 String remoteApkUrl = "";
                 String[] versionUrls = uniqueNonEmptyUrls(
+                        "https://github.com/" + repo + "/releases/latest/download/version.json?t=" + ts,
                         "https://raw.githubusercontent.com/" + repo + "/main/version.json?t=" + ts,
-                        "https://github.com/" + repo + "/releases/latest/download/version.json",
                         "https://cdn.jsdelivr.net/gh/" + repo + "@main/version.json?t=" + ts
                 );
                 String liveVersionJson = fetchJsonWithFailover(versionUrls, 3500);
@@ -1462,15 +1467,16 @@ public class MainActivity extends Activity {
                     expectedApkSha256 = getCurrentOtaInfo().optString("apk_sha256", "").trim().toLowerCase(Locale.ROOT);
                 }
 
+                String defaultReleaseApkUrl = "https://github.com/" + repo + "/releases/latest/download/Timecard-Tracker.apk";
                 String primaryUrl = sanitizedCustomUrl != null
                         ? sanitizedCustomUrl
                         : (!remoteApkUrl.isEmpty() && remoteApkUrl.toLowerCase(Locale.ROOT).startsWith("https://")
                             ? remoteApkUrl
-                            : ("https://raw.githubusercontent.com/" + repo + "/main/Timecard-Tracker.apk"));
+                            : defaultReleaseApkUrl);
                 String primaryCacheBusted = primaryUrl + (primaryUrl.contains("?") ? "&t=" : "?t=") + ts;
                 String[] candidateApkUrls = uniqueNonEmptyUrls(
+                        "https://github.com/" + repo + "/releases/latest/download/Timecard-Tracker.apk?t=" + ts,
                         primaryCacheBusted,
-                        "https://github.com/" + repo + "/releases/latest/download/Timecard-Tracker.apk",
                         "https://raw.githubusercontent.com/" + repo + "/main/Timecard-Tracker.apk?t=" + ts,
                         "https://cdn.jsdelivr.net/gh/" + repo + "@main/Timecard-Tracker.apk?t=" + ts
                 );

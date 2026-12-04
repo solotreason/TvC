@@ -17,7 +17,7 @@ concurrency:
 
 jobs:
   publish-release:
-    name: Create or Update Latest GitHub Release
+    name: Build, Sign & Publish Latest GitHub Release
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -25,8 +25,215 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Validate version.json and verify SHA-256 digests
-        id: meta
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install test dependencies (excluding Playwright browsers)
+        shell: bash
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt httpx pyyaml
+
+      - name: Run pre-release unit test quality gate
+        shell: bash
+        run: |
+          python -m unittest discover tests -v
+
+      - name: Determine whether native APK compilation is required
+        id: decide_apk
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/out"
+          python3 - <<'PY'
+          import json
+          import os
+          import shutil
+          import subprocess
+          import sys
+
+          with open("version.json", "r", encoding="utf-8") as f:
+              meta = json.load(f)
+
+          version = str(meta["version"]).strip()
+          build = int(meta["build"])
+          apk_build = int(meta.get("apk_build", build))
+          runner_temp = os.environ["RUNNER_TEMP"]
+          out_dir = os.path.join(runner_temp, "out")
+          os.makedirs(out_dir, exist_ok=True)
+
+          has_prior_apk = False
+          if apk_build < build:
+              view_proc = subprocess.run(
+                  ["gh", "release", "view", "--json", "assets"],
+                  capture_output=True,
+                  text=True,
+              )
+              if view_proc.returncode == 0:
+                  try:
+                      rel_data = json.loads(view_proc.stdout or "{}")
+                      assets = rel_data.get("assets") or []
+                      has_prior_apk = any(a.get("name") == "Timecard-Tracker.apk" for a in assets)
+                  except Exception:
+                      has_prior_apk = False
+
+          need_apk_build = True
+          if apk_build < build and has_prior_apk:
+              prev_dir = os.path.join(runner_temp, "prev_apk")
+              os.makedirs(prev_dir, exist_ok=True)
+              dl_proc = subprocess.run(
+                  [
+                      "gh", "release", "download",
+                      "--pattern", "Timecard-Tracker.apk",
+                      "--dir", prev_dir,
+                      "--clobber",
+                  ],
+                  capture_output=True,
+                  text=True,
+              )
+              prev_apk_path = os.path.join(prev_dir, "Timecard-Tracker.apk")
+              if dl_proc.returncode == 0 and os.path.isfile(prev_apk_path) and os.path.getsize(prev_apk_path) > 1024:
+                  with open(prev_apk_path, "rb") as apk_fp:
+                      magic = apk_fp.read(4)
+                  if magic == b"PK\x03\x04":
+                      shutil.copy2(prev_apk_path, os.path.join(out_dir, "Timecard-Tracker.apk"))
+                      need_apk_build = False
+                      print(
+                          f"Web-only OTA release detected (apk_build={apk_build} < build={build}). "
+                          "Carried forward Timecard-Tracker.apk from latest GitHub Release without running Gradle."
+                      )
+                  else:
+                      print("Warning: Prior release APK failed ZIP header check; falling back to clean Gradle build.")
+              else:
+                  print("Warning: Could not download prior Timecard-Tracker.apk; falling back to clean Gradle build.")
+          else:
+              print(
+                  f"Native APK build required (version={version}, build={build}, "
+                  f"apk_build={apk_build}, has_prior_apk={has_prior_apk})."
+              )
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as gh_out:
+              gh_out.write(f"need_apk_build={'true' if need_apk_build else 'false'}\n")
+          PY
+
+      - name: Verify and decode ANDROID_KEYSTORE_BASE64 signing key (fail-closed)
+        if: steps.decide_apk.outputs.need_apk_build == 'true'
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        shell: bash
+        run: |
+          if [ -z "${ANDROID_KEYSTORE_BASE64// /}" ]; then
+            echo "Missing ANDROID_KEYSTORE_BASE64 secret. Run 'python run.py --export-keystore' locally, paste into GitHub Settings -> Secrets -> Actions -> ANDROID_KEYSTORE_BASE64, then re-run this workflow." >&2
+            exit 1
+          fi
+          mkdir -p "$HOME/.android"
+          python3 - <<'PY'
+          import base64
+          import hashlib
+          import os
+          import sys
+
+          raw_b64 = "".join(os.environ.get("ANDROID_KEYSTORE_BASE64", "").split())
+          try:
+              ks_bytes = base64.b64decode(raw_b64, validate=True)
+          except Exception as exc:
+              print(
+                  f"ERROR: Invalid Base64 in ANDROID_KEYSTORE_BASE64 ({exc}). "
+                  "Run 'python run.py --export-keystore' locally, paste into GitHub Settings -> Secrets -> Actions -> ANDROID_KEYSTORE_BASE64, then re-run this workflow.",
+                  file=sys.stderr,
+              )
+              sys.exit(1)
+
+          if len(ks_bytes) < 64:
+              print("ERROR: Decoded ANDROID_KEYSTORE_BASE64 is unexpectedly small/empty.", file=sys.stderr)
+              sys.exit(1)
+
+          ks_path = os.path.expanduser("~/.android/debug.keystore")
+          with open(ks_path, "wb") as fp:
+              fp.write(ks_bytes)
+          os.chmod(ks_path, 0o600)
+
+          ks_sha = hashlib.sha256(ks_bytes).hexdigest().lower()
+          with open(os.path.join(os.environ["RUNNER_TEMP"], "keystore_sha256.txt"), "w", encoding="utf-8") as sf:
+              sf.write(ks_sha)
+          print(f"Decoded signing keystore ({len(ks_bytes)} bytes, sha256={ks_sha}).")
+          PY
+
+      - name: Set up Java 17
+        if: steps.decide_apk.outputs.need_apk_build == 'true'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        if: steps.decide_apk.outputs.need_apk_build == 'true'
+        uses: android-actions/setup-android@v3
+
+      - name: Sync web assets and compile signed Timecard-Tracker.apk
+        if: steps.decide_apk.outputs.need_apk_build == 'true'
+        shell: bash
+        run: |
+          if [ -n "${ANDROID_USER_HOME:-}" ] && [ "$ANDROID_USER_HOME" != "$HOME/.android" ]; then
+            mkdir -p "$ANDROID_USER_HOME"
+            cp "$HOME/.android/debug.keystore" "$ANDROID_USER_HOME/debug.keystore"
+            chmod 600 "$ANDROID_USER_HOME/debug.keystore"
+          fi
+
+          keytool -list -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey >/dev/null
+
+          python3 - <<'PY'
+          import json
+          import os
+          import shutil
+          import run as runner
+
+          repo = os.environ.get("GITHUB_REPOSITORY") or "solotreason/TvC"
+          with open("version.json", "r", encoding="utf-8") as f:
+              meta = json.load(f)
+          meta["github_repo"] = repo
+          meta["ota_bundle_url"] = f"https://github.com/{repo}/releases/latest/download/ota_bundle.zip"
+          meta["apk_url"] = f"https://github.com/{repo}/releases/latest/download/Timecard-Tracker.apk"
+          meta["ota_sha256"] = ""
+          with open(os.path.join("static", "version.json"), "w", encoding="utf-8") as sf:
+              json.dump(meta, sf, indent=2)
+              sf.write("\n")
+          runner.sync_android_assets()
+          PY
+
+          chmod +x android/gradlew
+          (cd android && ./gradlew assembleDebug --no-daemon --console=plain)
+
+          BUILT_APK="android/app/build/outputs/apk/debug/app-debug.apk"
+          if [ ! -f "$BUILT_APK" ]; then
+            echo "ERROR: Expected compiled APK not found at $BUILT_APK" >&2
+            exit 1
+          fi
+
+          keytool -printcert -jarfile "$BUILT_APK" >/dev/null
+          cp "$BUILT_APK" "$RUNNER_TEMP/out/Timecard-Tracker.apk"
+
+          python3 - <<'PY'
+          import hashlib
+          import os
+          import sys
+
+          expected_path = os.path.join(os.environ["RUNNER_TEMP"], "keystore_sha256.txt")
+          with open(expected_path, "r", encoding="utf-8") as ef:
+              expected_sha = ef.read().strip()
+          with open(os.path.expanduser("~/.android/debug.keystore"), "rb") as kf:
+              actual_sha = hashlib.sha256(kf.read()).hexdigest().lower()
+          if actual_sha != expected_sha:
+              print("ERROR: Keystore digest changed unexpectedly during Gradle build!", file=sys.stderr)
+              sys.exit(1)
+          PY
+
+      - name: Build ota_bundle.zip and finalize atomic release manifest
+        id: package_release
         shell: bash
         run: |
           python3 - <<'PY'
@@ -34,17 +241,7 @@ jobs:
           import json
           import os
           import sys
-
-          with open("version.json", "r", encoding="utf-8") as f:
-              meta = json.load(f)
-
-          version = str(meta["version"]).strip()
-          build = str(meta["build"]).strip()
-          apk_build = str(meta.get("apk_build", build)).strip()
-          notes = str(meta.get("release_notes", "Performance improvements and bug fixes")).strip()
-          ota_sha = str(meta.get("ota_sha256", "")).strip().lower()
-          apk_sha = str(meta.get("apk_sha256", "")).strip().lower()
-          tag = f"v{version}-{build}"
+          import zipfile
 
           def sha256_file(path: str) -> str:
               h = hashlib.sha256()
@@ -53,34 +250,75 @@ jobs:
                       h.update(chunk)
               return h.hexdigest().lower()
 
-          ota_path = os.path.join("static", "ota_bundle.zip")
-          if not os.path.isfile(ota_path):
-              print(f"ERROR: Missing required OTA bundle at {ota_path}", file=sys.stderr)
+          runner_temp = os.environ["RUNNER_TEMP"]
+          out_dir = os.path.join(runner_temp, "out")
+          apk_out = os.path.join(out_dir, "Timecard-Tracker.apk")
+          if not os.path.isfile(apk_out):
+              print(f"ERROR: Missing APK artifact at {apk_out}", file=sys.stderr)
               sys.exit(1)
 
-          actual_ota_sha = sha256_file(ota_path)
-          if ota_sha and actual_ota_sha != ota_sha:
-              print(f"ERROR: ota_bundle.zip SHA-256 mismatch: expected {ota_sha}, got {actual_ota_sha}", file=sys.stderr)
-              sys.exit(1)
+          apk_sha256 = sha256_file(apk_out)
 
-          apk_path = "Timecard-Tracker.apk"
-          has_apk = os.path.isfile(apk_path)
-          actual_apk_sha = sha256_file(apk_path) if has_apk else ""
-          if has_apk and apk_sha and actual_apk_sha != apk_sha:
-              print(f"ERROR: Timecard-Tracker.apk SHA-256 mismatch: expected {apk_sha}, got {actual_apk_sha}", file=sys.stderr)
-              sys.exit(1)
+          with open("version.json", "r", encoding="utf-8") as f:
+              meta = json.load(f)
 
-          notes_path = os.path.join(os.environ["RUNNER_TEMP"], "release_notes.md")
+          repo = os.environ.get("GITHUB_REPOSITORY") or str(meta.get("github_repo", "solotreason/TvC")).strip()
+          version = str(meta["version"]).strip()
+          build = int(meta["build"])
+          apk_build = int(meta.get("apk_build", build))
+          notes = str(meta.get("release_notes", "Performance improvements and bug fixes")).strip()
+
+          meta["version"] = version
+          meta["build"] = build
+          meta["apk_build"] = apk_build
+          meta["github_repo"] = repo
+          meta["ota_bundle_url"] = f"https://github.com/{repo}/releases/latest/download/ota_bundle.zip"
+          meta["apk_url"] = f"https://github.com/{repo}/releases/latest/download/Timecard-Tracker.apk"
+          meta["apk_sha256"] = apk_sha256
+          meta["ota_sha256"] = ""
+
+          static_dir = "static"
+          with open(os.path.join(static_dir, "version.json"), "w", encoding="utf-8") as sf:
+              json.dump(meta, sf, indent=2)
+              sf.write("\n")
+
+          ota_zip_out = os.path.join(out_dir, "ota_bundle.zip")
+          if os.path.exists(ota_zip_out):
+              os.remove(ota_zip_out)
+
+          with zipfile.ZipFile(ota_zip_out, "w", zipfile.ZIP_DEFLATED) as zf:
+              for fname in sorted(os.listdir(static_dir)):
+                  if fname.endswith(".zip"):
+                      continue
+                  fpath = os.path.join(static_dir, fname)
+                  if os.path.isfile(fpath):
+                      zf.write(fpath, arcname=fname)
+
+          ota_sha256 = sha256_file(ota_zip_out)
+          meta["ota_sha256"] = ota_sha256
+
+          version_out = os.path.join(out_dir, "version.json")
+          with open(version_out, "w", encoding="utf-8") as vf:
+              json.dump(meta, vf, indent=2)
+              vf.write("\n")
+
+          # Final fail-closed verification of output manifest & binary digests
+          with open(version_out, "r", encoding="utf-8") as vf_chk:
+              verified_meta = json.load(vf_chk)
+          assert verified_meta["ota_sha256"] == sha256_file(ota_zip_out), "OTA SHA-256 mismatch"
+          assert verified_meta["apk_sha256"] == sha256_file(apk_out), "APK SHA-256 mismatch"
+
+          tag = f"v{version}-{build}"
+          notes_path = os.path.join(runner_temp, "release_notes.md")
           lines = [
               f"## TvC v{version} (Build `{build}`)",
               "",
               notes,
               "",
               "### SHA-256 Checksums",
-              f"- `ota_bundle.zip`: `{actual_ota_sha}`",
+              f"- `ota_bundle.zip`: `{ota_sha256}`",
+              f"- `Timecard-Tracker.apk` (APK Build `{apk_build}`): `{apk_sha256}`",
           ]
-          if has_apk:
-              lines.append(f"- `Timecard-Tracker.apk` (APK Build `{apk_build}`): `{actual_apk_sha}`")
           with open(notes_path, "w", encoding="utf-8") as nf:
               nf.write("\n".join(lines) + "\n")
 
@@ -88,33 +326,45 @@ jobs:
               out.write(f"tag={tag}\n")
               out.write(f"title=TvC v{version} (Build {build})\n")
               out.write(f"notes_file={notes_path}\n")
-              out.write(f"has_apk={'true' if has_apk else 'false'}\n")
+
+          print(f"Prepared release {tag}: ota_sha256={ota_sha256}, apk_sha256={apk_sha256}")
           PY
 
       - name: Publish versioned GitHub Release as latest
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ steps.meta.outputs.tag }}
-          TITLE: ${{ steps.meta.outputs.title }}
-          NOTES_FILE: ${{ steps.meta.outputs.notes_file }}
-          HAS_APK: ${{ steps.meta.outputs.has_apk }}
+          TAG: ${{ steps.package_release.outputs.tag }}
+          TITLE: ${{ steps.package_release.outputs.title }}
+          NOTES_FILE: ${{ steps.package_release.outputs.notes_file }}
         shell: bash
         run: |
-          ASSETS=("version.json" "static/ota_bundle.zip")
-          if [ "$HAS_APK" = "true" ]; then
-            ASSETS+=("Timecard-Tracker.apk")
-          fi
-
+          OUT_DIR="$RUNNER_TEMP/out"
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "${ASSETS[@]}" --clobber
+            gh release upload "$TAG" \
+              "$OUT_DIR/ota_bundle.zip" \
+              "$OUT_DIR/Timecard-Tracker.apk" \
+              "$OUT_DIR/version.json" \
+              --clobber
             gh release edit "$TAG" \
               --title "$TITLE" \
               --notes-file "$NOTES_FILE" \
               --latest
           else
-            gh release create "$TAG" "${ASSETS[@]}" \
+            gh release create "$TAG" \
+              "$OUT_DIR/version.json" \
+              "$OUT_DIR/ota_bundle.zip" \
+              "$OUT_DIR/Timecard-Tracker.apk" \
               --target "$GITHUB_SHA" \
               --title "$TITLE" \
               --notes-file "$NOTES_FILE" \
               --latest
+          fi
+
+      - name: Clean up temporary keystore files
+        if: always()
+        shell: bash
+        run: |
+          rm -f "$HOME/.android/debug.keystore"
+          if [ -n "${ANDROID_USER_HOME:-}" ]; then
+            rm -f "$ANDROID_USER_HOME/debug.keystore"
           fi

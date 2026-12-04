@@ -4,16 +4,18 @@ Usage:
   python run.py                        -> Starts the web dashboard at http://localhost:8000 (clean state)
   python run.py --sync                 -> Runs the Playwright sync directly from CLI (all weeks)
   python run.py --seed-sample          -> Seeds database with the provided sample HTML fixtures
-  python run.py --pack-ota             -> Packs web-only OTA update (preserves apk_build; no APK reinstall prompt)
-  python run.py --pack-ota --build-apk -> Packs OTA bundle AND compiles standalone Android APK (Timecard-Tracker.apk)
-  python run.py --build-apk            -> Syncs web assets & compiles standalone Android APK (Timecard-Tracker.apk)
-  python run.py --purge-cdn            -> Purges jsDelivr CDN cache for version.json, ota_bundle.zip, and APK
+  python run.py --pack-ota             -> Bumps web-only OTA release (preserves apk_build; CI publishes GitHub Release)
+  python run.py --pack-ota --build-apk -> Bumps OTA + native APK build & verifies local Android APK compile
+  python run.py --build-apk            -> Syncs web assets & compiles local standalone Android APK (Timecard-Tracker.apk)
+  python run.py --export-keystore      -> Base64-encodes ~/.android/debug.keystore for GitHub Secret ANDROID_KEYSTORE_BASE64
+  python run.py --purge-cdn            -> Purges fallback jsDelivr CDN cache for version.json
 """
 import sys
 import os
 import re
 import json
 import time
+import base64
 import shutil
 import glob
 import hashlib
@@ -141,6 +143,107 @@ def _write_version_json(root_dir: str, static_dir: str, data: dict):
         shutil.copy2(v_path, os.path.join(static_dir, "version.json"))
 
 
+def export_keystore_base64(keystore_path: str = None, copy_to_clipboard: bool = True) -> str:
+    """Base64-encodes ~/.android/debug.keystore (single-line) for GitHub Secret ANDROID_KEYSTORE_BASE64."""
+    root_dir = os.path.dirname(os.path.abspath(__file__))
+    v_path = os.path.join(root_dir, "version.json")
+    repo = "solotreason/TvC"
+    if os.path.exists(v_path):
+        try:
+            with open(v_path, "r", encoding="utf-8") as f:
+                repo = json.load(f).get("github_repo", repo) or repo
+        except Exception:
+            pass
+
+    if keystore_path:
+        ks_path = os.path.abspath(os.path.expanduser(keystore_path))
+    else:
+        ks_path = os.path.join(os.path.expanduser("~"), ".android", "debug.keystore")
+        if not os.path.isfile(ks_path) and os.environ.get("ANDROID_USER_HOME"):
+            alt_path = os.path.join(os.environ["ANDROID_USER_HOME"], "debug.keystore")
+            if os.path.isfile(alt_path):
+                ks_path = alt_path
+
+    keytool_bin = shutil.which("keytool")
+    if not os.path.isfile(ks_path):
+        print(f"ERROR: Android debug keystore not found at:\n  {ks_path}", file=sys.stderr)
+        if keytool_bin:
+            try:
+                subprocess.run([keytool_bin, "-help"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5)
+                print(f"Detected keytool at: {keytool_bin}", file=sys.stderr)
+            except Exception:
+                pass
+        else:
+            print("Note: 'keytool' was not found on PATH (install JDK 17 or Android Studio).", file=sys.stderr)
+        print(
+            "\nGenerate the keystore first by running either:\n"
+            "  1) python run.py --build-apk\n"
+            "  2) keytool -genkeypair -v -keystore ~/.android/debug.keystore -storepass android "
+            "-alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 "
+            "-dname \"CN=Android Debug,O=Android,C=US\"",
+            file=sys.stderr,
+        )
+        return ""
+
+    with open(ks_path, "rb") as f:
+        ks_bytes = f.read()
+    if not ks_bytes:
+        print(f"ERROR: Keystore file at {ks_path} is empty.", file=sys.stderr)
+        return ""
+
+    if keystore_path is None and keytool_bin:
+        try:
+            chk = subprocess.run(
+                [keytool_bin, "-list", "-keystore", ks_path, "-storepass", "android", "-alias", "androiddebugkey"],
+                capture_output=True,
+                text=True,
+                timeout=8,
+            )
+            if chk.returncode != 0:
+                print("Warning: keytool check could not verify alias 'androiddebugkey' with default password 'android'.")
+        except Exception:
+            pass
+
+    b64_str = base64.b64encode(ks_bytes).decode("ascii")
+    ks_sha256 = hashlib.sha256(ks_bytes).hexdigest().lower()
+
+    copied = False
+    if copy_to_clipboard:
+        clip_cmd = None
+        if os.name == "nt" or shutil.which("clip"):
+            clip_cmd = ["clip"]
+        elif shutil.which("pbcopy"):
+            clip_cmd = ["pbcopy"]
+
+        if clip_cmd:
+            try:
+                subprocess.run(clip_cmd, input=b64_str.encode("ascii"), check=True, timeout=5)
+                copied = True
+            except Exception:
+                copied = False
+
+    print("\n=======================================================")
+    print("  Android Signing Keystore Export (ANDROID_KEYSTORE_BASE64)")
+    print(f"  Keystore Path:   {ks_path} ({len(ks_bytes)} bytes)")
+    print(f"  Keystore SHA256: {ks_sha256}")
+    print(f"  Base64 Length:   {len(b64_str)} chars (single-line, no wraps)")
+    if copied:
+        print("  Clipboard:       COPIED to system clipboard (ready to Ctrl+V!)")
+    elif copy_to_clipboard:
+        print("  Clipboard:       Unavailable — copy the single-line Base64 below:")
+        print(f"\n{b64_str}\n")
+    print("-------------------------------------------------------")
+    print("  One-Time GitHub Actions Secret Setup:")
+    print(f"    1. Open: https://github.com/{repo}/settings/secrets/actions")
+    print("       (GitHub -> Settings -> Secrets and variables -> Actions)")
+    print("    2. Click 'New repository secret'")
+    print("    3. Name:   ANDROID_KEYSTORE_BASE64")
+    print("    4. Secret: Paste (Ctrl+V) the Base64 string and click 'Add secret'")
+    print("  SECURITY: Never commit the keystore or Base64 string to Git!")
+    print("=======================================================\n")
+    return b64_str
+
+
 def build_android_apk(update_version_metadata: bool = False, version: str = None, notes: str = None) -> str:
     """Compiles the standalone Android APK, copies it to Timecard-Tracker.apk, and returns its lowercase SHA-256."""
     root_dir = os.path.dirname(os.path.abspath(__file__))
@@ -157,9 +260,13 @@ def build_android_apk(update_version_metadata: bool = False, version: str = None
             data["version"] = version.strip()
         if notes:
             data["release_notes"] = notes.strip()
+        repo = data.get("github_repo", "solotreason/TvC")
+        data["github_repo"] = repo
+        data["ota_bundle_url"] = f"https://github.com/{repo}/releases/latest/download/ota_bundle.zip"
+        data["apk_url"] = f"https://github.com/{repo}/releases/latest/download/Timecard-Tracker.apk"
         if "build" in data:
             data["apk_build"] = int(data["build"])
-            _sync_native_apk_version_files(root_dir, str(data.get("version", "2.5.2")), data["apk_build"])
+            _sync_native_apk_version_files(root_dir, str(data.get("version", "2.5.4")), data["apk_build"])
             _write_version_json(root_dir, static_dir, data)
 
     sync_android_assets()
@@ -205,12 +312,12 @@ def build_android_apk(update_version_metadata: bool = False, version: str = None
 
 
 def purge_jsdelivr_cdn(repo: str = None):
-    """Purges jsDelivr edge cache for version.json, static/ota_bundle.zip, and Timecard-Tracker.apk."""
+    """Purges fallback jsDelivr edge cache for version.json."""
     import urllib.request
 
     root_dir = os.path.dirname(os.path.abspath(__file__))
     v_path = os.path.join(root_dir, "version.json")
-    ver = "2.5.2"
+    ver = "2.5.4"
     if not repo and os.path.exists(v_path):
         try:
             with open(v_path, "r", encoding="utf-8") as f:
@@ -223,8 +330,6 @@ def purge_jsdelivr_cdn(repo: str = None):
 
     urls = [
         f"https://purge.jsdelivr.net/gh/{repo}@main/version.json",
-        f"https://purge.jsdelivr.net/gh/{repo}@main/static/ota_bundle.zip",
-        f"https://purge.jsdelivr.net/gh/{repo}@main/Timecard-Tracker.apk",
     ]
     for url in urls:
         try:
@@ -279,8 +384,8 @@ def pack_ota(version: str = None, notes: str = None, build_apk: bool = False):
         data["release_notes"] = "Performance improvements and bug fixes"
 
     data["github_repo"] = data.get("github_repo", "solotreason/TvC")
-    data["ota_bundle_url"] = f"https://raw.githubusercontent.com/{data['github_repo']}/main/static/ota_bundle.zip"
-    data["apk_url"] = f"https://raw.githubusercontent.com/{data['github_repo']}/main/Timecard-Tracker.apk"
+    data["ota_bundle_url"] = f"https://github.com/{data['github_repo']}/releases/latest/download/ota_bundle.zip"
+    data["apk_url"] = f"https://github.com/{data['github_repo']}/releases/latest/download/Timecard-Tracker.apk"
     data["min_apk_version"] = data.get("min_apk_version", 1)
 
     apk_path = os.path.join(root_dir, "Timecard-Tracker.apk")
@@ -333,7 +438,8 @@ def pack_ota(version: str = None, notes: str = None, build_apk: bool = False):
         _write_version_json(root_dir, static_dir, data)
         data["apk_sha256"] = build_android_apk(update_version_metadata=False)
 
-    # Write version metadata prior to creating static/ota_bundle.zip
+    # Write version metadata prior to creating local static/ota_bundle.zip (gitignored)
+    data["ota_sha256"] = ""
     _write_version_json(root_dir, static_dir, data)
 
     zip_dest = os.path.join(static_dir, "ota_bundle.zip")
@@ -348,27 +454,27 @@ def pack_ota(version: str = None, notes: str = None, build_apk: bool = False):
             if os.path.isfile(fpath):
                 zf.write(fpath, arcname=fname)
 
-    # Compute SHA-256 of static/ota_bundle.zip and persist final version.json
+    # Compute SHA-256 of local static/ota_bundle.zip, persist final version.json, and sync Android web assets
     data["ota_sha256"] = compute_sha256(zip_dest)
     _write_version_json(root_dir, static_dir, data)
+    sync_android_assets()
 
     size_kb = os.path.getsize(zip_dest) / 1024
     pkg_mode = "OTA + Native APK" if build_apk else "Web-Only OTA (Native APK preserved)"
     print(f"\n=======================================================")
-    print(f"  {pkg_mode} Package Generated Successfully!")
+    print(f"  {pkg_mode} Release Prepared Successfully!")
     print(f"  Version:       v{data['version']} (Build {data['build']}, APK Build {data['apk_build']})")
     print(f"  Release Notes: {data['release_notes']}")
-    print(f"  Bundle File:   {zip_dest} ({size_kb:.1f} KB)")
+    print(f"  Local Bundle:  {zip_dest} ({size_kb:.1f} KB, gitignored)")
     print(f"  OTA SHA-256:   {data['ota_sha256']}")
     if data.get("apk_sha256"):
         print(f"  APK SHA-256:   {data['apk_sha256']}")
-    print(f"  GitHub Repo:   https://github.com/{data['github_repo']}")
+    print(f"  Release URL:   https://github.com/{data['github_repo']}/releases/latest")
     print(f"-------------------------------------------------------")
-    print(f"  To push live update to all devices:")
+    print(f"  Push to trigger GitHub Actions CI build & publish GitHub Release:")
     print(f"    git add .")
     print(f"    git commit -m \"Release v{data['version']} (build {data['build']})\"")
     print(f"    git push origin main")
-    print(f"    python run.py --purge-cdn")
     print(f"=======================================================\n")
 
 
@@ -420,15 +526,21 @@ def main():
     parser.add_argument("--weeks", type=int, default=0, help="Max weeks to sync (0 = all available, default: 0)")
     parser.add_argument("--headless", action="store_true", help="Run browser in headless mode")
     parser.add_argument("--seed-sample", action="store_true", help="Seed database with sample data")
-    parser.add_argument("--build-apk", action="store_true", help="Build standalone Android APK")
-    parser.add_argument("--pack-ota", action="store_true", help="Package static/ for GitHub OTA live update (updates version.json & ota_bundle.zip)")
-    parser.add_argument("--purge-cdn", action="store_true", help="Purge jsDelivr CDN cache for version.json and static/ota_bundle.zip")
-    parser.add_argument("--ver", type=str, default=None, help="Set version string for OTA package (e.g. 2.4.1)")
+    parser.add_argument("--build-apk", action="store_true", help="Build standalone Android APK locally")
+    parser.add_argument("--pack-ota", action="store_true", help="Prepare release metadata & local OTA bundle (push triggers GitHub Actions release)")
+    parser.add_argument("--export-keystore", action="store_true", help="Base64-encode ~/.android/debug.keystore for GitHub Secret ANDROID_KEYSTORE_BASE64")
+    parser.add_argument("--purge-cdn", action="store_true", help="Purge fallback jsDelivr CDN cache for version.json")
+    parser.add_argument("--ver", type=str, default=None, help="Set version string for OTA package (e.g. 2.5.4)")
     parser.add_argument("--notes", type=str, default=None, help="Set release notes description for OTA package")
     parser.add_argument("--port", type=int, default=8000, help="Web server port (default: 8000)")
     parser.add_argument("--host", type=str, default="0.0.0.0", help="Host binding (default: 0.0.0.0 for LAN access)")
 
     args = parser.parse_args()
+
+    if args.export_keystore:
+        if not export_keystore_base64():
+            sys.exit(1)
+        return
 
     if args.pack_ota:
         pack_ota(version=args.ver, notes=args.notes, build_apk=args.build_apk)

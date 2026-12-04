@@ -121,7 +121,7 @@ function getInitialSmartCheckTimestamp() {
       const mtime = Number(window.AndroidNative.getStoreLastModified()) || 0;
       if (mtime > 0) return mtime;
     }
-  } catch (e) {}
+  } catch (e) { }
   return 0;
 }
 
@@ -180,7 +180,7 @@ function absorbBackgroundNotifiedStateFromStore() {
         }
       });
     }
-  } catch (e) {}
+  } catch (e) { }
 }
 
 async function syncFromNativeDiskIfUpdated() {
@@ -193,7 +193,7 @@ async function syncFromNativeDiskIfUpdated() {
         return true;
       }
     }
-  } catch (e) {}
+  } catch (e) { }
   return false;
 }
 
@@ -451,8 +451,8 @@ async function loadWeeks(preferredWeek = null, suppressNotify = false) {
       const tbody = document.getElementById('shiftsTableBody');
       if (tbody) {
         const emptyHint = isUserLoggedIn
-            ? 'No timecard data synced yet. Click <b>Sync</b> to load your timecards.'
-            : 'No timecard data synced yet. Click <b>Log In</b> to sign in and sync your timecards.';
+          ? 'No timecard data synced yet. Click <b>Sync</b> to load your timecards.'
+          : 'No timecard data synced yet. Click <b>Log In</b> to sign in and sync your timecards.';
         tbody.innerHTML = `<tr><td colspan="9" class="p-6 text-center text-[#6c757d]">${emptyHint}</td></tr>`;
       }
       renderAuditHistoryForCurrentWeek();
@@ -489,7 +489,7 @@ function requestBrowserNotificationPermission() {
     if ('Notification' in window && Notification.permission === 'default') {
       Notification.requestPermission();
     }
-  } catch (e) {}
+  } catch (e) { }
 }
 
 function dispatchSystemNotification(title, body, targetWeekEnd = '', targetShiftDate = '') {
@@ -509,7 +509,7 @@ function dispatchSystemNotification(title, body, targetWeekEnd = '', targetShift
   if (typeof window.AndroidNative !== 'undefined' && typeof window.AndroidNative.showTimecardNotificationForShift === 'function') {
     try {
       window.AndroidNative.showTimecardNotificationForShift(title, body, targetWeekEnd || '', targetShiftDate || '');
-    } catch (e) {}
+    } catch (e) { }
     return;
   }
 
@@ -517,11 +517,11 @@ function dispatchSystemNotification(title, body, targetWeekEnd = '', targetShift
     if (typeof window.AndroidNative === 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
       const n = new Notification(title, { body: body });
       n.onclick = () => {
-        try { window.focus(); } catch (e) {}
+        try { window.focus(); } catch (e) { }
         window.focusShiftFromNotification(targetWeekEnd || '', targetShiftDate || '');
       };
     }
-  } catch (e) {}
+  } catch (e) { }
 }
 
 // Deep-Link Handler: Open Time Card Viewer to the target week, expand day, scroll & pulse highlight
@@ -590,8 +590,8 @@ function notifySyncCycleAlerts({
   // 1. Completed shifts or daily Option Day rows (excluding incomplete punches & VACATION - EMPLOYEE PREPAID)
   const freshItems = Array.isArray(newTimecards)
     ? newTimecards.filter(
-        tc => tc && tc.date && !isExcludedAlertShift(tc) && !notifiedShiftDates.has(tc.date) && (isCompletedWorkedShift(tc) || isOptionDayShift(tc))
-      )
+      tc => tc && tc.date && !isExcludedAlertShift(tc) && !notifiedShiftDates.has(tc.date) && (isCompletedWorkedShift(tc) || isOptionDayShift(tc))
+    )
     : [];
 
   if (freshItems.length > 0) {
@@ -657,13 +657,13 @@ function notifySyncCycleAlerts({
   // 3. Supervisor Punch Modifications
   const freshAudits = Array.isArray(newAudits)
     ? newAudits.filter(a => {
-        if (!a || !a.date || !a.field_name) return false;
-        if (isExcludedAlertShift(a)) return false;
-        const sig = `${a.week_end_date || ''}|${a.date}|${a.field_name}|${a.old_value || ''}|${a.new_value || ''}`;
-        if (notifiedAuditSignatures.has(sig)) return false;
-        notifiedAuditSignatures.add(sig);
-        return true;
-      })
+      if (!a || !a.date || !a.field_name) return false;
+      if (isExcludedAlertShift(a)) return false;
+      const sig = `${a.week_end_date || ''}|${a.date}|${a.field_name}|${a.old_value || ''}|${a.new_value || ''}`;
+      if (notifiedAuditSignatures.has(sig)) return false;
+      notifiedAuditSignatures.add(sig);
+      return true;
+    })
     : [];
 
   if (freshAudits.length > 0) {
@@ -853,10 +853,10 @@ function renderShiftsTable(shifts) {
     const tr = document.createElement('tr');
     tr.dataset.date = shift.date || '';
     tr.className = `timecard-card cursor-pointer select-none transition-colors ${isExpanded
-        ? 'activeRow font-medium'
-        : hasPunches
-          ? 'hover:bg-[#f8f9fa]'
-          : 'opacity-50 hover:bg-[#f8f9fa]'
+      ? 'activeRow font-medium'
+      : hasPunches
+        ? 'hover:bg-[#f8f9fa]'
+        : 'opacity-50 hover:bg-[#f8f9fa]'
       }`;
 
     tr.onclick = (e) => {
@@ -1526,8 +1526,8 @@ async function checkSyncStatus() {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({})
-        }).catch(() => {});
-      } catch (e) {}
+        }).catch(() => { });
+      } catch (e) { }
     }
   } catch (err) {
     console.error('Failed to poll status:', err);
@@ -1586,7 +1586,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         if (typeof window.AndroidNative !== 'undefined' && typeof window.AndroidNative.requestIgnoreBatteryOptimizations === 'function') {
           window.AndroidNative.requestIgnoreBatteryOptimizations();
         }
-      } catch (e2) {}
+      } catch (e2) { }
     });
   }
 
@@ -1594,7 +1594,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   if (dismissBatteryBtn) {
     dismissBatteryBtn.addEventListener('click', (e) => {
       e.stopPropagation();
-      try { localStorage.setItem('tvc_battery_tip_dismissed', '1'); } catch (e2) {}
+      try { localStorage.setItem('tvc_battery_tip_dismissed', '1'); } catch (e2) { }
       if (batteryBanner) batteryBanner.classList.add('hidden');
     });
   }
@@ -1708,7 +1708,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 
   // --- Over-The-Air (OTA) & Native APK Live Updates UI Handling ---
-  let latestKnownApkUrl = 'https://raw.githubusercontent.com/solotreason/TvC/main/Timecard-Tracker.apk';
+  let latestKnownApkUrl = 'https://github.com/solotreason/TvC/releases/latest/download/Timecard-Tracker.apk';
 
   window.showOtaUpdateReadyBanner = function (details) {
     const banner = document.getElementById('otaUpdateBanner');
@@ -1775,14 +1775,14 @@ document.addEventListener('DOMContentLoaded', async () => {
         const data = await res.json();
         if (data && data.self_install) return;
       }
-    } catch (e) {}
+    } catch (e) { }
 
     // Fallback for pre-2.4.7 factory APKs or web browsers: copy link + open direct download
     try {
       if (navigator.clipboard && navigator.clipboard.writeText) {
         await navigator.clipboard.writeText(latestKnownApkUrl);
       }
-    } catch (e) {}
+    } catch (e) { }
     const msg = document.getElementById('otaModalStatusMsg');
     if (msg) {
       msg.innerHTML = `<div class="text-left bg-[#ecfdf5] border border-[#a7f3d0] rounded p-2 text-[#065f46] text-[11px] space-y-1">
@@ -1866,7 +1866,7 @@ document.addEventListener('DOMContentLoaded', async () => {
           if (apkBanner) apkBanner.classList.add('hidden');
         }
       }
-    } catch (e) {}
+    } catch (e) { }
   }
 
   if (otaModalInstallApkBtn) {

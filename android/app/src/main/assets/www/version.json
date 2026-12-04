@@ -1,12 +1,12 @@
 {
-  "version": "2.5.3",
-  "build": 2026112601,
+  "version": "2.5.4",
+  "build": 2026120201,
   "min_apk_version": 1,
-  "release_notes": "Single consolidated notifications (fix double alerts), SHA-256 OTA/APK verification, and full codebase audit",
+  "release_notes": "Zero-binary Git architecture: automated CI build, signing & SHA-256 GitHub Releases pipeline",
   "github_repo": "solotreason/TvC",
-  "ota_bundle_url": "https://raw.githubusercontent.com/solotreason/TvC/main/static/ota_bundle.zip",
-  "apk_url": "https://raw.githubusercontent.com/solotreason/TvC/main/Timecard-Tracker.apk",
-  "apk_build": 2026112601,
-  "ota_sha256": "dcb7cffbb960005f99875b7d38e5602299923d275ad9d5f835d477b1fafa45cd",
-  "apk_sha256": "e66d402d433b2d581c775ad78e0ebb76c223a8566d4842fb94d75b1402795276"
+  "ota_bundle_url": "https://github.com/solotreason/TvC/releases/latest/download/ota_bundle.zip",
+  "apk_url": "https://github.com/solotreason/TvC/releases/latest/download/Timecard-Tracker.apk",
+  "apk_build": 2026120201,
+  "ota_sha256": "f55a3dd0729517399f076e21c5c3196088dc4cddf6ea018a34c95de77bfbcae3",
+  "apk_sha256": "9a82e0e6402200c1ec59105ea5a3d2cd3ff681a99730acfefa70beaf1285c564"
 }

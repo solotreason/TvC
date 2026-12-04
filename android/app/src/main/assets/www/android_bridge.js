@@ -39,7 +39,7 @@
         const m = Number(window.AndroidNative.getStoreLastModified()) || 0;
         if (m > 0) lastLoadedStoreMtime = m;
       }
-    } catch (e) {}
+    } catch (e) { }
   }
 
   function getEmptyDatabase() {
@@ -58,8 +58,8 @@
       // Ensure foreground WebView never diffs against stale memory when TimecardSyncJobService wrote newer data to disk
       try {
         if (typeof window.AndroidNative !== 'undefined'
-            && typeof window.AndroidNative.getStoreLastModified === 'function'
-            && typeof window.AndroidNative.loadStateJson === 'function') {
+          && typeof window.AndroidNative.getStoreLastModified === 'function'
+          && typeof window.AndroidNative.loadStateJson === 'function') {
           const diskMtime = Number(window.AndroidNative.getStoreLastModified()) || 0;
           if (diskMtime > 0 && diskMtime > lastLoadedStoreMtime) {
             const diskRaw = window.AndroidNative.loadStateJson();
@@ -68,12 +68,12 @@
               if (diskParsed && Array.isArray(diskParsed.weeks)) {
                 cachedDb = diskParsed;
                 lastLoadedStoreMtime = diskMtime;
-                try { localStorage.setItem(STORAGE_KEY, diskRaw); } catch (e2) {}
+                try { localStorage.setItem(STORAGE_KEY, diskRaw); } catch (e2) { }
               }
             }
           }
         }
-      } catch (e) {}
+      } catch (e) { }
       return cachedDb;
     }
     try {
@@ -134,7 +134,7 @@
           return parsed;
         }
       }
-    } catch (e) {}
+    } catch (e) { }
     return { archived_weeks: [], week_details: {} };
   }
 
@@ -576,7 +576,7 @@
         const oldMeal = existing.meal_unpaid_hours || 0.0;
         const newMeal = newShift.meal_unpaid_hours || 0.0;
         if (oldStart !== null && oldStart !== undefined && newStart !== null && newStart !== undefined &&
-            oldEnd !== null && oldEnd !== undefined && newEnd !== null && newEnd !== undefined) {
+          oldEnd !== null && oldEnd !== undefined && newEnd !== null && newEnd !== undefined) {
           if (Math.abs(oldMeal - newMeal) > 0.005) {
             const diffMins = Math.round((newMeal - oldMeal) * 60);
             const entry = {
@@ -670,9 +670,9 @@
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: serializedArchive
-          }).catch(() => {});
-        } catch (e) {}
-      } catch (e) {}
+          }).catch(() => { });
+        } catch (e) { }
+      } catch (e) { }
     }
 
     return parsedData.available_weeks || [];
@@ -765,11 +765,11 @@
         const parsed = JSON.parse(raw);
         if (parsed && typeof parsed === 'object') {
           cachedDb = parsed;
-          try { localStorage.setItem(STORAGE_KEY, raw); } catch (e) {}
+          try { localStorage.setItem(STORAGE_KEY, raw); } catch (e) { }
           if (diskMtime > 0) lastLoadedStoreMtime = diskMtime;
           return true;
         }
-      } catch (e) {}
+      } catch (e) { }
       return false;
     },
     getNewTimecardsJson: function () {
@@ -867,7 +867,7 @@
             ? Number(window.AndroidNative.getApkBuild()) || 0
             : Number(info.apk_build) || 0;
           info.can_self_install_apk = canSelfInstall;
-          info.apk_url = info.apk_url || `https://raw.githubusercontent.com/${repo}/main/Timecard-Tracker.apk`;
+          info.apk_url = info.apk_url || `https://github.com/${repo}/releases/latest/download/Timecard-Tracker.apk`;
           if (nativeApkBuild > 0) {
             info.apk_build = nativeApkBuild;
             const targetApkBuild = Number(info.remote_apk_build || 0);
@@ -877,7 +877,7 @@
             info.apk_update_available = Boolean(info.apk_update_available);
           }
           return makeJsonResponse(info);
-        } catch (e) {}
+        } catch (e) { }
       }
       return makeJsonResponse({ version: '2.4.7', build: 2026111406, apk_build: 2026111406, github_repo: 'solotreason/TvC' });
     }
@@ -886,8 +886,8 @@
       let body = {};
       try {
         if (init && init.body) body = JSON.parse(init.body);
-      } catch (e) {}
-      const apkUrl = body.apk_url || 'https://raw.githubusercontent.com/solotreason/TvC/main/Timecard-Tracker.apk';
+      } catch (e) { }
+      const apkUrl = body.apk_url || 'https://github.com/solotreason/TvC/releases/latest/download/Timecard-Tracker.apk';
       if (typeof window.AndroidNative !== 'undefined' && typeof window.AndroidNative.downloadAndInstallApk === 'function') {
         window.AndroidNative.downloadAndInstallApk(apkUrl);
         return makeJsonResponse({ started: true, self_install: true });
@@ -947,7 +947,7 @@
       let body = { archived_weeks: [], week_details: {} };
       try {
         if (init && init.body) body = Object.assign(body, JSON.parse(init.body));
-      } catch (e) {}
+      } catch (e) { }
 
       const vault = loadPermanentArchiveVault();
       const map = new Map();
@@ -1109,7 +1109,7 @@
       let body = { max_weeks: 0, headless: true, sync_timeoff: true };
       try {
         if (init && init.body) body = Object.assign(body, JSON.parse(init.body));
-      } catch (e) {}
+      } catch (e) { }
 
       const maxWeeks = Number(body.max_weeks) || 0;
       const syncTimeoff = body.sync_timeoff !== false;

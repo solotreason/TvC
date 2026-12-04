@@ -258,11 +258,15 @@ class TestAppEndpoints(unittest.TestCase):
         before_bytes = v_path.read_bytes() if v_path.exists() else None
 
         class _FakeResp:
-            def __init__(self, payload: dict):
+            def __init__(self, payload: dict, final_url: str = ""):
                 self._raw = json.dumps(payload).encode("utf-8")
+                self._final_url = final_url
 
             def read(self, _n: int = -1) -> bytes:
                 return self._raw
+
+            def geturl(self) -> str:
+                return self._final_url
 
             def __enter__(self):
                 return self
@@ -270,19 +274,22 @@ class TestAppEndpoints(unittest.TestCase):
             def __exit__(self, exc_type, exc, tb):
                 return False
 
-        # 1. Newer remote build + SHA-256 metadata + SSRF repo sanitization check
+        # 1. Newer remote build + SHA-256 metadata + SSRF repo sanitization + releases/latest/download primary check
         requested_urls = []
 
         def _fake_urlopen_newer(req, timeout=4.0):
             requested_urls.append(req.full_url)
-            return _FakeResp({
-                "version": "9.9.9",
-                "build": 2099123199,
-                "apk_build": 2099123199,
-                "release_notes": "Security release",
-                "ota_sha256": "a" * 64,
-                "apk_sha256": "b" * 64,
-            })
+            return _FakeResp(
+                {
+                    "version": "9.9.9",
+                    "build": 2099123199,
+                    "apk_build": 2099123199,
+                    "release_notes": "Security release",
+                    "ota_sha256": "a" * 64,
+                    "apk_sha256": "b" * 64,
+                },
+                final_url="https://objects.githubusercontent.com/github-production-release-asset/version.json",
+            )
 
         with patch("backend.app.get_ota_status", return_value={
             "version": "2.5.2",
@@ -301,8 +308,110 @@ class TestAppEndpoints(unittest.TestCase):
             self.assertEqual(payload["build"], 2099123199)
             self.assertEqual(payload["ota_sha256"], "a" * 64)
             self.assertEqual(payload["apk_sha256"], "b" * 64)
-            # Malformed github_repo must fall back to solotreason/TvC
-            self.assertTrue(requested_urls[0].startswith("https://raw.githubusercontent.com/solotreason/TvC/"))
+            self.assertEqual(
+                payload["ota_bundle_url"],
+                "https://github.com/solotreason/TvC/releases/latest/download/ota_bundle.zip",
+            )
+            self.assertEqual(
+                payload["apk_url"],
+                "https://github.com/solotreason/TvC/releases/latest/download/Timecard-Tracker.apk",
+            )
+            # Malformed github_repo must fall back to solotreason/TvC and query releases/latest/download FIRST
+            self.assertTrue(
+                requested_urls[0].startswith("https://github.com/solotreason/TvC/releases/latest/download/version.json")
+            )
+
+        # 1b. HTTP 302 redirect chain (github.com -> github.com/releases/download -> objects.githubusercontent.com)
+        #     plus untrusted redirect rejection & fallback to raw.githubusercontent.com
+        redirect_seen = []
+
+        def _fake_urlopen_redirect_chain(req, timeout=4.0):
+            url = req.full_url
+            redirect_seen.append(url)
+            if "releases/latest/download/version.json" in url:
+                raise urllib.error.HTTPError(
+                    url,
+                    302,
+                    "Found",
+                    {"Location": "https://github.com/solotreason/TvC/releases/download/v2.5.4-1/version.json"},
+                    None,
+                )
+            if "releases/download/v2.5.4-1/version.json" in url:
+                raise urllib.error.HTTPError(
+                    url,
+                    302,
+                    "Found",
+                    {"Location": "https://objects.githubusercontent.com/github-production-release-asset-123/version.json"},
+                    None,
+                )
+            if url.startswith("https://objects.githubusercontent.com/"):
+                return _FakeResp(
+                    {
+                        "version": "2.5.4",
+                        "build": 2026120301,
+                        "apk_build": 2026120301,
+                        "release_notes": "Redirect verified",
+                    },
+                    final_url=url,
+                )
+            raise AssertionError(f"Unexpected URL visited: {url}")
+
+        with patch("backend.app.get_ota_status", return_value={
+            "version": "2.5.3",
+            "build": 2026112601,
+            "apk_build": 2026112601,
+            "github_repo": "solotreason/TvC",
+        }), patch("urllib.request.urlopen", side_effect=_fake_urlopen_redirect_chain):
+            resp_redir = self.client.post("/api/ota/check")
+            self.assertEqual(resp_redir.status_code, 200)
+            p_redir = resp_redir.json()
+            self.assertTrue(p_redir["checked_remote"])
+            self.assertTrue(p_redir["update_available"])
+            self.assertEqual(p_redir["version"], "2.5.4")
+            self.assertEqual(len(redirect_seen), 3)
+            self.assertIn("https://github.com/solotreason/TvC/releases/latest/download/version.json", redirect_seen[0])
+            self.assertEqual(redirect_seen[1], "https://github.com/solotreason/TvC/releases/download/v2.5.4-1/version.json")
+            self.assertTrue(redirect_seen[2].startswith("https://objects.githubusercontent.com/"))
+
+        # 1c. Untrusted redirect domain on primary URL is blocked and falls back cleanly to raw.githubusercontent.com
+        fallback_seen = []
+
+        def _fake_urlopen_untrusted_redirect(req, timeout=4.0):
+            url = req.full_url
+            fallback_seen.append(url)
+            if "releases/latest/download/version.json" in url:
+                raise urllib.error.HTTPError(
+                    url,
+                    302,
+                    "Found",
+                    {"Location": "https://evil.example.com/version.json"},
+                    None,
+                )
+            if url.startswith("https://raw.githubusercontent.com/solotreason/TvC/main/version.json"):
+                return _FakeResp(
+                    {
+                        "version": "2.5.4",
+                        "build": 2026120301,
+                        "apk_build": 2026112601,
+                    },
+                    final_url=url,
+                )
+            raise AssertionError(f"Should not contact untrusted host: {url}")
+
+        with patch("backend.app.get_ota_status", return_value={
+            "version": "2.5.3",
+            "build": 2026112601,
+            "apk_build": 2026112601,
+            "github_repo": "solotreason/TvC",
+        }), patch("urllib.request.urlopen", side_effect=_fake_urlopen_untrusted_redirect):
+            resp_fb = self.client.post("/api/ota/check")
+            self.assertEqual(resp_fb.status_code, 200)
+            p_fb = resp_fb.json()
+            self.assertTrue(p_fb["checked_remote"])
+            self.assertTrue(p_fb["update_available"])
+            self.assertEqual(len(fallback_seen), 2)
+            self.assertTrue(fallback_seen[0].startswith("https://github.com/solotreason/TvC/releases/latest/download/version.json"))
+            self.assertTrue(fallback_seen[1].startswith("https://raw.githubusercontent.com/solotreason/TvC/main/version.json"))
 
         # 2. Equal remote build -> up_to_date=True, update_available=False
         with patch("backend.app.get_ota_status", return_value={

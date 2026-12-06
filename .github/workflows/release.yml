@@ -6,6 +6,7 @@ on:
       - main
     paths:
       - "version.json"
+      - ".github/workflows/release.yml"
   workflow_dispatch:
 
 permissions:
@@ -170,9 +171,67 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Set up Android SDK
+      - name: Configure pre-installed Android SDK & licenses
         if: steps.decide_apk.outputs.need_apk_build == 'true'
-        uses: android-actions/setup-android@v3
+        shell: bash
+        run: |
+          ANDROID_HOME="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          if [ ! -d "$ANDROID_HOME" ]; then
+            echo "ERROR: Pre-installed Android SDK directory not found at $ANDROID_HOME" >&2
+            exit 1
+          fi
+
+          if command -v sudo >/dev/null 2>&1; then
+            sudo chown -R "$(id -u):$(id -g)" "$ANDROID_HOME" || true
+          fi
+
+          export ANDROID_HOME
+          export ANDROID_SDK_ROOT="$ANDROID_HOME"
+          {
+            echo "ANDROID_HOME=$ANDROID_HOME"
+            echo "ANDROID_SDK_ROOT=$ANDROID_HOME"
+          } >> "$GITHUB_ENV"
+          if [ -d "$ANDROID_HOME/platform-tools" ]; then
+            echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          fi
+
+          SDKMANAGER=""
+          if [ -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
+            SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          elif [ -x "$ANDROID_HOME/tools/bin/sdkmanager" ]; then
+            SDKMANAGER="$ANDROID_HOME/tools/bin/sdkmanager"
+          else
+            for candidate in "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager; do
+              if [ -x "$candidate" ]; then
+                SDKMANAGER="$candidate"
+                break
+              fi
+            done
+          fi
+          if [ -z "$SDKMANAGER" ] && command -v sdkmanager >/dev/null 2>&1; then
+            SDKMANAGER="$(command -v sdkmanager)"
+          fi
+          if [ -z "$SDKMANAGER" ]; then
+            echo "ERROR: sdkmanager not found under $ANDROID_HOME" >&2
+            exit 1
+          fi
+          echo "Configured ANDROID_HOME=$ANDROID_HOME (sdkmanager=$SDKMANAGER)"
+
+          (set +o pipefail; yes | "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --licenses >/dev/null 2>&1) \
+            || (set +o pipefail; yes | "$SDKMANAGER" --licenses >/dev/null 2>&1) \
+            || true
+
+          if [ ! -d "$ANDROID_HOME/platforms/android-34" ] || [ ! -d "$ANDROID_HOME/build-tools/34.0.0" ]; then
+            (set +o pipefail; yes | "$SDKMANAGER" --sdk_root="$ANDROID_HOME" "platforms;android-34" "build-tools;34.0.0") \
+              || (set +o pipefail; yes | "$SDKMANAGER" "platforms;android-34" "build-tools;34.0.0")
+          fi
+
+          printf 'sdk.dir=%s\n' "$ANDROID_HOME" > android/local.properties
+
+          if [ ! -s "$HOME/.android/debug.keystore" ]; then
+            echo "ERROR: $HOME/.android/debug.keystore missing after Android SDK setup!" >&2
+            exit 1
+          fi
 
       - name: Sync web assets and compile signed Timecard-Tracker.apk
         if: steps.decide_apk.outputs.need_apk_build == 'true'
@@ -186,10 +245,11 @@ jobs:
 
           keytool -list -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey >/dev/null
 
-          python3 - <<'PY'
+          python - <<'PY'
           import json
           import os
-          import shutil
+          import sys
+          sys.path.insert(0, os.getcwd())
           import run as runner
 
           repo = os.environ.get("GITHUB_REPOSITORY") or "solotreason/TvC"

@@ -6,6 +6,8 @@ and audit logs for tracking mid-week punch and pay changes.
 import sqlite3
 import json
 import os
+import re
+from datetime import datetime
 from typing import Dict, Any, List, Optional
 
 ACTIVE_WEEK_LIMIT = 8
@@ -138,12 +140,30 @@ def init_db():
             updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         );
 
+        CREATE TABLE IF NOT EXISTS paychecks (
+            statement_id TEXT PRIMARY KEY,
+            pay_date TEXT NOT NULL,
+            pay_period TEXT DEFAULT '',
+            check_type TEXT DEFAULT 'Normal',
+            gross_pay REAL DEFAULT 0.0,
+            pre_tax_deductions REAL DEFAULT 0.0,
+            taxes REAL DEFAULT 0.0,
+            deductions REAL DEFAULT 0.0,
+            net_pay REAL DEFAULT 0.0,
+            total_hours REAL DEFAULT 0.0,
+            ytd_gross REAL DEFAULT 0.0,
+            ytd_net REAL DEFAULT 0.0,
+            details_json TEXT DEFAULT '{}',
+            synced_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        );
+
         -- Performance Indexes
         CREATE INDEX IF NOT EXISTS idx_shifts_week ON shifts(week_end_date);
         CREATE INDEX IF NOT EXISTS idx_shift_details_date ON shift_details(shift_date);
         CREATE INDEX IF NOT EXISTS idx_shift_audit_date ON shift_audit_log(date);
         CREATE INDEX IF NOT EXISTS idx_shift_audit_week ON shift_audit_log(week_end_date);
         CREATE INDEX IF NOT EXISTS idx_corrections_time ON corrections(timestamp);
+        CREATE INDEX IF NOT EXISTS idx_paychecks_pay_date ON paychecks(pay_date);
         """)
     finally:
         conn.close()
@@ -671,7 +691,7 @@ def load_archive_vault() -> Dict[str, Any]:
         except Exception:
             pass
 
-    return {"archived_weeks": [], "week_details": {}, "audit_logs": [], "corrections": []}
+    return {"archived_weeks": [], "week_details": {}, "audit_logs": [], "corrections": [], "paychecks": []}
 
 
 def trigger_full_vault_sync(emp_id: Optional[str] = None) -> Dict[str, Any]:
@@ -735,13 +755,28 @@ def trigger_full_vault_sync(emp_id: Optional[str] = None) -> Dict[str, Any]:
     all_merged_corrs = list(corrs_map.values())
     all_merged_corrs.sort(key=lambda x: str(x.get("timestamp") or ""), reverse=True)
 
+    # Merge paychecks (preserving detailed breakdowns over summary-only rows)
+    sqlite_paychecks = get_all_paychecks(include_vault=False)
+    vault_paychecks = current_vault.get("paychecks", [])
+    paychecks_map: Dict[str, Dict[str, Any]] = {}
+    for p in vault_paychecks + sqlite_paychecks:
+        if isinstance(p, dict) and p.get("statement_id"):
+            sid = str(p["statement_id"])
+            paychecks_map[sid] = _merge_paycheck_records(paychecks_map.get(sid), p)
+    all_merged_paychecks = sorted(
+        paychecks_map.values(),
+        key=lambda x: (str(x.get("pay_date") or ""), str(x.get("statement_id") or "")),
+        reverse=True,
+    )
+
     # Save to local archive vault file
     archive_payload = {
         "emp_id": emp_id,
         "archived_weeks": sorted_weeks,
         "week_details": saved_details,
         "audit_logs": all_merged_audits,
-        "corrections": all_merged_corrs
+        "corrections": all_merged_corrs,
+        "paychecks": all_merged_paychecks,
     }
     try:
         os.makedirs(os.path.dirname(ARCHIVE_FILE), exist_ok=True)
@@ -760,10 +795,11 @@ def trigger_full_vault_sync(emp_id: Optional[str] = None) -> Dict[str, Any]:
                 local_archived_weeks=sorted_weeks,
                 local_week_details=saved_details,
                 local_audit_logs=all_merged_audits,
-                local_corrections=all_merged_corrs
+                local_corrections=all_merged_corrs,
+                local_paychecks=all_merged_paychecks,
             )
             if cloud_result.get("success"):
-                print(f"[MongoDB] Preserved {len(sorted_weeks)} weeks, {len(all_merged_audits)} punch audits, {len(all_merged_corrs)} corrections in MongoDB Atlas for emp_id: {emp_id}")
+                print(f"[MongoDB] Preserved {len(sorted_weeks)} weeks, {len(all_merged_paychecks)} paychecks, {len(all_merged_audits)} punch audits, {len(all_merged_corrs)} corrections in MongoDB Atlas for emp_id: {emp_id}")
             else:
                 print(f"[MongoDB] Cloud sync notice: {cloud_result.get('error')}")
         except Exception as ex:
@@ -776,7 +812,8 @@ def trigger_full_vault_sync(emp_id: Optional[str] = None) -> Dict[str, Any]:
         "cloud_synced": cloud_result.get("success", False),
         "total_weeks": len(sorted_weeks),
         "total_audits": len(all_merged_audits),
-        "total_corrections": len(all_merged_corrs)
+        "total_corrections": len(all_merged_corrs),
+        "total_paychecks": len(all_merged_paychecks),
     }
 
 
@@ -843,8 +880,265 @@ def get_latest_sync_status() -> Optional[Dict[str, Any]]:
         conn.close()
 
 
+def _normalize_paycheck_details(raw_details: Any) -> Dict[str, Any]:
+    if isinstance(raw_details, dict):
+        return raw_details
+    if isinstance(raw_details, str) and raw_details.strip():
+        try:
+            parsed = json.loads(raw_details)
+            if isinstance(parsed, dict):
+                return parsed
+        except Exception:
+            pass
+    return {}
+
+
+def _merge_paycheck_records(existing: Optional[Dict[str, Any]], incoming: Dict[str, Any]) -> Dict[str, Any]:
+    """
+    Merges two paycheck dicts for the same statement_id so a summary-only list refresh
+    never overwrites previously fetched Gross/Tax/Deduction/Hours breakdown details.
+    """
+    base = dict(existing) if isinstance(existing, dict) else {}
+    inc = dict(incoming) if isinstance(incoming, dict) else {}
+
+    base_det = _normalize_paycheck_details(base.get("details") if "details" in base else base.get("details_json"))
+    inc_det = _normalize_paycheck_details(inc.get("details") if "details" in inc else inc.get("details_json"))
+    merged_det = dict(base_det)
+    for k, v in inc_det.items():
+        if v or k not in merged_det:
+            merged_det[k] = v
+
+    def _pick_num(field: str) -> float:
+        inc_val = float(inc.get(field) or 0.0)
+        base_val = float(base.get(field) or 0.0)
+        if abs(inc_val) > 0.0001:
+            return round(inc_val, 2)
+        return round(base_val, 2)
+
+    def _pick_str(field: str, default: str = "") -> str:
+        inc_val = str(inc.get(field) or "").strip()
+        base_val = str(base.get(field) or "").strip()
+        return inc_val or base_val or default
+
+    return {
+        "statement_id": _pick_str("statement_id"),
+        "pay_date": _pick_str("pay_date"),
+        "pay_period": _pick_str("pay_period"),
+        "check_type": _pick_str("check_type", "Normal"),
+        "gross_pay": _pick_num("gross_pay"),
+        "pre_tax_deductions": _pick_num("pre_tax_deductions"),
+        "taxes": _pick_num("taxes"),
+        "deductions": _pick_num("deductions"),
+        "net_pay": _pick_num("net_pay"),
+        "total_hours": _pick_num("total_hours"),
+        "ytd_gross": _pick_num("ytd_gross"),
+        "ytd_net": _pick_num("ytd_net"),
+        "details": merged_det,
+        "synced_at": _pick_str("synced_at"),
+    }
+
+
+def upsert_paychecks(paychecks_list: List[Dict[str, Any]]) -> List[str]:
+    """
+    Inserts or merges Dayforce paycheck records into SQLite.
+    Preserves existing breakdown fields when a summary-only refresh arrives.
+    Returns list of newly inserted statement_ids.
+    """
+    if not paychecks_list:
+        return []
+    conn = get_connection()
+    newly_added: List[str] = []
+    try:
+        with conn:
+            for item in paychecks_list:
+                if not isinstance(item, dict) or not item.get("statement_id"):
+                    continue
+                sid = str(item["statement_id"]).strip()
+                existing_row = conn.execute(
+                    "SELECT * FROM paychecks WHERE statement_id = ?", (sid,)
+                ).fetchone()
+                if existing_row is None:
+                    newly_added.append(sid)
+                    merged = _merge_paycheck_records(None, item)
+                else:
+                    merged = _merge_paycheck_records(dict(existing_row), item)
+
+                conn.execute(
+                    """
+                    INSERT INTO paychecks (
+                        statement_id, pay_date, pay_period, check_type,
+                        gross_pay, pre_tax_deductions, taxes, deductions,
+                        net_pay, total_hours, ytd_gross, ytd_net,
+                        details_json, synced_at
+                    ) VALUES (
+                        :statement_id, :pay_date, :pay_period, :check_type,
+                        :gross_pay, :pre_tax_deductions, :taxes, :deductions,
+                        :net_pay, :total_hours, :ytd_gross, :ytd_net,
+                        :details_json, CURRENT_TIMESTAMP
+                    )
+                    ON CONFLICT(statement_id) DO UPDATE SET
+                        pay_date = excluded.pay_date,
+                        pay_period = excluded.pay_period,
+                        check_type = excluded.check_type,
+                        gross_pay = excluded.gross_pay,
+                        pre_tax_deductions = excluded.pre_tax_deductions,
+                        taxes = excluded.taxes,
+                        deductions = excluded.deductions,
+                        net_pay = excluded.net_pay,
+                        total_hours = excluded.total_hours,
+                        ytd_gross = excluded.ytd_gross,
+                        ytd_net = excluded.ytd_net,
+                        details_json = excluded.details_json,
+                        synced_at = CURRENT_TIMESTAMP
+                    """,
+                    {
+                        **merged,
+                        "details_json": json.dumps(merged.get("details") or {}),
+                    },
+                )
+    finally:
+        conn.close()
+    return newly_added
+
+
+def get_all_paychecks(include_vault: bool = True) -> List[Dict[str, Any]]:
+    """Returns all stored paychecks merged with the permanent archive vault, newest pay_date first."""
+    conn = get_connection()
+    rows: List[Dict[str, Any]] = []
+    try:
+        cursor = conn.execute("SELECT * FROM paychecks ORDER BY pay_date DESC, statement_id DESC")
+        for r in cursor.fetchall():
+            d = dict(r)
+            d["details"] = _normalize_paycheck_details(d.pop("details_json", "{}"))
+            rows.append(d)
+    finally:
+        conn.close()
+
+    merged_map: Dict[str, Dict[str, Any]] = {}
+    if include_vault:
+        vault = load_archive_vault()
+        for vp in vault.get("paychecks", []):
+            if isinstance(vp, dict) and vp.get("statement_id"):
+                sid = str(vp["statement_id"])
+                merged_map[sid] = _merge_paycheck_records(merged_map.get(sid), vp)
+
+    for sp in rows:
+        sid = str(sp["statement_id"])
+        merged_map[sid] = _merge_paycheck_records(merged_map.get(sid), sp)
+
+    return sorted(
+        merged_map.values(),
+        key=lambda x: (str(x.get("pay_date") or ""), str(x.get("statement_id") or "")),
+        reverse=True,
+    )
+
+
+def _parse_iso_date(date_str: Optional[str]) -> Optional[datetime]:
+    if not date_str:
+        return None
+    s = str(date_str).strip()
+    m = re.match(r"^(\d{4})-(\d{2})-(\d{2})", s)
+    if m:
+        try:
+            return datetime(int(m.group(1)), int(m.group(2)), int(m.group(3)))
+        except ValueError:
+            return None
+    m_us = re.match(r"^(\d{1,2})/(\d{1,2})/(\d{4})", s)
+    if m_us:
+        try:
+            return datetime(int(m_us.group(3)), int(m_us.group(1)), int(m_us.group(2)))
+        except ValueError:
+            return None
+    return None
+
+
+def _extract_period_end_date(pay_period: Optional[str]) -> Optional[str]:
+    if not pay_period:
+        return None
+    matches = re.findall(r"(\d{1,2}/\d{1,2}/\d{4}|\d{4}-\d{2}-\d{2})", str(pay_period))
+    if not matches:
+        return None
+    dt = _parse_iso_date(matches[-1])
+    return dt.strftime("%Y-%m-%d") if dt else None
+
+
+def reconcile_paychecks_with_weeks(
+    paychecks: List[Dict[str, Any]],
+    weeks: List[Dict[str, Any]],
+) -> List[Dict[str, Any]]:
+    """
+    Matches each paycheck against synced TvC timecard weeks (by pay_period end date or
+    closest week_end_date within 0-9 days before pay_date) to flag gross pay / hours discrepancies.
+    """
+    weeks_by_date: Dict[str, Dict[str, Any]] = {}
+    parsed_weeks: List[tuple] = []
+    for w in weeks or []:
+        if not isinstance(w, dict) or not w.get("week_end_date"):
+            continue
+        wed = str(w["week_end_date"])
+        weeks_by_date[wed] = w
+        dt = _parse_iso_date(wed)
+        if dt:
+            parsed_weeks.append((dt, w))
+
+    reconciled: List[Dict[str, Any]] = []
+    for raw_p in paychecks or []:
+        p = dict(raw_p)
+        matched_week: Optional[Dict[str, Any]] = None
+        is_normal = str(p.get("check_type") or "Normal").strip().lower() == "normal"
+
+        # 1. Exact match on pay_period end date if available
+        period_end = _extract_period_end_date(p.get("pay_period"))
+        if period_end and period_end in weeks_by_date:
+            matched_week = weeks_by_date[period_end]
+
+        # 2. Otherwise, for Normal paychecks, match closest week_end_date 0..9 days before pay_date
+        if matched_week is None and is_normal:
+            pay_dt = _parse_iso_date(p.get("pay_date"))
+            if pay_dt:
+                best_delta = None
+                for w_dt, w_obj in parsed_weeks:
+                    delta = (pay_dt - w_dt).days
+                    if 0 <= delta <= 9:
+                        if best_delta is None or delta < best_delta:
+                            best_delta = delta
+                            matched_week = w_obj
+
+        if matched_week:
+            tc_gross = round(float(matched_week.get("gross_pay") or 0.0), 2)
+            tc_hours = round(float(matched_week.get("total_hours") or 0.0), 2)
+            pc_gross = round(float(p.get("gross_pay") or 0.0), 2)
+            pc_hours = round(float(p.get("total_hours") or 0.0), 2)
+
+            p["matched_week_end"] = matched_week["week_end_date"]
+            p["timecard_gross"] = tc_gross
+            p["timecard_hours"] = tc_hours
+
+            if pc_gross > 0.005:
+                gross_diff = round(pc_gross - tc_gross, 2)
+                hours_diff = round(pc_hours - tc_hours, 2) if pc_hours > 0.005 else None
+                p["gross_diff"] = gross_diff
+                p["hours_diff"] = hours_diff
+                p["reconcile_status"] = "matched" if abs(gross_diff) <= 1.00 else "discrepancy"
+            else:
+                p["gross_diff"] = None
+                p["hours_diff"] = None
+                p["reconcile_status"] = "summary_only"
+        else:
+            p["matched_week_end"] = None
+            p["timecard_gross"] = None
+            p["timecard_hours"] = None
+            p["gross_diff"] = None
+            p["hours_diff"] = None
+            p["reconcile_status"] = "unmatched"
+
+        reconciled.append(p)
+
+    return reconciled
+
+
 def clear_all_data():
-    """Clears all active session timecard, time-off, and profile records, but preserves the permanent archive vault."""
+    """Clears all active session timecard, time-off, paycheck, and profile records, but preserves the permanent archive vault."""
     conn = get_connection()
     try:
         with conn:
@@ -857,6 +1151,7 @@ def clear_all_data():
                 DELETE FROM entitlements;
                 DELETE FROM employee_profile;
                 DELETE FROM sync_logs;
+                DELETE FROM paychecks;
             """)
     finally:
         conn.close()

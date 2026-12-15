@@ -19,16 +19,19 @@ from pydantic import BaseModel, Field
 
 from .database import (
     ARCHIVE_FILE,
+    _merge_paycheck_records,
     clear_all_data,
     get_active_and_archived_weeks,
     get_all_audit_logs,
     get_all_corrections,
+    get_all_paychecks,
     get_all_weeks,
     get_entitlements,
     get_latest_sync_status,
     get_week_details,
     init_db,
     load_archive_vault,
+    reconcile_paychecks_with_weeks,
 )
 from .mongo_vault import sync_cloud_archive
 from .scraper import check_auth_status, launch_login_flow, logout_portal_session, run_timecard_sync
@@ -156,6 +159,7 @@ class ArchiveSyncPayload(BaseModel):
     week_details: Optional[dict] = None
     audit_logs: Optional[list] = None
     corrections: Optional[list] = None
+    paychecks: Optional[list] = None
 
 
 @app.post("/api/archive/sync")
@@ -218,12 +222,28 @@ def sync_archive_vault(payload: ArchiveSyncPayload, background_tasks: Background
             merged_corrs_dict[k] = c
     all_merged_corrs = list(merged_corrs_dict.values())
 
+    local_paychecks = payload.paychecks or []
+    if not local_paychecks:
+        local_paychecks = get_all_paychecks(include_vault=False)
+    vault_paychecks = current_vault.get("paychecks", [])
+    merged_paychecks_dict = {}
+    for p in vault_paychecks + local_paychecks:
+        if isinstance(p, dict) and p.get("statement_id"):
+            sid = str(p["statement_id"])
+            merged_paychecks_dict[sid] = _merge_paycheck_records(merged_paychecks_dict.get(sid), p)
+    all_merged_paychecks = sorted(
+        merged_paychecks_dict.values(),
+        key=lambda x: (str(x.get("pay_date") or ""), str(x.get("statement_id") or "")),
+        reverse=True,
+    )
+
     archive_data = {
         "emp_id": emp_id,
         "archived_weeks": sorted_weeks,
         "week_details": merged_details,
         "audit_logs": all_merged_audits,
         "corrections": all_merged_corrs,
+        "paychecks": all_merged_paychecks,
     }
 
     try:
@@ -241,6 +261,7 @@ def sync_archive_vault(payload: ArchiveSyncPayload, background_tasks: Background
             local_week_details=merged_details,
             local_audit_logs=all_merged_audits,
             local_corrections=all_merged_corrs,
+            local_paychecks=all_merged_paychecks,
         )
         cloud_synced = cloud_result.get("success", False)
     else:
@@ -251,6 +272,7 @@ def sync_archive_vault(payload: ArchiveSyncPayload, background_tasks: Background
             local_week_details=merged_details,
             local_audit_logs=all_merged_audits,
             local_corrections=all_merged_corrs,
+            local_paychecks=all_merged_paychecks,
         )
         cloud_synced = True
 
@@ -262,6 +284,7 @@ def sync_archive_vault(payload: ArchiveSyncPayload, background_tasks: Background
         "archived_weeks": sorted_weeks,
         "audit_logs": all_merged_audits,
         "corrections": all_merged_corrs,
+        "paychecks": all_merged_paychecks,
     }
 
 
@@ -356,6 +379,69 @@ def list_corrections():
         corrections = list(seen.values())
         corrections.sort(key=lambda x: str(x.get("timestamp") or ""), reverse=True)
     return {"corrections": corrections}
+
+
+class PaycheckSyncRequest(BaseModel):
+    headless: bool = True
+    max_details: int = Field(default=6, ge=0, le=52)
+
+
+@app.get("/api/paychecks")
+def list_paychecks():
+    """Returns all synced & archived Dayforce paychecks reconciled against TvC timecard weeks."""
+    paychecks = get_all_paychecks(include_vault=True)
+    split = get_active_and_archived_weeks(limit=8)
+    weeks_map = {}
+    for w in (split.get("archived_weeks") or []) + (split.get("weeks") or []):
+        if isinstance(w, dict) and w.get("week_end_date"):
+            weeks_map[w["week_end_date"]] = w
+    reconciled = reconcile_paychecks_with_weeks(paychecks, list(weeks_map.values()))
+
+    total_net = round(sum(float(p.get("net_pay") or 0.0) for p in reconciled), 2)
+    total_gross = round(sum(float(p.get("gross_pay") or 0.0) for p in reconciled if float(p.get("gross_pay") or 0.0) > 0), 2)
+    years = sorted({str(p.get("pay_date") or "")[:4] for p in reconciled if len(str(p.get("pay_date") or "")) >= 4}, reverse=True)
+    return {
+        "paychecks": reconciled,
+        "summary": {
+            "total_count": len(reconciled),
+            "total_net": total_net,
+            "total_gross": total_gross,
+            "latest_paycheck": reconciled[0] if reconciled else None,
+            "years": years,
+        },
+    }
+
+
+def _execute_paycheck_sync(headless: bool, max_details: int):
+    global sync_in_progress
+    with sync_lock:
+        sync_in_progress = True
+        update_sync_progress(5, "Starting Paycheck Sync", "Connecting to Dayforce Earnings portal...")
+        try:
+            from .scraper import run_paycheck_sync
+            run_paycheck_sync(
+                headless=headless,
+                max_details=max_details,
+                progress_callback=update_sync_progress,
+            )
+        except Exception as e:
+            update_sync_progress(0, "Error", str(e), False)
+        finally:
+            sync_in_progress = False
+
+
+@app.post("/api/paychecks/sync")
+def trigger_paycheck_sync(background_tasks: BackgroundTasks, req: Optional[PaycheckSyncRequest] = None):
+    if sync_in_progress:
+        return JSONResponse(status_code=409, content={"message": "A sync is already in progress"})
+    headless = True if req is None else req.headless
+    max_details = 6 if req is None else req.max_details
+    background_tasks.add_task(_execute_paycheck_sync, headless, max_details)
+    return {
+        "message": "Paycheck sync started in background",
+        "headless": headless,
+        "max_details": max_details,
+    }
 
 
 @app.get("/api/auth/status")

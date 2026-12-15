@@ -71,8 +71,11 @@ final class PortalHelper {
 
     static final String DEFAULT_TIMECARD_PATH = "/us/en/tools-and-resources/pay-and-benefits/time-card-viewer.html";
     static final String DEFAULT_TIMEOFF_PATH = "/us/en/tools-and-resources/pay-and-benefits/time-off-viewer.html";
+    static final String DAYFORCE_EARNINGS_HASH = "#RW1wbG95ZWVFYXJuaW5nPyZPbk5hdmlnYXRlPUNyZWF0ZU5ld1JlcXVlc3Q%3D";
 
     private static final String DEFAULT_PORTAL_BASE_B64 = "aHR0cHM6Ly93d3cudXBzZXJzLmNvbQ==";
+    private static final String DEFAULT_PAYCHECK_PATH_B64 =
+            "L3VzL2VuL3Rvb2xzLWFuZC1yZXNvdXJjZXMvYXBwbGljYXRpb25zL3ZpZXctcGF5Y2hlY2stZGF5Zm9yY2UuaHRtbA==";
     private static final String USER_AGENT_MOBILE =
             "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36";
 
@@ -111,6 +114,15 @@ final class PortalHelper {
     /** Returns the full portal Time Off Viewer URL. */
     static String getTimeoffPortalUrl(Context context) {
         return getPortalBaseUrl(context) + DEFAULT_TIMEOFF_PATH;
+    }
+
+    /** Returns the portal SSO entry URL for Dayforce paychecks. */
+    static String getPaycheckPortalUrl(Context context) {
+        String path = new String(
+                Base64.decode(DEFAULT_PAYCHECK_PATH_B64, Base64.DEFAULT),
+                StandardCharsets.UTF_8
+        );
+        return getPortalBaseUrl(context) + path;
     }
 
     private static String stripTrailingSlash(String url) {
@@ -218,7 +230,10 @@ final class PortalHelper {
             }
         } catch (Exception ignored) {}
 
-        return pathOnly.contains("/time-card-viewer") || pathOnly.contains("/time-off-viewer");
+        return pathOnly.contains("/time-card-viewer")
+                || pathOnly.contains("/time-off-viewer")
+                || pathOnly.contains("/view-paycheck-dayforce")
+                || withoutQuery.contains("dayforcehcm.com");
     }
 
     /** Returns true when a URL is the Time Card / Time Off Viewer destination page (never login/welcome pages). */
@@ -601,6 +616,10 @@ final class PortalHelper {
                         existing.optJSONArray("corrections"),
                         new String[]{"timestamp", "item", "old_val", "new_val"}
                 ));
+                combined.put("paychecks", mergePaychecksArray(
+                        incoming.optJSONArray("paychecks"),
+                        existing.optJSONArray("paychecks")
+                ));
 
                 writeTextFileAtomic(context, ARCHIVE_FILENAME, combined.toString());
             } catch (Exception ignored) {}
@@ -677,6 +696,61 @@ final class PortalHelper {
             String k = sb.toString();
             if (overwrite || !map.containsKey(k)) {
                 map.put(k, obj);
+            }
+        }
+    }
+
+    private static JSONArray mergePaychecksArray(JSONArray incoming, JSONArray existing) {
+        LinkedHashMap<String, JSONObject> map = new LinkedHashMap<>();
+        putPaychecks(map, existing);
+        putPaychecks(map, incoming);
+        List<JSONObject> list = new ArrayList<>(map.values());
+        Collections.sort(list, (a, b) -> {
+            String ka = a.optString("pay_date", "") + "|" + a.optString("statement_id", "");
+            String kb = b.optString("pay_date", "") + "|" + b.optString("statement_id", "");
+            return kb.compareTo(ka);
+        });
+        JSONArray out = new JSONArray();
+        for (JSONObject item : list) {
+            out.put(item);
+        }
+        return out;
+    }
+
+    private static void putPaychecks(LinkedHashMap<String, JSONObject> map, JSONArray arr) {
+        if (arr == null) return;
+        for (int i = 0; i < arr.length(); i++) {
+            JSONObject obj = arr.optJSONObject(i);
+            if (obj == null) continue;
+            String sid = obj.optString("statement_id", "").trim();
+            if (sid.isEmpty()) continue;
+            JSONObject prev = map.get(sid);
+            if (prev == null) {
+                map.put(sid, obj);
+            } else {
+                // Prefer non-zero breakdown fields so summary-only refreshes never erase details
+                try {
+                    JSONObject merged = new JSONObject(prev.toString());
+                    Iterator<String> keys = obj.keys();
+                    while (keys.hasNext()) {
+                        String k = keys.next();
+                        Object v = obj.opt(k);
+                        if (v instanceof Number) {
+                            if (Math.abs(((Number) v).doubleValue()) > 0.0001 || merged.optDouble(k, 0.0) == 0.0) {
+                                merged.put(k, v);
+                            }
+                        } else if (v instanceof JSONObject) {
+                            if (((JSONObject) v).length() > 0 || merged.optJSONObject(k) == null) {
+                                merged.put(k, v);
+                            }
+                        } else if (v != null && !v.toString().trim().isEmpty()) {
+                            merged.put(k, v);
+                        }
+                    }
+                    map.put(sid, merged);
+                } catch (Exception ignored) {
+                    map.put(sid, obj);
+                }
             }
         }
     }

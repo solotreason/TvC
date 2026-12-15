@@ -17,12 +17,17 @@ from typing import Dict, Any, Optional, Callable
 from playwright.sync_api import BrowserContext, Page, Route, sync_playwright
 from .parser import parse_timecard_html
 from .timeoff_parser import parse_timeoff_html
+from .paycheck_parser import parse_dayforce_earnings_html, parse_dayforce_statement_detail_html
 from .database import (
-    init_db, save_parsed_week, upsert_entitlements, log_sync_start, log_sync_complete,
+    init_db, save_parsed_week, upsert_entitlements, upsert_paychecks, log_sync_start, log_sync_complete,
     trigger_full_vault_sync
 )
 
 _DEFAULT_PORTAL_BASE = base64.b64decode("aHR0cHM6Ly93d3cudXBzZXJzLmNvbQ==").decode("utf-8")
+_DEFAULT_PAYCHECK_PATH = base64.b64decode(
+    "L3VzL2VuL3Rvb2xzLWFuZC1yZXNvdXJjZXMvYXBwbGljYXRpb25zL3ZpZXctcGF5Y2hlY2stZGF5Zm9yY2UuaHRtbA=="
+).decode("utf-8")
+DAYFORCE_EARNINGS_HASH = "#RW1wbG95ZWVFYXJuaW5nPyZPbk5hdmlnYXRlPUNyZWF0ZU5ld1JlcXVlc3Q%3D"
 TIMECARD_PORTAL_URL = os.environ.get(
     "TIMECARD_PORTAL_URL",
     f"{_DEFAULT_PORTAL_BASE}/us/en/tools-and-resources/pay-and-benefits/time-card-viewer.html"
@@ -30,6 +35,10 @@ TIMECARD_PORTAL_URL = os.environ.get(
 TIMEOFF_PORTAL_URL = os.environ.get(
     "TIMEOFF_PORTAL_URL",
     f"{_DEFAULT_PORTAL_BASE}/us/en/tools-and-resources/pay-and-benefits/time-off-viewer.html"
+)
+PAYCHECK_PORTAL_URL = os.environ.get(
+    "PAYCHECK_PORTAL_URL",
+    f"{_DEFAULT_PORTAL_BASE}{_DEFAULT_PAYCHECK_PATH}"
 )
 PROJECT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SESSION_DIR = os.path.join(PROJECT_DIR, ".portal_session")
@@ -518,6 +527,206 @@ def run_timecard_sync(
             print(err_msg)
             notify(0, "Error", err_msg)
             log_sync_complete(sync_id, "FAILED", err_msg, weeks_synced)
+            try:
+                context.close()
+            except Exception:
+                pass
+            return {"success": False, "error": err_msg}
+
+
+def run_paycheck_sync(
+    headless: bool = True,
+    max_details: int = 6,
+    progress_callback: Optional[Callable[[int, str, str, bool], None]] = None,
+) -> Dict[str, Any]:
+    """
+    Navigates through the portal SSO entry URL to Dayforce Earnings, expands all 12 months
+    in #dgrid_0, extracts every statement summary, fetches full Gross/Tax/Deduction/Net/Hours
+    breakdowns for the most recent `max_details` statements, and persists to SQLite + Vault.
+    """
+    def notify(percent: int, stage: str, message: str, requires_login: bool = False):
+        print(f"[Paychecks {percent}%] {stage}: {message}")
+        if progress_callback:
+            try:
+                progress_callback(percent, stage, message, requires_login)
+            except Exception:
+                pass
+
+    init_db()
+    sync_id = log_sync_start()
+    os.makedirs(SESSION_DIR, exist_ok=True)
+    notify(5, "Starting Paycheck Sync", "Launching background engine for Dayforce Earnings...")
+
+    with sync_playwright() as p:
+        try:
+            context: BrowserContext = p.chromium.launch_persistent_context(
+                user_data_dir=SESSION_DIR,
+                headless=headless,
+                viewport={"width": 1280, "height": 900},
+                args=["--disable-blink-features=AutomationControlled"],
+            )
+        except Exception as launch_err:
+            msg = f"Failed to launch browser engine: {_scrub_portal_url(launch_err)}"
+            notify(0, "Error", msg)
+            log_sync_complete(sync_id, "FAILED", msg, 0)
+            return {"success": False, "error": msg}
+
+        page: Page = context.pages[0] if context.pages else context.new_page()
+
+        def route_filter(route: Route):
+            req = route.request
+            if req.resource_type in ["image", "media", "font"]:
+                route.abort()
+            else:
+                route.continue_()
+
+        page.route("**/*", route_filter)
+
+        try:
+            notify(15, "Connecting", "Opening Dayforce SSO portal...")
+            page.goto(PAYCHECK_PORTAL_URL, wait_until="domcontentloaded", timeout=60000)
+
+            # Wait for SSO redirect to Dayforce MyDayforce session URL
+            deadline = time.time() + 45.0
+            reached_dayforce = False
+            while time.time() < deadline:
+                curr_url = (page.url or "").lower()
+                if "dayforcehcm.com" in curr_url and "/mydayforce/" in curr_url:
+                    reached_dayforce = True
+                    break
+                # Auto-click Microsoft KMSI if prompted
+                try:
+                    kmsi = page.locator("#idSIButton9")
+                    if kmsi.count() > 0 and kmsi.first.is_visible():
+                        kmsi.first.click()
+                        time.sleep(1.0)
+                        continue
+                except Exception:
+                    pass
+                # Detect login screen in headless mode
+                if headless and (
+                    "login.microsoftonline.com" in curr_url
+                    or "/welcome" in curr_url
+                    or page.locator("input[name='loginfmt'], input[type='password']").count() > 0
+                ):
+                    if time.time() > deadline - 35.0:
+                        context.close()
+                        msg = "Session expired. Please log in first before syncing paychecks."
+                        notify(0, "Login Required", msg, requires_login=True)
+                        log_sync_complete(sync_id, "FAILED", msg, 0)
+                        return {"success": False, "requires_login": True, "error": msg}
+                time.sleep(0.8)
+
+            if not reached_dayforce:
+                msg = "Timed out waiting for Dayforce SSO redirect."
+                notify(0, "Failed", msg, requires_login=True)
+                log_sync_complete(sync_id, "FAILED", msg, 0)
+                context.close()
+                return {"success": False, "requires_login": True, "error": msg}
+
+            notify(30, "Opening Earnings", "Navigating to Dayforce Earnings statements...")
+            page.evaluate(
+                "(h) => { if (window.location.hash !== h) window.location.hash = h; }",
+                DAYFORCE_EARNINGS_HASH,
+            )
+
+            # Wait for #dgrid_0 statement rows to mount
+            try:
+                page.wait_for_selector("#dgrid_0 .dgrid-row", timeout=25000)
+            except Exception:
+                msg = "Earnings grid (#dgrid_0) did not load in time."
+                notify(0, "Failed", msg)
+                log_sync_complete(sync_id, "FAILED", msg, 0)
+                context.close()
+                return {"success": False, "error": msg}
+
+            time.sleep(0.8)
+            notify(45, "Expanding Months", "Expanding all 12 months of pay statements...")
+
+            # Expand every collapsed month group row (.ui-icon-triangle-1-e)
+            for _ in range(16):
+                clicked = page.evaluate("""
+                    () => {
+                        const rows = document.querySelectorAll('#dgrid_0 .dgrid-row.dgrid-collapsableRow');
+                        let count = 0;
+                        for (const row of rows) {
+                            const collapsed = row.querySelector('.dgrid-expando-icon.ui-icon-triangle-1-e');
+                            const btn = row.querySelector('button.dgrid-cell-tree-button');
+                            if (collapsed && btn) {
+                                btn.click();
+                                count++;
+                            }
+                        }
+                        return count;
+                    }
+                """)
+                if not clicked:
+                    break
+                time.sleep(0.6)
+
+            grid_html = page.content()
+            statements = parse_dayforce_earnings_html(grid_html)
+            upsert_paychecks(statements)
+            notify(60, "Statements Loaded", f"Found {len(statements)} pay statements. Loading breakdowns...")
+
+            # Fetch full Gross/Tax/Deduction/Net/Hours breakdowns for top `max_details` statements
+            details_fetched = 0
+            detail_target = min(max_details, len(statements))
+            for idx in range(detail_target):
+                stmt = statements[idx]
+                pct = min(92, 60 + int(((idx + 1) / max(1, detail_target)) * 30))
+                notify(pct, f"Statement {idx + 1} of {detail_target}", f"Loading breakdown for {stmt['pay_date']}...")
+                try:
+                    clicked_row = page.evaluate("""
+                        (stmtId) => {
+                            const btns = document.querySelectorAll('#dgrid_0 button.linkButtonClass');
+                            for (const b of btns) {
+                                if ((b.textContent || '').includes(stmtId)) {
+                                    b.click();
+                                    return true;
+                                }
+                            }
+                            return false;
+                        }
+                    """, stmt["statement_id"])
+                    if not clicked_row:
+                        continue
+                    time.sleep(1.1)
+                    try:
+                        page.wait_for_selector("table.breakdown", timeout=6000)
+                    except Exception:
+                        pass
+                    detail_parsed = parse_dayforce_statement_detail_html(
+                        page.content(),
+                        fallback_statement_id=stmt["statement_id"],
+                        fallback_pay_date=stmt["pay_date"],
+                        fallback_check_type=stmt["check_type"],
+                    )
+                    if detail_parsed:
+                        upsert_paychecks([detail_parsed])
+                        details_fetched += 1
+                except Exception as det_ex:
+                    print(f"[Paychecks] Warning fetching detail for {stmt.get('statement_id')}: {det_ex}")
+
+            try:
+                trigger_full_vault_sync()
+            except Exception as v_ex:
+                print(f"[Paychecks] Vault sync warning: {v_ex}")
+
+            msg = f"Synced {len(statements)} paychecks ({details_fetched} full breakdowns)!"
+            notify(100, "Complete", msg)
+            log_sync_complete(sync_id, "SUCCESS", msg, len(statements))
+            context.close()
+            return {
+                "success": True,
+                "paychecks_synced": len(statements),
+                "details_fetched": details_fetched,
+            }
+        except Exception as e:
+            clean_err = _scrub_portal_url(e)
+            err_msg = f"Paycheck sync error: {clean_err}"
+            notify(0, "Error", err_msg)
+            log_sync_complete(sync_id, "FAILED", err_msg, 0)
             try:
                 context.close()
             except Exception:

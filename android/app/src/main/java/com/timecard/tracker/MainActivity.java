@@ -69,8 +69,8 @@ public class MainActivity extends Activity {
     private static final String OTA_VERSION_FILENAME = "ota_version.json";
     private static final String PREFS_NAME = "tvc_prefs";
     private static final String PREF_KEY_GITHUB_REPO = "github_repo";
-    private static final long APP_BASE_BUILD = 2026120501L;
-    private static final String APP_BASE_VERSION = "2.5.4";
+    private static final long APP_BASE_BUILD = 2026121501L;
+    private static final String APP_BASE_VERSION = "2.6.0";
 
     private static final int MAX_ZIP_ENTRIES = 256;
     private static final long MAX_ZIP_TOTAL_BYTES = 50L * 1024L * 1024L;
@@ -119,6 +119,10 @@ public class MainActivity extends Activity {
 
     private String getTimeoffPortalUrl() {
         return PortalHelper.getTimeoffPortalUrl(this);
+    }
+
+    private String getPaycheckPortalUrl() {
+        return PortalHelper.getPaycheckPortalUrl(this);
     }
 
     /**
@@ -1399,6 +1403,174 @@ public class MainActivity extends Activity {
         }, 1000);
     }
 
+    private void pollForDayforceEarnings(final int attempt, final int generation, final boolean hashApplied) {
+        if (!isSyncRunning || generation != syncGeneration) return;
+        if (attempt > 55) {
+            sendFinishToDashboard(
+                    false,
+                    "Timed out loading Dayforce Earnings. Please make sure you are signed in and try again.",
+                    0,
+                    !checkCookiesLoggedIn()
+            );
+            return;
+        }
+
+        String checkJs = "(function(){" +
+                "var href = (window.location.href || '').toLowerCase();" +
+                "var isDf = href.indexOf('dayforcehcm.com') !== -1 && href.indexOf('/mydayforce/') !== -1;" +
+                "if (isDf) {" +
+                "  var rows = document.querySelectorAll('#dgrid_0 .dgrid-row');" +
+                "  if (rows && rows.length > 0) return 'GRID_READY';" +
+                "  return 'ON_DAYFORCE';" +
+                "}" +
+                "var kmsi = document.querySelector('#idSIButton9');" +
+                "var body = document.body ? (document.body.innerText || '').toLowerCase() : '';" +
+                "if (kmsi && (document.querySelector('#KmsiDescription') || body.indexOf('stay signed in?') !== -1) && kmsi.offsetParent !== null) {" +
+                "  kmsi.click(); return 'BYPASS_KMSI';" +
+                "}" +
+                "if (href.indexOf('login.microsoftonline.com') !== -1 || href.indexOf('/welcome') !== -1 || document.querySelector('input[name=\"loginfmt\"], input[type=\"password\"]')) {" +
+                "  return 'LOGIN';" +
+                "}" +
+                "return 'WAITING';" +
+                "})();";
+
+        scraperWebView.evaluateJavascript(checkJs, val -> {
+            if (!isSyncRunning || generation != syncGeneration) return;
+            String state = val != null ? val.replace("\"", "") : "WAITING";
+            if ("GRID_READY".equals(state)) {
+                sendProgressToDashboard(45, "Expanding Months", "Expanding all 12 months of pay statements...", false);
+                expandDayforceMonthsAndIngest(0, generation);
+            } else if ("ON_DAYFORCE".equals(state)) {
+                if (!hashApplied) {
+                    sendProgressToDashboard(30, "Opening Earnings", "Navigating to Dayforce Earnings statements...", false);
+                    String setHashJs = "(function(h){ if (window.location.hash !== h) { window.location.hash = h; } })("
+                            + quoteForJs(PortalHelper.DAYFORCE_EARNINGS_HASH) + ");";
+                    scraperWebView.evaluateJavascript(setHashJs, null);
+                }
+                mainHandler.postDelayed(() -> pollForDayforceEarnings(attempt + 1, generation, true), 700);
+            } else if ("LOGIN".equals(state)) {
+                if (attempt < 8) {
+                    mainHandler.postDelayed(() -> pollForDayforceEarnings(attempt + 1, generation, hashApplied), 700);
+                } else {
+                    setAuthenticatedFlag(false);
+                    sendFinishToDashboard(false, "Session expired. Please tap Log In first before syncing paychecks.", 0, true);
+                }
+            } else {
+                mainHandler.postDelayed(() -> pollForDayforceEarnings(attempt + 1, generation, hashApplied), 650);
+            }
+        });
+    }
+
+    private void expandDayforceMonthsAndIngest(final int expandPass, final int generation) {
+        if (!isSyncRunning || generation != syncGeneration) return;
+        String expandJs = "(function(){" +
+                "var rows = document.querySelectorAll('#dgrid_0 .dgrid-row.dgrid-collapsableRow');" +
+                "var clicked = 0;" +
+                "for (var i = 0; i < rows.length; i++) {" +
+                "  var collapsed = rows[i].querySelector('.dgrid-expando-icon.ui-icon-triangle-1-e');" +
+                "  var btn = rows[i].querySelector('button.dgrid-cell-tree-button');" +
+                "  if (collapsed && btn) { btn.click(); clicked++; }" +
+                "}" +
+                "return clicked;" +
+                "})();";
+
+        scraperWebView.evaluateJavascript(expandJs, countVal -> {
+            if (!isSyncRunning || generation != syncGeneration) return;
+            int clicked = 0;
+            try {
+                clicked = Integer.parseInt(countVal != null ? countVal.replace("\"", "").trim() : "0");
+            } catch (Exception ignored) {}
+            if (clicked > 0 && expandPass < 15) {
+                mainHandler.postDelayed(() -> expandDayforceMonthsAndIngest(expandPass + 1, generation), 550);
+                return;
+            }
+            // All months expanded -> ingest statement list from #dgrid_0
+            scraperWebView.evaluateJavascript("document.documentElement ? document.documentElement.outerHTML : ''", htmlJson -> {
+                if (!isSyncRunning || generation != syncGeneration) return;
+                String rawHtml = unquoteJsString(htmlJson);
+                String bridgeJs = "(function(){try{return (window.TimecardBridge && window.TimecardBridge.ingestPaychecksHtml) ? window.TimecardBridge.ingestPaychecksHtml("
+                        + quoteForJs(rawHtml) + ") : '[]';}catch(e){return '[]';}})()";
+                dashboardWebView.evaluateJavascript(bridgeJs, stmtsJson -> {
+                    if (!isSyncRunning || generation != syncGeneration) return;
+                    try {
+                        String clean = unquoteJsString(stmtsJson);
+                        JSONArray arr = new JSONArray(clean);
+                        int maxDetails = Math.min(6, arr.length());
+                        sendProgressToDashboard(60, "Statements Loaded", "Found " + arr.length() + " paychecks. Fetching breakdowns...", false);
+                        fetchDayforceStatementDetail(arr, 0, maxDetails, 0, generation);
+                    } catch (Exception e) {
+                        CookieManager.getInstance().flush();
+                        sendFinishToDashboard(true, "Paychecks synced!", 0, false);
+                    }
+                });
+            });
+        });
+    }
+
+    private void fetchDayforceStatementDetail(
+            final JSONArray statements,
+            final int idx,
+            final int maxDetails,
+            final int detailsFetched,
+            final int generation
+    ) {
+        if (!isSyncRunning || generation != syncGeneration) return;
+        if (idx >= maxDetails) {
+            CookieManager.getInstance().flush();
+            sendFinishToDashboard(
+                    true,
+                    "Synced " + statements.length() + " paychecks (" + detailsFetched + " full breakdowns)!",
+                    statements.length(),
+                    false
+            );
+            return;
+        }
+
+        JSONObject stmt = statements.optJSONObject(idx);
+        if (stmt == null) {
+            fetchDayforceStatementDetail(statements, idx + 1, maxDetails, detailsFetched, generation);
+            return;
+        }
+        final String stmtId = stmt.optString("statement_id", "");
+        final String payDate = stmt.optString("pay_date", "");
+        final String checkType = stmt.optString("check_type", "Normal");
+
+        int pct = Math.min(94, 60 + (int) (((float) (idx + 1) / Math.max(1, maxDetails)) * 32));
+        sendProgressToDashboard(pct, "Statement " + (idx + 1) + " of " + maxDetails, "Loading breakdown for " + payDate + "...", false);
+
+        String clickJs = "(function(id){" +
+                "var btns = document.querySelectorAll('#dgrid_0 button.linkButtonClass');" +
+                "for (var i = 0; i < btns.length; i++) {" +
+                "  if ((btns[i].textContent || '').indexOf(id) !== -1) { btns[i].click(); return 'CLICKED'; }" +
+                "}" +
+                "return 'NOT_FOUND';" +
+                "})(" + quoteForJs(stmtId) + ");";
+
+        scraperWebView.evaluateJavascript(clickJs, clickRes -> {
+            if (!isSyncRunning || generation != syncGeneration) return;
+            String resStr = clickRes != null ? clickRes.replace("\"", "") : "";
+            if (!"CLICKED".equals(resStr)) {
+                fetchDayforceStatementDetail(statements, idx + 1, maxDetails, detailsFetched, generation);
+                return;
+            }
+            mainHandler.postDelayed(() -> {
+                if (!isSyncRunning || generation != syncGeneration) return;
+                scraperWebView.evaluateJavascript("document.documentElement ? document.documentElement.outerHTML : ''", htmlJson -> {
+                    if (!isSyncRunning || generation != syncGeneration) return;
+                    String rawHtml = unquoteJsString(htmlJson);
+                    String bridgeJs = "(function(){try{return (window.TimecardBridge && window.TimecardBridge.ingestPaycheckDetailHtml) ? window.TimecardBridge.ingestPaycheckDetailHtml("
+                            + quoteForJs(rawHtml) + "," + quoteForJs(stmtId) + "," + quoteForJs(payDate) + "," + quoteForJs(checkType)
+                            + ") : 'ERR';}catch(e){return 'ERR';}})()";
+                    dashboardWebView.evaluateJavascript(bridgeJs, ingRes -> {
+                        if (!isSyncRunning || generation != syncGeneration) return;
+                        boolean ok = ingRes != null && ingRes.contains("OK");
+                        fetchDayforceStatementDetail(statements, idx + 1, maxDetails, detailsFetched + (ok ? 1 : 0), generation);
+                    });
+                });
+            }, 1100);
+        });
+    }
+
     private String unquoteJsString(String raw) {
         if (raw == null || "null".equals(raw)) return "";
         try {
@@ -1733,6 +1905,32 @@ public class MainActivity extends Activity {
                     hidePortalOverlayImmediately(scraperWebView);
                     scraperWebView.loadUrl(getTimecardPortalUrl());
                     mainHandler.postDelayed(() -> pollForTimecardWrapper(0, gen), 900);
+                }, 120);
+            });
+        }
+
+        @JavascriptInterface
+        public void startPaycheckSync() {
+            mainHandler.post(() -> {
+                final int gen = ++syncGeneration;
+                isSyncRunning = true;
+                isInteractiveLoginMode = false;
+                weeksSyncedCount = 0;
+                wrapperLoadedPolls = 0;
+                armSyncWatchdog(gen, 95_000L);
+                if (scraperWebView != null) {
+                    scraperWebView.onResume();
+                    scraperWebView.stopLoading();
+                    scraperWebView.setAlpha(1f);
+                }
+                hidePortalOverlayImmediately(scraperWebView);
+                sendProgressToDashboard(12, "Connecting to Dayforce", "Opening Dayforce Earnings portal in background...", false);
+                scraperWebView.loadUrl("about:blank");
+                mainHandler.postDelayed(() -> {
+                    if (!isSyncRunning || gen != syncGeneration) return;
+                    hidePortalOverlayImmediately(scraperWebView);
+                    scraperWebView.loadUrl(getPaycheckPortalUrl());
+                    mainHandler.postDelayed(() -> pollForDayforceEarnings(0, gen, false), 900);
                 }, 120);
             });
         }

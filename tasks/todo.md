@@ -2,6 +2,27 @@
 
 ## Status & Phases
 
+### Completed Sprint: Dayforce Previous Paychecks Sync, Breakdown & Timecard Reconciliation (v2.6.0)
+
+- [x] 1. **Dayforce Earnings & Statement Detail Parser (`backend/paycheck_parser.py`, `test_data/sample_dayforce_earnings.html`)**:
+  - Parse `#dgrid_0` statement list rows (`.field-CollapsableLabel`, `.field-PayDateDisplay`, `.field-CheckType`, `.field-NetPayDisplay`) across all expanded month groups, verified against both synthetic fixture and live Dayforce snapshot.
+  - Parse selected statement detail pane (`.overview-cell` / `.overview-title`, `table.breakdown` leaf rows for Gross Earnings, Pre-Tax Deductions, Taxes, Post-Tax Deductions, Net Pay, Hours, YTD columns, and `Earning details`).
+  - Add synthetic redacted HTML fixture `test_data/sample_dayforce_earnings.html` with zero PII.
+
+- [x] 2. **Database, Permanent Vault & API Paychecks Layer (`backend/database.py`, `backend/mongo_vault.py`, `backend/app.py`, `static/android_bridge.js`)**:
+  - Add `paychecks` table in SQLite and preserve paychecks cumulatively inside `archive/timecard_archive.json`, Android native archive vault, and MongoDB Atlas Cloud Vault so historical paychecks survive logout.
+  - Add Timecard-vs-Paycheck reconciliation (matching each `Normal` paycheck to its corresponding TvC week and computing `gross_diff` and `hours_diff`).
+  - Expose `GET /api/paychecks`, `POST /api/paychecks/sync`, and Android JS bridge `TimecardBridge.ingestPaychecksHtml` / `ingestPaycheckDetailHtml`.
+
+- [x] 3. **Desktop Playwright & Android WebView Dayforce Sync (`backend/scraper.py`, `PortalHelper.java`, `MainActivity.java`)**:
+  - Launch the base64-encoded portal paycheck SSO entry path, wait for Dayforce session redirect, jump directly to the Earnings hash route, expand all collapsed month groups in `#dgrid_0`, ingest all 12 months of statements, and capture full Gross/Tax/Deduction/Hours breakdowns for recent paychecks.
+
+- [x] 4. **New Paychecks Tab & Reconciliation UI (`static/index.html`, `static/app.js`)**:
+  - Add a 5th `Paychecks` tab with summary KPIs, 1-tap `Sync Paychecks` button, year filter, expandable Gross/Tax/Deduction/Net breakdown rows, and Timecard-vs-Paycheck match badges with week jump links.
+
+- [x] 5. **Verify, Package v2.6.0 & Confirm Live GitHub Actions Release (`tests/test_paychecks.py`)**:
+  - Added 5 unit/integration tests in `tests/test_paychecks.py` (`36/36 OK`), verified `node --check` on `static/app.js` and `static/android_bridge.js`, built `Timecard-Tracker.apk` cleanly via Gradle, packaged `v2.6.0` (Build `2026121501`), and pushed to `origin/main`.
+
 ### Completed Sprint: GitHub Releases Pipeline & Zero-Binary Git Architecture (v2.5.4)
 
 - [x] 1. **Untrack Binary Artifacts from Git (`.gitignore` + `git rm --cached`)**:

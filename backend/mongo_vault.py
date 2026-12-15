@@ -77,10 +77,11 @@ def sync_cloud_archive(
     local_archived_weeks: List[Dict[str, Any]],
     local_week_details: Dict[str, Any],
     local_audit_logs: Optional[List[Dict[str, Any]]] = None,
-    local_corrections: Optional[List[Dict[str, Any]]] = None
+    local_corrections: Optional[List[Dict[str, Any]]] = None,
+    local_paychecks: Optional[List[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     """
-    Bi-directionally merges local archived weeks, punch audits, and corrections
+    Bi-directionally merges local archived weeks, punch audits, corrections, and paychecks
     with MongoDB cloud collection for `emp_id`.
     Returns the combined, deduplicated records.
     """
@@ -95,7 +96,8 @@ def sync_cloud_archive(
             "archived_weeks": local_archived_weeks,
             "week_details": local_week_details,
             "audit_logs": local_audit_logs or [],
-            "corrections": local_corrections or []
+            "corrections": local_corrections or [],
+            "paychecks": local_paychecks or [],
         }
 
     try:
@@ -109,6 +111,7 @@ def sync_cloud_archive(
         cloud_details = doc.get("week_details", {})
         cloud_audits = doc.get("audit_logs", [])
         cloud_corrs = doc.get("corrections", [])
+        cloud_paychecks = doc.get("paychecks", [])
 
         # 2. Merge weeks (deduplicate by week_end_date)
         merged_weeks_map: Dict[str, Dict[str, Any]] = {}
@@ -154,6 +157,37 @@ def sync_cloud_archive(
 
         merged_corrs.sort(key=lambda x: str(x.get("timestamp") or ""), reverse=True)
 
+        # 4b. Merge paychecks (deduplicate by statement_id, preferring richer breakdown data)
+        paycheck_map: Dict[str, Dict[str, Any]] = {}
+        for p in cloud_paychecks + (local_paychecks or []):
+            if not isinstance(p, dict) or not p.get("statement_id"):
+                continue
+            sid = str(p["statement_id"])
+            prev = paycheck_map.get(sid)
+            if not prev:
+                paycheck_map[sid] = dict(p)
+            else:
+                merged_p = dict(prev)
+                for k, v in p.items():
+                    if k == "details" and isinstance(v, dict):
+                        det = dict(merged_p.get("details") or {})
+                        for dk, dv in v.items():
+                            if dv or dk not in det:
+                                det[dk] = dv
+                        merged_p["details"] = det
+                    elif isinstance(v, (int, float)):
+                        if abs(float(v)) > 0.0001 or not merged_p.get(k):
+                            merged_p[k] = v
+                    elif v:
+                        merged_p[k] = v
+                paycheck_map[sid] = merged_p
+
+        merged_paychecks = sorted(
+            paycheck_map.values(),
+            key=lambda x: (str(x.get("pay_date") or ""), str(x.get("statement_id") or "")),
+            reverse=True,
+        )
+
         # 5. Upsert back to MongoDB
         coll.update_one(
             {"emp_id": emp_id},
@@ -164,6 +198,7 @@ def sync_cloud_archive(
                     "week_details": merged_details,
                     "audit_logs": merged_audits,
                     "corrections": merged_corrs,
+                    "paychecks": merged_paychecks,
                     "last_synced_at": datetime.now(timezone.utc).isoformat()
                 }
             },
@@ -177,7 +212,8 @@ def sync_cloud_archive(
             "archived_weeks": sorted_weeks,
             "week_details": merged_details,
             "audit_logs": merged_audits,
-            "corrections": merged_corrs
+            "corrections": merged_corrs,
+            "paychecks": merged_paychecks,
         }
     except Exception as e:
         clean_err = _sanitize_error(e)
@@ -188,7 +224,8 @@ def sync_cloud_archive(
             "archived_weeks": local_archived_weeks,
             "week_details": local_week_details,
             "audit_logs": local_audit_logs or [],
-            "corrections": local_corrections or []
+            "corrections": local_corrections or [],
+            "paychecks": local_paychecks or [],
         }
 
 

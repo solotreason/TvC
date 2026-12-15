@@ -3,6 +3,8 @@
 let currentWeekData = null;
 let archivedWeeksList = [];
 let allAuditLogs = [];
+let allPaychecksList = [];
+const expandedPaycheckIds = new Set();
 let latestNotifiedTarget = null;
 let pollStatusInterval = null;
 let isCheckingSyncStatus = false;
@@ -152,7 +154,8 @@ window.refreshDashboardFromStore = async function (suppressAlreadyNotified = fal
   await Promise.all([
     loadWeeks(currentWeekData ? currentWeekData.week_end_date : null, suppressAlreadyNotified),
     loadTimeOff(),
-    loadAuditHistory(suppressAlreadyNotified)
+    loadAuditHistory(suppressAlreadyNotified),
+    loadPaychecks()
   ]);
   refreshBatteryOptimizationNotice();
 };
@@ -1353,7 +1356,8 @@ async function logoutUser() {
       await Promise.all([
         loadWeeks(),
         loadTimeOff(),
-        loadAuditHistory()
+        loadAuditHistory(),
+        loadPaychecks()
       ]);
     }
   } catch (err) {
@@ -1518,7 +1522,8 @@ async function checkSyncStatus() {
       await Promise.all([
         loadWeeks(currentWeekData ? currentWeekData.week_end_date : null, didNotifyInSync),
         loadTimeOff(),
-        loadAuditHistory(didNotifyInSync)
+        loadAuditHistory(didNotifyInSync),
+        loadPaychecks()
       ]);
       // Silently ensure permanent local vault and MongoDB Cloud Vault are synchronized
       try {
@@ -1536,13 +1541,281 @@ async function checkSyncStatus() {
   }
 }
 
+// ---- Paychecks History & Reconciliation Tab ----
+function escapePaycheckHtml(str) {
+  return String(str === null || str === undefined ? '' : str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function formatPaycheckDate(isoDate) {
+  if (!isoDate) return '—';
+  const m = String(isoDate).match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (m) return `${m[2]}/${m[3]}/${m[1]}`;
+  return String(isoDate);
+}
+
+async function loadPaychecks() {
+  try {
+    const res = await fetch('/api/paychecks');
+    if (!res.ok) return;
+    const data = await res.json();
+    allPaychecksList = Array.isArray(data.paychecks) ? data.paychecks : [];
+    renderPaychecksSection();
+  } catch (err) {
+    console.warn('Could not load paychecks:', err);
+  }
+}
+
+function renderPaychecksSection() {
+  const badge = document.getElementById('paychecksBadge');
+  const yearSelect = document.getElementById('paycheckYearSelect');
+  const tbody = document.getElementById('paychecksTableBody');
+  const latestNetEl = document.getElementById('paycheckLatestNet');
+  const latestDateEl = document.getElementById('paycheckLatestDate');
+  const totalNetEl = document.getElementById('paycheckTotalNet');
+  const yearLabelEl = document.getElementById('paycheckYearLabel');
+  const countEl = document.getElementById('paycheckTotalCount');
+  const discNoteEl = document.getElementById('paycheckDiscrepancyNote');
+
+  if (badge) {
+    if (allPaychecksList.length > 0) {
+      badge.textContent = String(allPaychecksList.length);
+      badge.classList.remove('hidden');
+    } else {
+      badge.textContent = '0';
+      badge.classList.add('hidden');
+    }
+  }
+  if (!tbody) return;
+
+  const years = Array.from(new Set(allPaychecksList.map(p => String(p.pay_date || '').slice(0, 4)).filter(y => y.length === 4))).sort((a, b) => b.localeCompare(a));
+  const prevYear = yearSelect ? yearSelect.value : 'ALL';
+  if (yearSelect) {
+    yearSelect.innerHTML = '<option value="ALL">All Years</option>' + years.map(y => `<option value="${escapePaycheckHtml(y)}">${escapePaycheckHtml(y)}</option>`).join('');
+    if (prevYear && (prevYear === 'ALL' || years.includes(prevYear))) {
+      yearSelect.value = prevYear;
+    }
+  }
+
+  const activeYear = yearSelect ? yearSelect.value : 'ALL';
+  const filtered = activeYear === 'ALL'
+    ? allPaychecksList
+    : allPaychecksList.filter(p => String(p.pay_date || '').startsWith(activeYear));
+
+  if (latestNetEl) latestNetEl.textContent = filtered.length > 0 ? formatCurrency(filtered[0].net_pay) : '$0.00';
+  if (latestDateEl) latestDateEl.textContent = filtered.length > 0 ? formatPaycheckDate(filtered[0].pay_date) : '—';
+  if (totalNetEl) {
+    const sumNet = filtered.reduce((acc, p) => acc + (Number(p.net_pay) || 0), 0);
+    totalNetEl.textContent = formatCurrency(sumNet);
+  }
+  if (yearLabelEl) yearLabelEl.textContent = activeYear === 'ALL' ? 'All synced' : `Year ${activeYear}`;
+  if (countEl) countEl.textContent = String(filtered.length);
+
+  const discrepancies = filtered.filter(p => p.reconcile_status === 'discrepancy').length;
+  if (discNoteEl) {
+    if (discrepancies > 0) {
+      discNoteEl.innerHTML = `<span class="text-[#dc3545] font-bold">${discrepancies} discrepancy flag${discrepancies > 1 ? 's' : ''}</span>`;
+    } else {
+      discNoteEl.textContent = 'Tap a row for breakdown';
+    }
+  }
+
+  if (filtered.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="7" class="p-6 text-center text-[#6c757d]">No paychecks synced yet. Tap <b>Sync Paychecks</b> to fetch your statements from Dayforce.</td></tr>';
+    return;
+  }
+
+  const rowsHtml = [];
+  filtered.forEach(p => {
+    const sid = String(p.statement_id || '');
+    const isExpanded = expandedPaycheckIds.has(sid);
+    const hasDetail = (Number(p.gross_pay) || 0) > 0.005;
+    const totalTaxesDed = (Number(p.pre_tax_deductions) || 0) + (Number(p.taxes) || 0) + (Number(p.deductions) || 0);
+
+    let matchHtml = '<span class="text-[10px] px-2 py-0.5 rounded bg-[#f1f3f5] text-[#6c757d]">Unmatched</span>';
+    if (p.reconcile_status === 'matched') {
+      matchHtml = '<span class="text-[10px] px-2 py-0.5 rounded bg-[#d1e7dd] text-[#0f5132] font-bold">Matched</span>';
+    } else if (p.reconcile_status === 'discrepancy') {
+      const sign = (p.gross_diff || 0) >= 0 ? '+' : '';
+      matchHtml = `<span class="text-[10px] px-2 py-0.5 rounded bg-[#f8d7da] text-[#842029] font-bold">Diff ${sign}${formatCurrency(p.gross_diff)}</span>`;
+    } else if (p.reconcile_status === 'summary_only') {
+      matchHtml = '<span class="text-[10px] px-2 py-0.5 rounded bg-[#fff3cd] text-[#664d03] font-semibold">Week Linked</span>';
+    }
+
+    rowsHtml.push(`
+      <tr class="paycheck-row hover:bg-[#f8f9fa] cursor-pointer transition-colors" data-stmt-id="${escapePaycheckHtml(sid)}">
+        <td class="text-center text-[#6c757d]"><i class="fa-solid ${isExpanded ? 'fa-chevron-down' : 'fa-chevron-right'} text-[10px]"></i></td>
+        <td class="font-semibold text-[#1e293b]">
+          <div>${escapePaycheckHtml(formatPaycheckDate(p.pay_date))}</div>
+          <div class="text-[10px] text-[#6c757d] sm:hidden">${escapePaycheckHtml(p.check_type || 'Normal')}</div>
+        </td>
+        <td class="hidden sm:table-cell text-[#495057]">${escapePaycheckHtml(p.check_type || 'Normal')}</td>
+        <td class="text-right hidden sm:table-cell font-mono">${hasDetail ? formatCurrency(p.gross_pay) : '—'}</td>
+        <td class="text-right hidden md:table-cell font-mono text-[#dc3545]">${hasDetail ? '-' + formatCurrency(totalTaxesDed) : '—'}</td>
+        <td class="text-right font-mono font-bold text-[#0f766e]">${formatCurrency(p.net_pay)}</td>
+        <td class="text-right">${matchHtml}</td>
+      </tr>
+    `);
+
+    if (isExpanded) {
+      const det = (p.details && typeof p.details === 'object') ? p.details : {};
+      const lines = Array.isArray(det.earning_lines) ? det.earning_lines : [];
+      const linesHtml = lines.length > 0
+        ? `<div class="mt-2.5 pt-2.5 border-t border-[#dee2e6]">
+             <div class="text-[11px] font-bold text-[#1e293b] mb-1">Earning Details</div>
+             <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-[11px]">
+               ${lines.map(l => `<div class="flex justify-between bg-white px-2 py-1 rounded border border-[#e9ecef]">
+                 <span class="font-medium text-[#495057]">${escapePaycheckHtml(l.description)} (${formatDecimal(l.hours)}h @ ${formatCurrency(l.rate)})</span>
+                 <span class="font-mono font-semibold text-[#1e293b]">${formatCurrency(l.amount)}</span>
+               </div>`).join('')}
+             </div>
+           </div>`
+        : '';
+
+      const reconcileBox = p.matched_week_end
+        ? `<div class="mt-2.5 pt-2.5 border-t border-[#dee2e6] flex flex-wrap items-center justify-between gap-2 text-[11px]">
+             <div>
+               <span class="font-bold text-[#1e293b]">Linked Timecard Week (${escapePaycheckHtml(p.matched_week_end)}):</span>
+               <span class="ml-1.5">Timecard Gross <b>${formatCurrency(p.timecard_gross)}</b> (${formatDecimal(p.timecard_hours)}h)</span>
+               ${p.gross_diff !== null && p.gross_diff !== undefined ? `<span class="ml-2 font-bold ${Math.abs(p.gross_diff) <= 1 ? 'text-[#198754]' : 'text-[#dc3545]'}">Diff: ${p.gross_diff >= 0 ? '+' : ''}${formatCurrency(p.gross_diff)}</span>` : ''}
+             </div>
+             <button type="button" class="jump-week-btn text-[11px] font-bold text-[#0d6efd] hover:underline cursor-pointer" data-week-end="${escapePaycheckHtml(p.matched_week_end)}">
+               Open Week →
+             </button>
+           </div>`
+        : '';
+
+      rowsHtml.push(`
+        <tr class="bg-[#f8f9fa]">
+          <td colspan="7" class="p-3 sm:p-4">
+            <div class="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#495057] mb-2">
+              <span><b>Statement ID:</b> <span class="font-mono">${escapePaycheckHtml(sid)}</span></span>
+              <span><b>Pay Period:</b> ${escapePaycheckHtml(p.pay_period || 'Summary only')}</span>
+              ${det.pay_frequency ? `<span><b>Frequency:</b> ${escapePaycheckHtml(det.pay_frequency)}</span>` : ''}
+            </div>
+            ${hasDetail ? `
+              <div class="grid grid-cols-2 sm:grid-cols-6 gap-2 text-[11px]">
+                <div class="bg-white border border-[#e9ecef] rounded p-2">
+                  <div class="text-[10px] text-[#6c757d]">Gross Pay</div>
+                  <div class="font-mono font-bold text-[#1e293b]">${formatCurrency(p.gross_pay)}</div>
+                </div>
+                <div class="bg-white border border-[#e9ecef] rounded p-2">
+                  <div class="text-[10px] text-[#6c757d]">Pre-Tax Ded.</div>
+                  <div class="font-mono font-bold text-[#b45309]">-${formatCurrency(p.pre_tax_deductions)}</div>
+                </div>
+                <div class="bg-white border border-[#e9ecef] rounded p-2">
+                  <div class="text-[10px] text-[#6c757d]">Taxes</div>
+                  <div class="font-mono font-bold text-[#dc3545]">-${formatCurrency(p.taxes)}</div>
+                </div>
+                <div class="bg-white border border-[#e9ecef] rounded p-2">
+                  <div class="text-[10px] text-[#6c757d]">Post-Tax Ded.</div>
+                  <div class="font-mono font-bold text-[#dc3545]">-${formatCurrency(p.deductions)}</div>
+                </div>
+                <div class="bg-white border border-[#e9ecef] rounded p-2">
+                  <div class="text-[10px] text-[#6c757d]">Net Pay</div>
+                  <div class="font-mono font-bold text-[#0f766e]">${formatCurrency(p.net_pay)}</div>
+                </div>
+                <div class="bg-white border border-[#e9ecef] rounded p-2">
+                  <div class="text-[10px] text-[#6c757d]">Hours / YTD Net</div>
+                  <div class="font-mono font-bold text-[#1e293b]">${formatDecimal(p.total_hours)}h</div>
+                  ${p.ytd_net ? `<div class="text-[10px] text-[#6c757d]">YTD: ${formatCurrency(p.ytd_net)}</div>` : ''}
+                </div>
+              </div>
+            ` : `<div class="text-[11px] text-[#6c757d]">Summary record synced from 12-month statement list (Net Pay: <b>${formatCurrency(p.net_pay)}</b>). Detailed Gross/Tax/Deduction breakdown is automatically fetched for the 6 most recent paychecks.</div>`}
+            ${linesHtml}
+            ${reconcileBox}
+          </td>
+        </tr>
+      `);
+    }
+  });
+
+  tbody.innerHTML = rowsHtml.join('');
+
+  tbody.querySelectorAll('tr.paycheck-row').forEach(tr => {
+    tr.addEventListener('click', () => {
+      const id = tr.getAttribute('data-stmt-id');
+      if (!id) return;
+      if (expandedPaycheckIds.has(id)) expandedPaycheckIds.delete(id);
+      else expandedPaycheckIds.add(id);
+      renderPaychecksSection();
+    });
+  });
+
+  tbody.querySelectorAll('.jump-week-btn').forEach(btn => {
+    btn.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      const wed = btn.getAttribute('data-week-end');
+      if (!wed) return;
+      const tcTab = document.getElementById('tabTimeCard');
+      if (tcTab) tcTab.click();
+      await loadWeekDetails(wed);
+    });
+  });
+}
+
+async function triggerPaycheckSync() {
+  if (!isUserLoggedIn) {
+    alert('Please log in first before syncing paychecks from Dayforce.');
+    return;
+  }
+  const btn = document.getElementById('syncPaychecksBtn');
+  const icon = document.getElementById('syncPaychecksIcon');
+  const banner = document.getElementById('statusBanner');
+  const stageTitle = document.getElementById('syncStageTitle');
+  const percentBadge = document.getElementById('syncPercentBadge');
+  const progressBar = document.getElementById('syncProgressBar');
+  const statusMsg = document.getElementById('statusMessage');
+  const syncDetails = document.getElementById('syncDetails');
+  const syncPing = document.getElementById('syncPing');
+
+  isSilentSync = false;
+  syncPollStartedAt = Date.now();
+  if (btn) btn.disabled = true;
+  if (icon) icon.classList.add('fa-spin');
+  if (banner) banner.classList.remove('hidden');
+  if (syncPing) syncPing.classList.remove('hidden');
+  if (stageTitle) stageTitle.textContent = 'Syncing Dayforce Paychecks...';
+  if (percentBadge) percentBadge.textContent = '10%';
+  if (progressBar) progressBar.style.width = '10%';
+  if (statusMsg) statusMsg.textContent = 'Connecting to Dayforce Earnings portal...';
+  if (syncDetails) syncDetails.textContent = 'Fetching statements & breakdowns';
+
+  try {
+    const res = await fetch('/api/paychecks/sync', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ headless: true, max_details: 6 })
+    });
+    if (!res.ok) {
+      const errData = await res.json().catch(() => ({}));
+      throw new Error(errData.message || `HTTP ${res.status}`);
+    }
+    if (pollStatusInterval) clearInterval(pollStatusInterval);
+    pollStatusInterval = setInterval(checkSyncStatus, 800);
+  } catch (err) {
+    if (stageTitle) stageTitle.textContent = 'Paycheck Sync Unavailable';
+    if (statusMsg) statusMsg.textContent = err.message;
+  } finally {
+    setTimeout(() => {
+      if (btn) btn.disabled = false;
+      if (icon) icon.classList.remove('fa-spin');
+    }, 1500);
+  }
+}
+
 // Tab navigation handler
 function setupTabs() {
   const tabs = [
     { btnId: 'tabTimeCard', viewId: 'viewTimeCard' },
     { btnId: 'tabTimeOff', viewId: 'viewTimeOff' },
     { btnId: 'tabAudit', viewId: 'viewAudit' },
-    { btnId: 'tabArchive', viewId: 'viewArchive' }
+    { btnId: 'tabArchive', viewId: 'viewArchive' },
+    { btnId: 'tabPaychecks', viewId: 'viewPaychecks' }
   ];
 
   tabs.forEach(tab => {
@@ -1554,11 +1827,12 @@ function setupTabs() {
         const otherBtn = document.getElementById(t.btnId);
         const otherView = document.getElementById(t.viewId);
         if (!otherBtn || !otherView) return;
+        const mobileSpan = t.btnId === 'tabPaychecks' ? ' col-span-2 sm:col-span-1' : '';
         if (t.btnId === tab.btnId) {
-          otherBtn.className = 'tab-btn px-3 sm:px-4 py-2 text-xs font-bold rounded border sm:border-0 sm:rounded-t sm:border-b-2 border-[#1e293b] text-[#1e293b] bg-white flex items-center justify-center sm:justify-start gap-1.5 shadow-sm';
+          otherBtn.className = 'tab-btn' + mobileSpan + ' px-3 sm:px-4 py-2 text-xs font-bold rounded border sm:border-0 sm:rounded-t sm:border-b-2 border-[#1e293b] text-[#1e293b] bg-white flex items-center justify-center sm:justify-start gap-1.5 shadow-sm';
           otherView.classList.remove('hidden');
         } else {
-          otherBtn.className = 'tab-btn px-3 sm:px-4 py-2 text-xs font-semibold rounded border sm:border-0 border-[#dee2e6] sm:rounded-t text-[#6c757d] hover:text-[#212529] bg-white/60 sm:bg-transparent hover:bg-white flex items-center justify-center sm:justify-start gap-1.5';
+          otherBtn.className = 'tab-btn' + mobileSpan + ' px-3 sm:px-4 py-2 text-xs font-semibold rounded border sm:border-0 border-[#dee2e6] sm:rounded-t text-[#6c757d] hover:text-[#212529] bg-white/60 sm:bg-transparent hover:bg-white flex items-center justify-center sm:justify-start gap-1.5';
           otherView.classList.add('hidden');
         }
       });
@@ -1575,8 +1849,18 @@ document.addEventListener('DOMContentLoaded', async () => {
   Promise.all([
     loadWeeks(),
     loadTimeOff(),
-    loadAuditHistory()
+    loadAuditHistory(),
+    loadPaychecks()
   ]).catch(err => console.error('Initial load error:', err));
+
+  const paycheckYearSelect = document.getElementById('paycheckYearSelect');
+  if (paycheckYearSelect) {
+    paycheckYearSelect.addEventListener('change', () => renderPaychecksSection());
+  }
+  const syncPaychecksBtn = document.getElementById('syncPaychecksBtn');
+  if (syncPaychecksBtn) {
+    syncPaychecksBtn.addEventListener('click', () => triggerPaycheckSync());
+  }
 
   const batteryBanner = document.getElementById('batteryOptNotice');
   if (batteryBanner) {

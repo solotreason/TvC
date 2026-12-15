@@ -49,6 +49,7 @@
       timeoff: { profile: { emp_id: '', emp_name: '' }, entitlements: [] },
       audit_logs: [],
       corrections: [],
+      paychecks: [],
       latest_log: null
     };
   }
@@ -135,7 +136,7 @@
         }
       }
     } catch (e) { }
-    return { archived_weeks: [], week_details: {} };
+    return { archived_weeks: [], week_details: {}, audit_logs: [], corrections: [], paychecks: [] };
   }
 
   function parseFloatClean(val, def = 0.0) {
@@ -655,7 +656,8 @@
           archived_weeks: Array.from(weeksMap.values()).sort((a, b) => b.week_end_date.localeCompare(a.week_end_date)),
           week_details: weekDetails,
           audit_logs: Array.from(auditMap.values()),
-          corrections: Array.from(corrMap.values())
+          corrections: Array.from(corrMap.values()),
+          paychecks: mergePaycheckLists(vault.paychecks || [], db.paychecks || [])
         };
         const serializedArchive = JSON.stringify(archivePayload);
         // Save to native Android vault file AND localStorage archive key for Apple / Web PWA persistence
@@ -725,6 +727,350 @@
     saveDatabase(db);
   }
 
+  // ---- Dayforce Paycheck Parser, Vault Merge & Reconciliation (Parity with backend/paycheck_parser.py) ----
+  function normalizeDayforceDate(rawDate) {
+    const cleaned = String(rawDate || '').trim();
+    if (!cleaned) return '';
+    const mIso = cleaned.match(/(\d{4})-(\d{2})-(\d{2})/);
+    if (mIso) return `${mIso[1]}-${mIso[2]}-${mIso[3]}`;
+    const mUs = cleaned.match(/(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+    if (mUs) {
+      const mm = String(parseInt(mUs[1], 10)).padStart(2, '0');
+      const dd = String(parseInt(mUs[2], 10)).padStart(2, '0');
+      return `${mUs[3]}-${mm}-${dd}`;
+    }
+    return cleaned;
+  }
+
+  function extractStatementId(label, payDate, checkType, netPay) {
+    const m = String(label || '').match(/-\s*([0-9]{4,})\b/);
+    if (m) return m[1];
+    const mAny = String(label || '').match(/\b([0-9]{6,})\b/);
+    if (mAny) return mAny[1];
+    const seed = `${payDate}|${String(checkType || 'NORMAL').toUpperCase()}|${Number(netPay || 0).toFixed(2)}`;
+    let h = 0;
+    for (let i = 0; i < seed.length; i++) {
+      h = ((h << 5) - h) + seed.charCodeAt(i);
+      h |= 0;
+    }
+    return 'DF-' + Math.abs(h).toString(16).padStart(8, '0');
+  }
+
+  function parseDayforceEarningsHtml(htmlContent) {
+    const parser = new DOMParser();
+    const doc = parser.parseFromString(htmlContent || '', 'text/html');
+    const grid = doc.getElementById('dgrid_0') || doc;
+    let rows = grid.querySelectorAll('.dgrid-row');
+    if (!rows || rows.length === 0) {
+      rows = grid.querySelectorAll('table.dgrid-row-table tr');
+    }
+    const paychecks = [];
+    const seen = new Set();
+
+    rows.forEach(row => {
+      const payDateEl = row.querySelector('.field-PayDateDisplay');
+      const netPayEl = row.querySelector('.field-NetPayDisplay');
+      const typeEl = row.querySelector('.field-CheckType');
+      const labelEl = row.querySelector('.field-CollapsableLabel button.linkButtonClass, .field-CollapsableLabel');
+
+      const rawPayDate = payDateEl ? payDateEl.textContent.trim() : '';
+      if (!rawPayDate || !/\d{1,2}\/\d{1,2}\/\d{4}|\d{4}-\d{2}-\d{2}/.test(rawPayDate)) return;
+
+      const payDate = normalizeDayforceDate(rawPayDate);
+      const checkType = (typeEl ? typeEl.textContent.trim() : 'Normal') || 'Normal';
+      const netPay = Number(parseFloatClean(netPayEl ? netPayEl.textContent : '0').toFixed(2));
+      const rawLabel = labelEl ? labelEl.textContent.trim() : '';
+      const stmtId = extractStatementId(rawLabel, payDate, checkType, netPay);
+      if (seen.has(stmtId)) return;
+      seen.add(stmtId);
+
+      paychecks.push({
+        statement_id: stmtId,
+        pay_date: payDate,
+        pay_period: '',
+        check_type: checkType,
+        gross_pay: 0.0,
+        pre_tax_deductions: 0.0,
+        taxes: 0.0,
+        deductions: 0.0,
+        net_pay: netPay,
+        total_hours: 0.0,
+        ytd_gross: 0.0,
+        ytd_net: 0.0,
+        details: {}
+      });
+    });
+
+    paychecks.sort((a, b) => (b.pay_date + '|' + b.statement_id).localeCompare(a.pay_date + '|' + a.statement_id));
+    return paychecks;
+  }
+
+  function parseDayforceStatementDetailHtml(htmlContent, fallbackId, fallbackPayDate, fallbackCheckType) {
+    const parser = new DOMParser();
+    const doc = parser.parseFromString(htmlContent || '', 'text/html');
+
+    let payPeriod = '';
+    let payDate = '';
+    let payFrequency = '';
+    let overviewNet = 0.0;
+
+    doc.querySelectorAll('.overview-title').forEach(titleEl => {
+      const label = (titleEl.textContent || '').trim().toLowerCase();
+      const parent = titleEl.parentElement;
+      if (!parent) return;
+      const fullTxt = (parent.textContent || '').replace(/\s+/g, ' ').trim();
+      const val = fullTxt.replace((titleEl.textContent || '').trim(), '').replace(/^[\s|:-]+/, '').trim();
+      if (label === 'pay period' && val && val !== '-') payPeriod = val;
+      else if (label === 'pay date' && val) payDate = normalizeDayforceDate(val);
+      else if (label === 'pay frequency' && val) payFrequency = val;
+      else if (label === 'net pay') {
+        const mAmt = fullTxt.match(/-?\$[\d,]+\.\d{2}/);
+        if (mAmt) overviewNet = parseFloatClean(mAmt[0]);
+      }
+    });
+
+    let grossPay = 0.0, preTax = 0.0, taxes = 0.0, postTax = 0.0, netPay = overviewNet;
+    let totalHours = 0.0, ytdGross = 0.0, ytdNet = 0.0, ytdTaxes = 0.0, ytdDeductions = 0.0;
+    let deductionsSeen = 0;
+
+    doc.querySelectorAll('table.breakdown tr').forEach(tr => {
+      if (tr.querySelector('table')) return;
+      const th = tr.querySelector('th');
+      if (!th) return;
+      const rowLabel = (th.textContent || '').trim().toLowerCase();
+      const numCells = Array.from(tr.querySelectorAll('td.number')).map(td => (td.textContent || '').trim());
+      if (numCells.length === 0) return;
+      const curVal = numCells[0] ? parseFloatClean(numCells[0]) : 0.0;
+      const ytdVal = numCells.length >= 2 && numCells[1] ? parseFloatClean(numCells[1]) : 0.0;
+
+      if (rowLabel === 'earnings') {
+        if (curVal > 0 || grossPay === 0.0) grossPay = curVal;
+        if (ytdVal > 0 || ytdGross === 0.0) ytdGross = ytdVal;
+      } else if (rowLabel === 'pre-tax deductions') {
+        if (curVal !== 0 || preTax === 0.0) preTax = Math.abs(curVal);
+      } else if (rowLabel === 'taxes') {
+        if (curVal !== 0 || taxes === 0.0) taxes = Math.abs(curVal);
+        if (ytdVal !== 0 || ytdTaxes === 0.0) ytdTaxes = Math.abs(ytdVal);
+      } else if (rowLabel === 'deductions') {
+        deductionsSeen += 1;
+        if (th.classList.contains('borderBottomThick') || deductionsSeen >= 2) {
+          if (curVal !== 0 || postTax === 0.0) postTax = Math.abs(curVal);
+          if (ytdVal !== 0 || ytdDeductions === 0.0) ytdDeductions = Math.abs(ytdVal);
+        } else if (postTax === 0.0 && curVal !== 0) {
+          postTax = Math.abs(curVal);
+        }
+      } else if (rowLabel === 'net pay') {
+        if (curVal !== 0 || netPay === 0.0) netPay = curVal;
+        if (ytdVal !== 0 || ytdNet === 0.0) ytdNet = ytdVal;
+      } else if (rowLabel === 'hours') {
+        if (curVal > 0 || totalHours === 0.0) totalHours = curVal;
+      }
+    });
+
+    const earningLines = [];
+    doc.querySelectorAll('table').forEach(tbl => {
+      const headers = Array.from(tbl.querySelectorAll('th')).map(th => (th.textContent || '').trim().toLowerCase());
+      if (headers.includes('earning details') && headers.includes('amount')) {
+        tbl.querySelectorAll('tr').forEach(tr => {
+          if (tr.classList.contains('k-grid-norecords')) return;
+          const tds = Array.from(tr.querySelectorAll('td')).map(td => (td.textContent || '').trim());
+          if (tds.length >= 4 && tds[0]) {
+            earningLines.push({
+              description: tds[0],
+              hours: parseFloatClean(tds[1]),
+              rate: parseFloatClean(tds[2]),
+              amount: parseFloatClean(tds[3])
+            });
+          }
+        });
+      }
+    });
+
+    if (!payDate && fallbackPayDate) payDate = normalizeDayforceDate(fallbackPayDate);
+    if (!payDate && grossPay === 0.0 && netPay === 0.0) return null;
+    if (totalHours <= 0.0 && earningLines.length > 0) {
+      totalHours = Number(earningLines.reduce((acc, item) => acc + (item.hours || 0), 0).toFixed(2));
+    }
+
+    const stmtId = fallbackId || extractStatementId('', payDate, fallbackCheckType || 'Normal', netPay);
+    return {
+      statement_id: stmtId,
+      pay_date: payDate,
+      pay_period: payPeriod,
+      check_type: fallbackCheckType || 'Normal',
+      gross_pay: Number(grossPay.toFixed(2)),
+      pre_tax_deductions: Number(preTax.toFixed(2)),
+      taxes: Number(taxes.toFixed(2)),
+      deductions: Number(postTax.toFixed(2)),
+      net_pay: Number(netPay.toFixed(2)),
+      total_hours: Number(totalHours.toFixed(2)),
+      ytd_gross: Number(ytdGross.toFixed(2)),
+      ytd_net: Number(ytdNet.toFixed(2)),
+      details: {
+        pay_frequency: payFrequency,
+        ytd_taxes: Number(ytdTaxes.toFixed(2)),
+        ytd_deductions: Number(ytdDeductions.toFixed(2)),
+        earning_lines: earningLines
+      }
+    };
+  }
+
+  function mergePaycheckRecord(existing, incoming) {
+    const base = existing && typeof existing === 'object' ? existing : {};
+    const inc = incoming && typeof incoming === 'object' ? incoming : {};
+    const baseDet = base.details && typeof base.details === 'object' ? base.details : {};
+    const incDet = inc.details && typeof inc.details === 'object' ? inc.details : {};
+    const mergedDet = Object.assign({}, baseDet);
+    Object.keys(incDet).forEach(k => {
+      const v = incDet[k];
+      if ((Array.isArray(v) ? v.length > 0 : Boolean(v)) || !(k in mergedDet)) {
+        mergedDet[k] = v;
+      }
+    });
+    const pickNum = (field) => {
+      const iv = Number(inc[field]) || 0.0;
+      const bv = Number(base[field]) || 0.0;
+      return Math.abs(iv) > 0.0001 ? Number(iv.toFixed(2)) : Number(bv.toFixed(2));
+    };
+    const pickStr = (field, def = '') => {
+      const iv = String(inc[field] || '').trim();
+      const bv = String(base[field] || '').trim();
+      return iv || bv || def;
+    };
+    return {
+      statement_id: pickStr('statement_id'),
+      pay_date: pickStr('pay_date'),
+      pay_period: pickStr('pay_period'),
+      check_type: pickStr('check_type', 'Normal'),
+      gross_pay: pickNum('gross_pay'),
+      pre_tax_deductions: pickNum('pre_tax_deductions'),
+      taxes: pickNum('taxes'),
+      deductions: pickNum('deductions'),
+      net_pay: pickNum('net_pay'),
+      total_hours: pickNum('total_hours'),
+      ytd_gross: pickNum('ytd_gross'),
+      ytd_net: pickNum('ytd_net'),
+      details: mergedDet,
+      synced_at: pickStr('synced_at')
+    };
+  }
+
+  function mergePaycheckLists(listA, listB) {
+    const map = new Map();
+    (listA || []).concat(listB || []).forEach(p => {
+      if (p && p.statement_id) {
+        const sid = String(p.statement_id);
+        map.set(sid, mergePaycheckRecord(map.get(sid), p));
+      }
+    });
+    return Array.from(map.values()).sort((a, b) => (b.pay_date + '|' + b.statement_id).localeCompare(a.pay_date + '|' + a.statement_id));
+  }
+
+  function upsertPaychecks(paychecksList) {
+    if (!Array.isArray(paychecksList) || paychecksList.length === 0) return 0;
+    const db = loadDatabase();
+    const nowStamp = new Date().toISOString().replace('T', ' ').slice(0, 19);
+    const stamped = paychecksList.map(p => Object.assign({}, p, { synced_at: nowStamp }));
+    db.paychecks = mergePaycheckLists(db.paychecks || [], stamped);
+    saveDatabase(db);
+
+    // Persist paychecks in permanent archive vault so they survive logout
+    try {
+      const vault = loadPermanentArchiveVault();
+      const mergedPaychecks = mergePaycheckLists(vault.paychecks || [], db.paychecks || []);
+      const archivePayload = {
+        emp_id: (db.timeoff && db.timeoff.profile && db.timeoff.profile.emp_id) || vault.emp_id || '',
+        archived_weeks: vault.archived_weeks || [],
+        week_details: vault.week_details || {},
+        audit_logs: vault.audit_logs || [],
+        corrections: vault.corrections || [],
+        paychecks: mergedPaychecks
+      };
+      const serialized = JSON.stringify(archivePayload);
+      if (typeof window.AndroidNative !== 'undefined' && window.AndroidNative.saveArchiveJson) {
+        window.AndroidNative.saveArchiveJson(serialized);
+      }
+      localStorage.setItem('timecard_archive_vault_permanent', serialized);
+    } catch (e) { }
+    return db.paychecks.length;
+  }
+
+  function parseIsoDateMs(dateStr) {
+    const norm = normalizeDayforceDate(dateStr);
+    const m = norm.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (!m) return null;
+    return Date.UTC(parseInt(m[1], 10), parseInt(m[2], 10) - 1, parseInt(m[3], 10));
+  }
+
+  function reconcilePaychecksWithWeeks(paychecks, weeks) {
+    const weeksByDate = new Map();
+    const parsedWeeks = [];
+    (weeks || []).forEach(w => {
+      if (!w || !w.week_end_date) return;
+      weeksByDate.set(w.week_end_date, w);
+      const ms = parseIsoDateMs(w.week_end_date);
+      if (ms !== null) parsedWeeks.push({ ms, week: w });
+    });
+
+    return (paychecks || []).map(rawP => {
+      const p = Object.assign({}, rawP);
+      let matched = null;
+      const isNormal = String(p.check_type || 'Normal').trim().toLowerCase() === 'normal';
+
+      if (p.pay_period) {
+        const matches = String(p.pay_period).match(/(\d{1,2}\/\d{1,2}\/\d{4}|\d{4}-\d{2}-\d{2})/g);
+        if (matches && matches.length > 0) {
+          const endIso = normalizeDayforceDate(matches[matches.length - 1]);
+          if (weeksByDate.has(endIso)) matched = weeksByDate.get(endIso);
+        }
+      }
+
+      if (!matched && isNormal) {
+        const payMs = parseIsoDateMs(p.pay_date);
+        if (payMs !== null) {
+          let bestDelta = null;
+          parsedWeeks.forEach(item => {
+            const deltaDays = Math.round((payMs - item.ms) / 86400000);
+            if (deltaDays >= 0 && deltaDays <= 9) {
+              if (bestDelta === null || deltaDays < bestDelta) {
+                bestDelta = deltaDays;
+                matched = item.week;
+              }
+            }
+          });
+        }
+      }
+
+      if (matched) {
+        const tcGross = Number((Number(matched.gross_pay) || 0).toFixed(2));
+        const tcHours = Number((Number(matched.total_hours) || 0).toFixed(2));
+        const pcGross = Number((Number(p.gross_pay) || 0).toFixed(2));
+        const pcHours = Number((Number(p.total_hours) || 0).toFixed(2));
+        p.matched_week_end = matched.week_end_date;
+        p.timecard_gross = tcGross;
+        p.timecard_hours = tcHours;
+        if (pcGross > 0.005) {
+          const grossDiff = Number((pcGross - tcGross).toFixed(2));
+          p.gross_diff = grossDiff;
+          p.hours_diff = pcHours > 0.005 ? Number((pcHours - tcHours).toFixed(2)) : null;
+          p.reconcile_status = Math.abs(grossDiff) <= 1.0 ? 'matched' : 'discrepancy';
+        } else {
+          p.gross_diff = null;
+          p.hours_diff = null;
+          p.reconcile_status = 'summary_only';
+        }
+      } else {
+        p.matched_week_end = null;
+        p.timecard_gross = null;
+        p.timecard_hours = null;
+        p.gross_diff = null;
+        p.hours_diff = null;
+        p.reconcile_status = 'unmatched';
+      }
+      return p;
+    });
+  }
+
   // Expose callbacks for Android MainActivity WebView scraper & closed-app TimecardSyncJobService
   window.TimecardBridge = {
     ingestWeekHtml: function (rawHtml, selectedWeekEnd) {
@@ -746,6 +1092,35 @@
         return 'OK';
       } catch (e) {
         console.error('Failed ingesting timeoff HTML:', e);
+        return 'ERR';
+      }
+    },
+    ingestPaychecksHtml: function (rawHtml) {
+      try {
+        const parsedList = parseDayforceEarningsHtml(rawHtml);
+        upsertPaychecks(parsedList);
+        syncStoreMtimeFromNative();
+        return JSON.stringify(parsedList.map(p => ({
+          statement_id: p.statement_id,
+          pay_date: p.pay_date,
+          check_type: p.check_type
+        })));
+      } catch (e) {
+        console.error('Failed ingesting paychecks HTML:', e);
+        return '[]';
+      }
+    },
+    ingestPaycheckDetailHtml: function (rawHtml, stmtId, payDate, checkType) {
+      try {
+        const parsed = parseDayforceStatementDetailHtml(rawHtml, stmtId || null, payDate || null, checkType || 'Normal');
+        if (parsed) {
+          upsertPaychecks([parsed]);
+          syncStoreMtimeFromNative();
+          return 'OK';
+        }
+        return 'EMPTY';
+      } catch (e) {
+        console.error('Failed ingesting paycheck detail HTML:', e);
         return 'ERR';
       }
     },
@@ -974,7 +1349,8 @@
         archived_weeks: mergedWeeks,
         week_details: mergedDetails,
         audit_logs: Array.from(auditMap.values()),
-        corrections: Array.from(corrMap.values())
+        corrections: Array.from(corrMap.values()),
+        paychecks: mergePaycheckLists(vault.paychecks || [], body.paychecks || [])
       };
 
       const serialized = JSON.stringify(updatedVault);
@@ -1062,6 +1438,43 @@
       });
       const combinedCorrs = Array.from(corrMap.values()).sort((a, b) => String(b.timestamp || '').localeCompare(String(a.timestamp || '')));
       return makeJsonResponse({ corrections: combinedCorrs });
+    }
+
+    if (url.endsWith('/api/paychecks')) {
+      const vault = loadPermanentArchiveVault();
+      const mergedPaychecks = mergePaycheckLists(vault.paychecks || [], db.paychecks || []);
+      const allWeeksMap = new Map();
+      (vault.archived_weeks || []).concat(db.weeks || []).forEach(w => {
+        if (w && w.week_end_date) allWeeksMap.set(w.week_end_date, w);
+      });
+      const reconciled = reconcilePaychecksWithWeeks(mergedPaychecks, Array.from(allWeeksMap.values()));
+      const totalNet = Number(reconciled.reduce((acc, p) => acc + (Number(p.net_pay) || 0), 0).toFixed(2));
+      const totalGross = Number(reconciled.reduce((acc, p) => acc + ((Number(p.gross_pay) || 0) > 0 ? Number(p.gross_pay) : 0), 0).toFixed(2));
+      const years = Array.from(new Set(reconciled.map(p => String(p.pay_date || '').slice(0, 4)).filter(y => y.length === 4))).sort((a, b) => b.localeCompare(a));
+      return makeJsonResponse({
+        paychecks: reconciled,
+        summary: {
+          total_count: reconciled.length,
+          total_net: totalNet,
+          total_gross: totalGross,
+          latest_paycheck: reconciled.length > 0 ? reconciled[0] : null,
+          years: years
+        }
+      });
+    }
+
+    if (url.endsWith('/api/paychecks/sync')) {
+      syncState.sync_in_progress = true;
+      syncState.percent = 5;
+      syncState.stage = 'Starting Paycheck Sync';
+      syncState.message = 'Connecting to Dayforce Earnings portal...';
+      syncState.requires_login = false;
+      if (typeof window.AndroidNative !== 'undefined' && typeof window.AndroidNative.startPaycheckSync === 'function') {
+        window.AndroidNative.startPaycheckSync();
+        return makeJsonResponse({ message: 'Android paycheck sync started' });
+      }
+      syncState.sync_in_progress = false;
+      return makeJsonResponse({ message: 'Paycheck sync requires updated APK' }, 501);
     }
 
     if (url.endsWith('/api/auth/status')) {

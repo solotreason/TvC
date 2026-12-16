@@ -1,12 +1,12 @@
 {
-  "version": "2.9.1",
-  "build": 2026121512,
+  "version": "2.9.2",
+  "build": 2026121601,
   "min_apk_version": 1,
-  "release_notes": "Fix CI APK signing key consistency so in-place Android updates install cleanly",
+  "release_notes": "Merge one-time 2020-2025 legacy paycheck sync into Sync Now, then automatically revert to fast standard sync",
   "github_repo": "solotreason/TvC",
   "ota_bundle_url": "https://github.com/solotreason/TvC/releases/latest/download/ota_bundle.zip",
   "apk_url": "https://github.com/solotreason/TvC/releases/latest/download/Timecard-Tracker.apk",
-  "apk_build": 2026121512,
-  "ota_sha256": "4ac218cacfd0e82a04e731f356c9f9eaebe10da36b2827059b5799cbd44f9231",
-  "apk_sha256": "f84aeb496d9da907e616776a41f8512118e20e4552f6e2408683e85ddb486b49"
+  "apk_build": 2026121601,
+  "ota_sha256": "e15434fe1b620e9d54f53313443c3cb8c6ade255870061e6d24aa4b1d12829d3",
+  "apk_sha256": "a76af36cf7a06def2882aa6599495e41d8eb53d63d402e35bb88cdffe27a859d"
 }

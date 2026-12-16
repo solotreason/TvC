@@ -1887,16 +1887,12 @@ async function checkSyncStatus() {
 
       const pcBtn = document.getElementById('syncPaychecksBtn');
       const pcIcon = document.getElementById('syncPaychecksIcon');
-      const legacyBtn = document.getElementById('syncLegacyPaychecksBtn');
-      const legacyIcon = document.getElementById('syncLegacyIcon');
       const pcStatus = document.getElementById('paycheckSyncStatus');
       const pcStatusIcon = document.getElementById('paycheckSyncStatusIcon');
       const pcStatusText = document.getElementById('paycheckSyncStatusText');
       const pcStatusPct = document.getElementById('paycheckSyncPercent');
       if (pcBtn) pcBtn.disabled = false;
       if (pcIcon) pcIcon.classList.remove('fa-spin');
-      if (legacyBtn) legacyBtn.disabled = false;
-      if (legacyIcon) legacyIcon.classList.remove('fa-spin');
       if (pcStatus && !pcStatus.classList.contains('hidden')) {
         const ok = data.latest_log && data.latest_log.status === 'SUCCESS';
         if (pcStatusIcon) {
@@ -1987,61 +1983,6 @@ async function loadPaychecks() {
     renderArchiveSection();
   } catch (err) {
     console.warn('Could not load paychecks:', err);
-  }
-}
-
-async function triggerLegacyPaycheckSync() {
-  if (!isUserLoggedIn) {
-    const proceed = confirm('You are not logged in yet.\n\nClick OK to sign in first.');
-    if (proceed) startLoginFlow();
-    return;
-  }
-
-  isSilentSync = false;
-  syncPollStartedAt = Date.now();
-  const legacyBtn = document.getElementById('syncLegacyPaychecksBtn');
-  const legacyIcon = document.getElementById('syncLegacyIcon');
-  const syncBtn = document.getElementById('syncBtn');
-  const banner = document.getElementById('statusBanner');
-  const stageTitle = document.getElementById('syncStageTitle');
-  const statusMsg = document.getElementById('statusMessage');
-  const percentBadge = document.getElementById('syncPercentBadge');
-  const progressBar = document.getElementById('syncProgressBar');
-  const syncDetails = document.getElementById('syncDetails');
-  const loginFallbackBtn = document.getElementById('loginFallbackBtn');
-  const syncPing = document.getElementById('syncPing');
-
-  if (legacyBtn) legacyBtn.disabled = true;
-  if (legacyIcon) legacyIcon.classList.add('fa-spin');
-  if (syncBtn) syncBtn.disabled = true;
-  if (banner) banner.classList.remove('hidden');
-  if (loginFallbackBtn) loginFallbackBtn.classList.add('hidden');
-  if (syncPing) syncPing.classList.remove('hidden');
-  if (stageTitle) stageTitle.textContent = 'Syncing Legacy Paychecks...';
-  if (percentBadge) percentBadge.textContent = '10%';
-  if (progressBar) progressBar.style.width = '10%';
-  if (statusMsg) statusMsg.textContent = 'Connecting to Legacy Paycheck Archive (2020-2025)...';
-  if (syncDetails) syncDetails.textContent = 'Fast batch archive sync';
-
-  try {
-    const res = await fetch('/api/paychecks/sync-legacy', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ headless: true })
-    });
-    if (!res.ok) {
-      const errData = await res.json().catch(() => ({}));
-      throw new Error(errData.message || `HTTP ${res.status}`);
-    }
-    if (pollStatusInterval) clearInterval(pollStatusInterval);
-    pollStatusInterval = setInterval(checkSyncStatus, 800);
-  } catch (err) {
-    console.error('Legacy paycheck sync failed to start:', err);
-    if (legacyBtn) legacyBtn.disabled = false;
-    if (legacyIcon) legacyIcon.classList.remove('fa-spin');
-    if (syncBtn) syncBtn.disabled = false;
-    if (stageTitle) stageTitle.textContent = 'Legacy Sync Failed';
-    if (statusMsg) statusMsg.textContent = err.message;
   }
 }
 
@@ -2148,13 +2089,6 @@ document.addEventListener('DOMContentLoaded', async () => {
   if (archiveMonthSelect) {
     archiveMonthSelect.addEventListener('change', (e) => {
       renderArchivedWeeksForMonth(e.target.value);
-    });
-  }
-
-  const syncLegacyPaychecksBtn = document.getElementById('syncLegacyPaychecksBtn');
-  if (syncLegacyPaychecksBtn) {
-    syncLegacyPaychecksBtn.addEventListener('click', () => {
-      triggerLegacyPaycheckSync();
     });
   }
 

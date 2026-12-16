@@ -53,6 +53,30 @@ LEGACY_PAYCHECK_PORTAL_URL = os.environ.get(
 PROJECT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SESSION_DIR = os.path.join(PROJECT_DIR, ".portal_session")
 AUTH_MARKER_FILE = os.path.join(SESSION_DIR, ".authenticated")
+LEGACY_SYNCED_MARKER_FILE = os.path.join(SESSION_DIR, ".legacy_paychecks_synced")
+
+
+def _has_legacy_paychecks_synced() -> bool:
+    if os.path.isfile(LEGACY_SYNCED_MARKER_FILE):
+        return True
+    try:
+        from .database import get_all_paychecks
+        for p in get_all_paychecks(include_vault=True):
+            det = p.get("details") if isinstance(p, dict) else None
+            if isinstance(det, dict) and det.get("source") == "legacy_vpaychk":
+                return True
+    except Exception:
+        pass
+    return False
+
+
+def _mark_legacy_paychecks_synced():
+    try:
+        os.makedirs(SESSION_DIR, exist_ok=True)
+        with open(LEGACY_SYNCED_MARKER_FILE, "w", encoding="utf-8") as f:
+            f.write(str(int(time.time())))
+    except Exception:
+        pass
 
 
 def _scrub_portal_url(text: Any) -> str:
@@ -530,12 +554,21 @@ def run_timecard_sync(
             context.close()
 
             # On full sync (max_weeks == 0: initial login or Sync button), also sync full-year Dayforce paychecks
+            # and run the one-time 2020-2025 legacy paycheck archive sync if not yet completed.
             if max_weeks == 0:
                 try:
-                    notify(95, "Syncing Paychecks", "Fetching full-year paychecks from Dayforce...")
+                    notify(93, "Syncing Paychecks", "Fetching full-year paychecks from Dayforce...")
                     run_paycheck_sync(headless=True, max_details=12, progress_callback=None)
                 except Exception as pc_ex:
                     print(f"[Paychecks] Background chain notice: {_scrub_portal_url(pc_ex)}")
+                if not _has_legacy_paychecks_synced():
+                    try:
+                        notify(96, "One-Time Legacy Archive", "Syncing 2020-2025 historical paychecks (one-time)...")
+                        leg_res = run_legacy_paycheck_sync(headless=True, batch_size=25, progress_callback=None)
+                        if isinstance(leg_res, dict) and leg_res.get("success"):
+                            _mark_legacy_paychecks_synced()
+                    except Exception as leg_ex:
+                        print(f"[Legacy Paychecks] Background chain notice: {_scrub_portal_url(leg_ex)}")
 
             notify(100, "Complete", f"Successfully synced {weeks_synced} week(s), leave bank & paychecks!")
             return {

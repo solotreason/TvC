@@ -69,8 +69,9 @@ public class MainActivity extends Activity {
     private static final String OTA_VERSION_FILENAME = "ota_version.json";
     private static final String PREFS_NAME = "tvc_prefs";
     private static final String PREF_KEY_GITHUB_REPO = "github_repo";
-    private static final long APP_BASE_BUILD = 2026121512L;
-    private static final String APP_BASE_VERSION = "2.9.1";
+    private static final String PREF_LEGACY_PAYCHECKS_SYNCED = "legacy_paychecks_synced_v1";
+    private static final long APP_BASE_BUILD = 2026121601L;
+    private static final String APP_BASE_VERSION = "2.9.2";
 
     private static final int MAX_ZIP_ENTRIES = 256;
     private static final long MAX_ZIP_TOTAL_BYTES = 50L * 1024L * 1024L;
@@ -101,6 +102,8 @@ public class MainActivity extends Activity {
     private String lastPostedNotifSignature = null;
     private long lastPostedNotifAtMs = 0L;
     private String lastDayforceDiag = "";
+    private String chainedFullSyncDoneMsg = null;
+    private int chainedFullSyncCount = 0;
     private static final String USER_AGENT_DESKTOP =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
 
@@ -130,6 +133,52 @@ public class MainActivity extends Activity {
 
     private String getLegacyPaycheckPortalUrl() {
         return PortalHelper.getLegacyPaycheckPortalUrl();
+    }
+
+    private boolean isLegacyPaychecksSynced() {
+        try {
+            return getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+                    .getBoolean(PREF_LEGACY_PAYCHECKS_SYNCED, false);
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    private void markLegacyPaychecksSynced() {
+        try {
+            getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+                    .edit()
+                    .putBoolean(PREF_LEGACY_PAYCHECKS_SYNCED, true)
+                    .apply();
+        } catch (Exception ignored) {}
+    }
+
+    /**
+     * Completes Dayforce sync — or, if this is a full Sync and the one-time 2020-2025 legacy
+     * paycheck archive has not been synced yet, seamlessly runs it once before finishing.
+     */
+    private void finishDayforceOrChainLegacy(String doneMsg, int syncCount, int generation) {
+        CookieManager.getInstance().flush();
+        if (weeksSyncedCount > 0 && requestedMaxWeeks == 0 && !isLegacyPaychecksSynced()) {
+            chainedFullSyncDoneMsg = doneMsg;
+            chainedFullSyncCount = syncCount;
+            armSyncWatchdog(generation, 180_000L);
+            if (scraperWebView != null) {
+                scraperWebView.stopLoading();
+                scraperWebView.setAlpha(1f);
+            }
+            hidePortalOverlayImmediately(scraperWebView);
+            sendProgressToDashboard(95, "One-Time Legacy Archive", "Syncing 2020-2025 historical paychecks (one-time)...", false);
+            scraperWebView.loadUrl("about:blank");
+            mainHandler.postDelayed(() -> {
+                if (!isSyncRunning || generation != syncGeneration) return;
+                hidePortalOverlayImmediately(scraperWebView);
+                scraperWebView.loadUrl(getLegacyPaycheckPortalUrl());
+                mainHandler.postDelayed(() -> pollForLegacyPaychecksList(0, generation), 900);
+            }, 120);
+            return;
+        }
+        sendFinishToDashboard(true, doneMsg, syncCount, false);
     }
 
     /**
@@ -1052,6 +1101,8 @@ public class MainActivity extends Activity {
     private void sendFinishToDashboard(boolean success, String msg, int weeksSynced, boolean reqLogin) {
         syncGeneration++;
         isSyncRunning = false;
+        chainedFullSyncDoneMsg = null;
+        chainedFullSyncCount = 0;
         isInteractiveLoginMode = false;
         wrapperLoadedPolls = 0;
         cancelSyncWatchdog();
@@ -1639,11 +1690,10 @@ public class MainActivity extends Activity {
                             JSONArray allArr = new JSONArray(cleanAll);
                             JSONArray neededArr = new JSONArray(unquoteJsString(missingJson));
                             if (neededArr.length() == 0) {
-                                CookieManager.getInstance().flush();
                                 String doneMsg = weeksSyncedCount > 0
                                         ? "Synced " + weeksSyncedCount + " week(s), Time Off & " + allArr.length() + " paychecks (up to date)!"
                                         : "All " + allArr.length() + " paychecks up to date!";
-                                sendFinishToDashboard(true, doneMsg, Math.max(weeksSyncedCount, allArr.length()), false);
+                                finishDayforceOrChainLegacy(doneMsg, Math.max(weeksSyncedCount, allArr.length()), generation);
                                 return;
                             }
                             sendProgressToDashboard(94, "Statements Loaded", "Fetching " + neededArr.length() + " new paycheck breakdown(s)...", false);
@@ -1667,16 +1717,10 @@ public class MainActivity extends Activity {
     ) {
         if (!isSyncRunning || generation != syncGeneration) return;
         if (idx >= maxDetails) {
-            CookieManager.getInstance().flush();
             String doneMsg = weeksSyncedCount > 0
                     ? "Synced " + weeksSyncedCount + " week(s), Time Off & " + statements.length() + " paychecks!"
                     : "Synced " + statements.length() + " paychecks (" + detailsFetched + " full breakdowns)!";
-            sendFinishToDashboard(
-                    true,
-                    doneMsg,
-                    Math.max(weeksSyncedCount, statements.length()),
-                    false
-            );
+            finishDayforceOrChainLegacy(doneMsg, Math.max(weeksSyncedCount, statements.length()), generation);
             return;
         }
 
@@ -1797,6 +1841,14 @@ public class MainActivity extends Activity {
     private void pollForLegacyPaychecksList(final int attempt, final int generation) {
         if (!isSyncRunning || generation != syncGeneration) return;
         if (attempt > 45) {
+            if (chainedFullSyncDoneMsg != null) {
+                String fallback = chainedFullSyncDoneMsg;
+                int cnt = chainedFullSyncCount;
+                chainedFullSyncDoneMsg = null;
+                chainedFullSyncCount = 0;
+                sendFinishToDashboard(true, fallback, cnt, false);
+                return;
+            }
             sendFinishToDashboard(
                     false,
                     "Timed out loading Legacy Paycheck Archive. Please make sure you are signed in and try again.",
@@ -1840,6 +1892,14 @@ public class MainActivity extends Activity {
                 JSONObject obj = new JSONObject(decoded);
                 String status = obj.optString("status", "WAIT");
                 if ("LOGIN".equals(status) && attempt >= 8) {
+                    if (chainedFullSyncDoneMsg != null) {
+                        String fallback = chainedFullSyncDoneMsg;
+                        int cnt = chainedFullSyncCount;
+                        chainedFullSyncDoneMsg = null;
+                        chainedFullSyncCount = 0;
+                        sendFinishToDashboard(true, fallback, cnt, false);
+                        return;
+                    }
                     sendFinishToDashboard(
                             false,
                             "Session expired. Please tap Log In first before syncing legacy paychecks.",
@@ -1852,10 +1912,17 @@ public class MainActivity extends Activity {
                     final JSONArray allDtos = obj.optJSONArray("dtos");
                     final int totalFound = allDtos != null ? allDtos.length() : 0;
                     if (totalFound == 0) {
-                        sendFinishToDashboard(true, "No legacy paychecks found on the portal.", 0, false);
+                        markLegacyPaychecksSynced();
+                        String msg = chainedFullSyncDoneMsg != null
+                                ? chainedFullSyncDoneMsg
+                                : "No legacy paychecks found on the portal.";
+                        int cnt = chainedFullSyncDoneMsg != null ? chainedFullSyncCount : 0;
+                        chainedFullSyncDoneMsg = null;
+                        chainedFullSyncCount = 0;
+                        sendFinishToDashboard(true, msg, cnt, false);
                         return;
                     }
-                    sendProgressToDashboard(22, "Legacy Archive Loaded", "Found " + totalFound + " historical paychecks. Checking missing records...", false);
+                    sendProgressToDashboard(95, "Legacy Archive Loaded", "Found " + totalFound + " historical paychecks. Checking missing records...", false);
                     String filterJs = "(function(){try{return (window.TimecardBridge && window.TimecardBridge.filterMissingLegacyPaycheckDtosJson) ? window.TimecardBridge.filterMissingLegacyPaycheckDtosJson("
                             + quoteForJs(allDtos.toString()) + ") : '[]';}catch(e){return '[]';}})()";
                     dashboardWebView.evaluateJavascript(filterJs, filteredRes -> {
@@ -1868,13 +1935,15 @@ public class MainActivity extends Activity {
                             missingDtos = allDtos;
                         }
                         if (missingDtos.length() == 0) {
+                            markLegacyPaychecksSynced();
                             CookieManager.getInstance().flush();
-                            sendFinishToDashboard(
-                                    true,
-                                    "All " + totalFound + " legacy paychecks are already saved in Archive!",
-                                    totalFound,
-                                    false
-                            );
+                            String msg = chainedFullSyncDoneMsg != null
+                                    ? chainedFullSyncDoneMsg
+                                    : "All " + totalFound + " legacy paychecks are already saved in Archive!";
+                            int cnt = chainedFullSyncDoneMsg != null ? Math.max(chainedFullSyncCount, totalFound) : totalFound;
+                            chainedFullSyncDoneMsg = null;
+                            chainedFullSyncCount = 0;
+                            sendFinishToDashboard(true, msg, cnt, false);
                             return;
                         }
                         fetchLegacyPaycheckBatch(missingDtos, 0, 0, totalFound, generation);
@@ -1899,13 +1968,15 @@ public class MainActivity extends Activity {
         if (!isSyncRunning || generation != syncGeneration) return;
         final int totalMissing = missingDtos.length();
         if (startIdx >= totalMissing) {
+            markLegacyPaychecksSynced();
             CookieManager.getInstance().flush();
-            sendFinishToDashboard(
-                    true,
-                    "Synced " + syncedSoFar + " legacy paycheck(s) into Archive (" + totalFound + " total available)!",
-                    syncedSoFar,
-                    false
-            );
+            String finalMsg = chainedFullSyncDoneMsg != null
+                    ? "Synced " + weeksSyncedCount + " week(s), Time Off, Dayforce & " + syncedSoFar + " legacy paychecks!"
+                    : "Synced " + syncedSoFar + " legacy paycheck(s) into Archive (" + totalFound + " total available)!";
+            int finalCount = chainedFullSyncDoneMsg != null ? Math.max(chainedFullSyncCount, syncedSoFar) : syncedSoFar;
+            chainedFullSyncDoneMsg = null;
+            chainedFullSyncCount = 0;
+            sendFinishToDashboard(true, finalMsg, finalCount, false);
             return;
         }
 

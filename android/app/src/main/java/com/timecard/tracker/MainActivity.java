@@ -70,8 +70,8 @@ public class MainActivity extends Activity {
     private static final String PREFS_NAME = "tvc_prefs";
     private static final String PREF_KEY_GITHUB_REPO = "github_repo";
     private static final String PREF_LEGACY_PAYCHECKS_SYNCED = "legacy_paychecks_synced_v1";
-    private static final long APP_BASE_BUILD = 2026121602L;
-    private static final String APP_BASE_VERSION = "2.10.0";
+    private static final long APP_BASE_BUILD = 2026121604L;
+    private static final String APP_BASE_VERSION = "2.11.0";
 
     private static final int MAX_ZIP_ENTRIES = 256;
     private static final long MAX_ZIP_TOTAL_BYTES = 50L * 1024L * 1024L;
@@ -307,7 +307,7 @@ public class MainActivity extends Activity {
                 if (uri != null && !APP_HOST.equalsIgnoreCase(uri.getHost())) {
                     String scheme = uri.getScheme() != null ? uri.getScheme().toLowerCase(Locale.ROOT) : "";
                     String urlStr = uri.toString();
-                    if ("https".equals(scheme) && urlStr.toLowerCase(Locale.ROOT).contains(".apk")) {
+                    if ("https".equals(scheme) && urlStr.toLowerCase(Locale.ROOT).contains(".apk") && PortalHelper.isAllowedOtaUrl(urlStr)) {
                         downloadAndInstallApk(urlStr);
                         return true;
                     }
@@ -461,13 +461,15 @@ public class MainActivity extends Activity {
 
     private void handleNotificationIntent(Intent intent) {
         if (intent == null || dashboardWebView == null) return;
-        final String weekEndDate = intent.getStringExtra(EXTRA_WEEK_END_DATE);
-        final String shiftDate = intent.getStringExtra(EXTRA_SHIFT_DATE);
-        if ((weekEndDate != null && !weekEndDate.isEmpty()) || (shiftDate != null && !shiftDate.isEmpty())) {
+        final String rawWeekEnd = intent.getStringExtra(EXTRA_WEEK_END_DATE);
+        final String rawShiftDate = intent.getStringExtra(EXTRA_SHIFT_DATE);
+        final String weekEndDate = (rawWeekEnd != null && rawWeekEnd.matches("^\\d{4}-\\d{2}-\\d{2}$")) ? rawWeekEnd : "";
+        final String shiftDate = (rawShiftDate != null && rawShiftDate.matches("^(\\d{4}-\\d{2}-\\d{2}|opt_[A-Za-z0-9_]{1,16})$")) ? rawShiftDate : "";
+        if (!weekEndDate.isEmpty() || !shiftDate.isEmpty()) {
             intent.removeExtra(EXTRA_WEEK_END_DATE);
             intent.removeExtra(EXTRA_SHIFT_DATE);
-            pendingNotificationWeekEndDate = weekEndDate != null ? weekEndDate : "";
-            pendingNotificationShiftDate = shiftDate != null ? shiftDate : "";
+            pendingNotificationWeekEndDate = weekEndDate;
+            pendingNotificationShiftDate = shiftDate;
             dispatchPendingNotificationDeepLink();
         }
     }
@@ -719,26 +721,49 @@ public class MainActivity extends Activity {
         }
     }
 
+    /** Opens an HTTPS connection on an allowed OTA host, validating every redirect hop (up to 5). */
+    private HttpURLConnection openValidatedOtaConnection(String startUrl, int connectTimeoutMs, int readTimeoutMs) throws IOException {
+        String currentUrl = startUrl;
+        for (int hops = 0; hops < 5; hops++) {
+            if (!PortalHelper.isAllowedOtaUrl(currentUrl)) {
+                return null;
+            }
+            HttpURLConnection conn = (HttpURLConnection) new URL(currentUrl).openConnection();
+            conn.setInstanceFollowRedirects(false);
+            conn.setUseCaches(false);
+            conn.setConnectTimeout(connectTimeoutMs);
+            conn.setReadTimeout(readTimeoutMs);
+            conn.setRequestProperty("User-Agent", "TvC-Android/" + APP_BASE_VERSION);
+            conn.setRequestProperty("Cache-Control", "no-cache, no-store, must-revalidate");
+            conn.setRequestProperty("Pragma", "no-cache");
+            int code = conn.getResponseCode();
+            if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
+                String loc = conn.getHeaderField("Location");
+                conn.disconnect();
+                if (loc == null || loc.trim().isEmpty()) return null;
+                currentUrl = new URL(new URL(currentUrl), loc.trim()).toString();
+                continue;
+            }
+            return conn;
+        }
+        return null;
+    }
+
     private String fetchJsonWithFailover(String[] urls, int timeoutMs) {
+        final int maxJsonBytes = 256 * 1024;
         for (String urlStr : urls) {
             HttpURLConnection conn = null;
             try {
-                URL url = new URL(urlStr);
-                conn = (HttpURLConnection) url.openConnection();
-                conn.setInstanceFollowRedirects(true);
-                conn.setUseCaches(false);
-                conn.setConnectTimeout(timeoutMs);
-                conn.setReadTimeout(timeoutMs + 1000);
-                conn.setRequestProperty("User-Agent", "TvC-Android/" + APP_BASE_VERSION);
-                conn.setRequestProperty("Cache-Control", "no-cache, no-store, must-revalidate");
-                conn.setRequestProperty("Pragma", "no-cache");
-                int code = conn.getResponseCode();
-                if (code == 200) {
+                conn = openValidatedOtaConnection(urlStr, timeoutMs, timeoutMs + 1000);
+                if (conn != null && conn.getResponseCode() == 200) {
                     try (InputStream in = conn.getInputStream();
                          ByteArrayOutputStream baos = new ByteArrayOutputStream()) {
                         byte[] buf = new byte[8192];
                         int r;
+                        int total = 0;
                         while ((r = in.read(buf)) > 0) {
+                            total += r;
+                            if (total > maxJsonBytes) throw new IOException("JSON response exceeded size limit");
                             baos.write(buf, 0, r);
                         }
                         return baos.toString("UTF-8");
@@ -755,38 +780,30 @@ public class MainActivity extends Activity {
     }
 
     private boolean downloadBundleWithFailover(String[] urls, File destinationFile, int timeoutMs, String expectedSha256) {
-        boolean enforceSha = isValidSha256Hex(expectedSha256);
+        final long maxBundleBytes = 100L * 1024L * 1024L;
+        if (!isValidSha256Hex(expectedSha256)) {
+            return false;
+        }
         for (String urlStr : urls) {
             HttpURLConnection conn = null;
             try {
-                URL url = new URL(urlStr);
-                conn = (HttpURLConnection) url.openConnection();
-                conn.setInstanceFollowRedirects(true);
-                conn.setUseCaches(false);
-                conn.setConnectTimeout(timeoutMs);
-                conn.setReadTimeout(timeoutMs + 8000);
-                conn.setRequestProperty("User-Agent", "TvC-Android/" + APP_BASE_VERSION);
-                conn.setRequestProperty("Cache-Control", "no-cache, no-store, must-revalidate");
-                conn.setRequestProperty("Pragma", "no-cache");
-                int code = conn.getResponseCode();
-                if (code == 200) {
+                conn = openValidatedOtaConnection(urlStr, timeoutMs, timeoutMs + 8000);
+                if (conn != null && conn.getResponseCode() == 200) {
+                    long total = 0L;
                     try (InputStream zin = conn.getInputStream();
                          FileOutputStream zout = new FileOutputStream(destinationFile, false)) {
                         byte[] zbuf = new byte[8192];
                         int zr;
                         while ((zr = zin.read(zbuf)) > 0) {
+                            total += zr;
+                            if (total > maxBundleBytes) throw new IOException("Download exceeded size limit");
                             zout.write(zbuf, 0, zr);
                         }
                     }
-                    if (destinationFile.length() > 500) {
-                        if (enforceSha && !verifyFileSha256(destinationFile, expectedSha256)) {
-                            destinationFile.delete();
-                            continue;
-                        }
+                    if (destinationFile.length() > 500 && verifyFileSha256(destinationFile, expectedSha256)) {
                         return true;
-                    } else {
-                        destinationFile.delete();
                     }
+                    destinationFile.delete();
                 }
             } catch (Exception ignored) {
                 if (destinationFile.exists()) {
@@ -835,9 +852,9 @@ public class MainActivity extends Activity {
                 String defaultBundleUrl = "https://github.com/" + repo + "/releases/latest/download/ota_bundle.zip";
                 String defaultApkUrl = "https://github.com/" + repo + "/releases/latest/download/Timecard-Tracker.apk";
                 String rawBundleUrl = remote.optString("ota_bundle_url", defaultBundleUrl).trim();
-                String bundleUrl = rawBundleUrl.toLowerCase(Locale.ROOT).startsWith("https://") ? rawBundleUrl : defaultBundleUrl;
+                String bundleUrl = PortalHelper.isAllowedOtaUrl(rawBundleUrl) ? rawBundleUrl : defaultBundleUrl;
                 String rawApkUrl = remote.optString("apk_url", defaultApkUrl).trim();
-                String apkUrl = rawApkUrl.toLowerCase(Locale.ROOT).startsWith("https://") ? rawApkUrl : defaultApkUrl;
+                String apkUrl = PortalHelper.isAllowedOtaUrl(rawApkUrl) ? rawApkUrl : defaultApkUrl;
                 String expectedOtaSha256 = remote.optString("ota_sha256", "").trim().toLowerCase(Locale.ROOT);
                 String remoteApkSha256 = remote.optString("apk_sha256", "").trim().toLowerCase(Locale.ROOT);
                 final boolean apkUpdateAvailable = remoteApkBuild > APP_BASE_BUILD;
@@ -2102,7 +2119,7 @@ public class MainActivity extends Activity {
             Toast.makeText(this, "APK download already in progress...", Toast.LENGTH_SHORT).show();
             return;
         }
-        String sanitizedCustomUrl = (customApkUrl != null && customApkUrl.trim().toLowerCase(Locale.ROOT).startsWith("https://"))
+        String sanitizedCustomUrl = (customApkUrl != null && PortalHelper.isAllowedOtaUrl(customApkUrl))
                 ? customApkUrl.trim()
                 : null;
 
@@ -2159,7 +2176,7 @@ public class MainActivity extends Activity {
                 String defaultReleaseApkUrl = "https://github.com/" + repo + "/releases/latest/download/Timecard-Tracker.apk";
                 String primaryUrl = sanitizedCustomUrl != null
                         ? sanitizedCustomUrl
-                        : (!remoteApkUrl.isEmpty() && remoteApkUrl.toLowerCase(Locale.ROOT).startsWith("https://")
+                        : (PortalHelper.isAllowedOtaUrl(remoteApkUrl)
                             ? remoteApkUrl
                             : defaultReleaseApkUrl);
                 String primaryCacheBusted = primaryUrl + (primaryUrl.contains("?") ? "&t=" : "?t=") + ts;

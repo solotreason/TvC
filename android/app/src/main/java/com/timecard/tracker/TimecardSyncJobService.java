@@ -678,13 +678,17 @@ public class TimecardSyncJobService extends JobService {
 
         try {
             bridgeWebView = new WebView(this);
-            WebSettings settings = bridgeWebView.getSettings();
-            settings.setJavaScriptEnabled(true);
-            settings.setDomStorageEnabled(true);
-            settings.setCacheMode(WebSettings.LOAD_NO_CACHE);
+            PortalHelper.setupWebViewDefaults(bridgeWebView);
+            bridgeWebView.getSettings().setCacheMode(WebSettings.LOAD_NO_CACHE);
             bridgeWebView.addJavascriptInterface(new BgNativeBridge(), "AndroidNative");
 
             bridgeWebView.setWebViewClient(new WebViewClient() {
+                @Override
+                public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                    android.net.Uri uri = request != null ? request.getUrl() : null;
+                    return uri == null || !PortalHelper.APP_HOST.equalsIgnoreCase(uri.getHost());
+                }
+
                 @Override
                 public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
                     if (request == null || request.getUrl() == null) {

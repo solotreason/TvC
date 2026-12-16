@@ -94,7 +94,7 @@ final class PortalHelper {
                 if (b.length > 0) {
                     JSONObject obj = new JSONObject(new String(b, StandardCharsets.UTF_8));
                     String base = obj.optString("base_url", "").trim();
-                    if (!base.isEmpty()) {
+                    if (!base.isEmpty() && base.toLowerCase(Locale.US).startsWith("https://")) {
                         return stripTrailingSlash(base);
                     }
                 }
@@ -316,7 +316,26 @@ final class PortalHelper {
         }
     }
 
-    /** Applies common WebView defaults shared across foreground and headless scraper views. */
+    /** Strictly validates that an OTA/APK URL uses HTTPS on an official GitHub / jsDelivr release host. */
+    static boolean isAllowedOtaUrl(String rawUrl) {
+        if (rawUrl == null || rawUrl.trim().isEmpty()) return false;
+        try {
+            Uri uri = Uri.parse(rawUrl.trim());
+            String scheme = uri.getScheme() != null ? uri.getScheme().toLowerCase(Locale.US) : "";
+            String host = uri.getHost() != null ? uri.getHost().toLowerCase(Locale.US) : "";
+            if (!"https".equals(scheme) || host.isEmpty()) return false;
+            return "github.com".equals(host)
+                    || "objects.githubusercontent.com".equals(host)
+                    || "release-assets.githubusercontent.com".equals(host)
+                    || "github-releases.githubusercontent.com".equals(host)
+                    || "raw.githubusercontent.com".equals(host)
+                    || "cdn.jsdelivr.net".equals(host);
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    /** Applies common hardened WebView defaults shared across foreground and headless scraper views. */
     @SuppressLint("SetJavaScriptEnabled")
     static void setupWebViewDefaults(WebView webView) {
         WebSettings settings = webView.getSettings();
@@ -326,6 +345,12 @@ final class PortalHelper {
         settings.setUseWideViewPort(true);
         settings.setCacheMode(WebSettings.LOAD_DEFAULT);
         settings.setUserAgentString(USER_AGENT_MOBILE);
+        settings.setAllowFileAccess(false);
+        settings.setAllowContentAccess(false);
+        settings.setAllowFileAccessFromFileURLs(false);
+        settings.setAllowUniversalAccessFromFileURLs(false);
+        settings.setGeolocationEnabled(false);
+        settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
     }
 
     /** Returns true if a URL is a non-essential background image, font, or analytics script. */
@@ -358,6 +383,9 @@ final class PortalHelper {
             path = path.substring("/static".length());
         }
         String relPath = path.startsWith("/") ? path.substring(1) : path;
+        if (relPath.contains("..") || relPath.contains("\\")) {
+            return null;
+        }
 
         // 1. Check OTA override directory (with canonical containment check against traversal)
         try {

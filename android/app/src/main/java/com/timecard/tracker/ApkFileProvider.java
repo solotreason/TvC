@@ -36,7 +36,7 @@ public class ApkFileProvider extends ContentProvider {
 
     @Override
     public Cursor query(Uri uri, String[] projection, String selection, String[] selectionArgs, String sortOrder) {
-        if (getContext() == null) return null;
+        if (getContext() == null || uri == null || !getApkContentUri().equals(uri)) return null;
         File file = getApkUpdateFile(getContext());
         if (!file.exists()) return null;
 
@@ -66,9 +66,15 @@ public class ApkFileProvider extends ContentProvider {
         if (getContext() == null) {
             throw new FileNotFoundException("Context unavailable");
         }
+        if (uri == null || !getApkContentUri().equals(uri)) {
+            throw new FileNotFoundException("Unsupported APK URI");
+        }
+        if (mode != null && !"r".equals(mode)) {
+            throw new SecurityException("Read-only access required");
+        }
         File file = getApkUpdateFile(getContext());
         if (!file.exists()) {
-            throw new FileNotFoundException("APK update file not found: " + file.getAbsolutePath());
+            throw new FileNotFoundException("APK update file not found");
         }
         return ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY);
     }

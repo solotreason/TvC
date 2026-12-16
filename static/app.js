@@ -592,7 +592,7 @@ function openPaycheckModal(p, linkedWeek = null) {
 
   const hasDetail = (Number(p.gross_pay) || 0) > 0.005;
   const det = (p.details && typeof p.details === 'object') ? p.details : {};
-  const statementImg = (typeof det.statement_image === 'string' && det.statement_image.startsWith('data:image/'))
+  const statementImg = (typeof det.statement_image === 'string' && /^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/i.test(det.statement_image))
     ? det.statement_image
     : '';
   const statementText = (typeof det.statement_text === 'string' && det.statement_text.trim().length > 0)
@@ -887,7 +887,8 @@ window.focusShiftFromNotification = async function (weekEndDate, shiftDate) {
       renderWeek(currentWeekData);
 
       setTimeout(() => {
-        const row = document.querySelector(`tr.timecard-card[data-date="${shiftDate}"]`);
+        const safeSelDate = (typeof CSS !== 'undefined' && CSS.escape) ? CSS.escape(String(shiftDate)) : String(shiftDate).replace(/[^a-zA-Z0-9_-]/g, '');
+        const row = document.querySelector(`tr.timecard-card[data-date="${safeSelDate}"]`);
         if (row) {
           row.scrollIntoView({ behavior: 'smooth', block: 'center' });
           row.classList.remove('notification-highlight-pulse');
@@ -1050,7 +1051,7 @@ async function loadWeekDetails(weekEndDate, forceRefresh = false, suppressNotify
   }
 
   try {
-    const res = await fetch(`/api/weeks/${weekEndDate}`);
+    const res = await fetch(`/api/weeks/${encodeURIComponent(weekEndDate)}`);
     if (!res.ok) throw new Error('Week not found');
     const data = await res.json();
 
@@ -1196,12 +1197,17 @@ function renderShiftsTable(shifts) {
     const formattedDateStr = formatShiftDate(shift.date, shift.day_name, currentWeekData ? currentWeekData.week_end_date : null);
 
     // Desktop Punch Displays
+    const startClockSafe = escapePaycheckHtml(shift.start_time_clock || '');
+    const endClockSafe = escapePaycheckHtml(shift.end_time_clock || '');
+    const payCodeSafe = escapePaycheckHtml(shift.pay_code || 'No Card');
+    const formattedDateSafe = escapePaycheckHtml(formattedDateStr);
+
     const startDisplay = shift.start_time_dec !== null && shift.start_time_dec !== undefined
-      ? `${shift.start_time_dec.toFixed(2)}${shift.is_late ? '*' : ''} <span class="text-[11px] text-[#6c757d] block font-normal">${shift.start_time_clock || ''}</span>`
+      ? `${shift.start_time_dec.toFixed(2)}${shift.is_late ? '*' : ''} <span class="text-[11px] text-[#6c757d] block font-normal">${startClockSafe}</span>`
       : '<span class="text-[#adb5bd]">N/A</span>';
 
     const endDisplay = shift.end_time_dec !== null && shift.end_time_dec !== undefined
-      ? `${shift.end_time_dec.toFixed(2)} <span class="text-[11px] text-[#6c757d] block font-normal">${shift.end_time_clock || ''}</span>`
+      ? `${shift.end_time_dec.toFixed(2)} <span class="text-[11px] text-[#6c757d] block font-normal">${endClockSafe}</span>`
       : '<span class="text-[#adb5bd]">N/A</span>';
 
     const mealDisplay = shift.meal_unpaid_hours > 0
@@ -1211,7 +1217,7 @@ function renderShiftsTable(shifts) {
     // Mobile Compact Punches Display (fits Start, End, and Meal inside 1 column on phones)
     const mobilePunchDisplay = (shift.start_time_dec !== null && shift.start_time_dec !== undefined)
       ? `<div class="font-semibold text-[#212529] whitespace-nowrap">${shift.start_time_dec.toFixed(2)}${shift.is_late ? '*' : ''} - ${shift.end_time_dec !== null && shift.end_time_dec !== undefined ? shift.end_time_dec.toFixed(2) : 'N/A'}</div>
-         <div class="text-[10px] text-[#6c757d] font-normal whitespace-nowrap">${shift.start_time_clock || ''} - ${shift.end_time_clock || ''}${shift.meal_unpaid_hours > 0 ? ` • ${Math.round(shift.meal_unpaid_hours * 60)}m meal` : ''}</div>`
+         <div class="text-[10px] text-[#6c757d] font-normal whitespace-nowrap">${startClockSafe} - ${endClockSafe}${shift.meal_unpaid_hours > 0 ? ` • ${Math.round(shift.meal_unpaid_hours * 60)}m meal` : ''}</div>`
       : '<span class="text-[#adb5bd]">N/A</span>';
 
     const rateDisplay = shift.pay_rate > 0 ? shift.pay_rate.toFixed(2) : '0.00';
@@ -1222,7 +1228,7 @@ function renderShiftsTable(shifts) {
       <td class="text-center w-6 sm:w-8 px-1.5 sm:px-2 py-2.5 sm:py-3">${chevronIcon}</td>
       <td class="font-bold text-[#212529]">
         <div class="flex flex-wrap items-center gap-1">
-          <span class="whitespace-nowrap">${formattedDateStr}</span>
+          <span class="whitespace-nowrap">${formattedDateSafe}</span>
           ${shift.is_late ? `
             <span title="Late punch" class="text-[9px] sm:text-[10px] font-bold text-[#b02a37] bg-[#f8d7da] px-1 py-0.2 rounded border border-[#f5c6cb]">
               *LATE
@@ -1234,9 +1240,9 @@ function renderShiftsTable(shifts) {
             </span>
           ` : ''}
         </div>
-        <div class="sm:hidden text-[10px] font-normal text-[#6c757d] mt-0.5">${shift.pay_code || 'No Card'}</div>
+        <div class="sm:hidden text-[10px] font-normal text-[#6c757d] mt-0.5">${payCodeSafe}</div>
       </td>
-      <td class="hidden sm:table-cell text-[#495057] font-medium">${shift.pay_code || 'No Card'}</td>
+      <td class="hidden sm:table-cell text-[#495057] font-medium">${payCodeSafe}</td>
       <td class="text-right font-medium">
         <div class="sm:hidden">${mobilePunchDisplay}</div>
         <div class="hidden sm:block">${startDisplay}</div>
@@ -1279,13 +1285,19 @@ function renderShiftsTable(shifts) {
           totDtAmt += d.dt_amt || 0;
           totFlatAmt += d.flat_amt || 0;
 
+          const transSafe = escapePaycheckHtml(d.trans_type || 'Timecard');
+          const opSafe = escapePaycheckHtml(d.op_type || 'STD');
+          const centerSafe = escapePaycheckHtml(d.center || '');
+          const sortSafe = escapePaycheckHtml(d.sort || '');
+          const activitySafe = escapePaycheckHtml(d.activity || 'SHIFT ACTIVITY');
+
           rowsHtml += `
             <tr class="hover:bg-[#f8f9fa]">
-              <td>${d.trans_type || 'Timecard'}</td>
-              <td>${d.op_type || 'STD'}</td>
-              <td>${d.center || ''}</td>
-              <td>${d.sort || ''}</td>
-              <td class="font-semibold text-[#1e293b]">${d.activity || 'SHIFT ACTIVITY'}</td>
+              <td>${transSafe}</td>
+              <td>${opSafe}</td>
+              <td>${centerSafe}</td>
+              <td>${sortSafe}</td>
+              <td class="font-semibold text-[#1e293b]">${activitySafe}</td>
               <td class="text-right font-mono">${formatDecimal(d.rate)}</td>
               <td class="text-right font-mono">${formatDecimal(d.st_hrs)}</td>
               <td class="text-right font-mono">${formatDecimal(d.st_amt)}</td>
@@ -1299,13 +1311,13 @@ function renderShiftsTable(shifts) {
           mobileCardsHtml += `
             <div class="p-2.5 rounded border border-[#dee2e6] bg-white space-y-1.5 text-xs">
               <div class="flex items-center justify-between border-b border-[#f1f3f5] pb-1">
-                <span class="font-bold text-[#1e293b]">${d.activity || 'SHIFT ACTIVITY'}</span>
+                <span class="font-bold text-[#1e293b]">${activitySafe}</span>
                 <span class="font-mono text-[11px] font-semibold text-[#495057]">$${formatDecimal(d.rate)}/hr</span>
               </div>
               <div class="text-[10px] text-[#6c757d] flex items-center gap-2">
-                <span>${d.trans_type || 'Timecard'}</span>
+                <span>${transSafe}</span>
                 <span>•</span>
-                <span>${d.op_type || 'STD'} ${d.center ? `#${d.center}` : ''}</span>
+                <span>${opSafe} ${centerSafe ? `#${centerSafe}` : ''}</span>
               </div>
               <div class="grid grid-cols-3 gap-1.5 pt-0.5 text-[11px]">
                 <div class="bg-[#f8f9fa] px-2 py-1 rounded">
@@ -1336,7 +1348,7 @@ function renderShiftsTable(shifts) {
                 <i class="fa-solid fa-triangle-exclamation text-[#856404]"></i>
                 <span><b>Punch Modification Detected:</b> Punches for this date were changed mid-week.</span>
               </div>
-              <button onclick="document.getElementById('tabAudit').click()" class="text-xs font-bold underline text-[#1e293b] hover:text-black">
+              <button type="button" class="jump-audit-tab-btn text-xs font-bold underline text-[#1e293b] hover:text-black cursor-pointer">
                 View in Punch Auditor &gt;&gt;
               </button>
             </div>
@@ -1396,6 +1408,13 @@ function renderShiftsTable(shifts) {
       }
 
       accTr.innerHTML = `<td colspan="9" class="p-0">${innerHtml}</td>`;
+      const jumpAuditBtn = accTr.querySelector('.jump-audit-tab-btn');
+      if (jumpAuditBtn) {
+        jumpAuditBtn.addEventListener('click', () => {
+          const tabAudit = document.getElementById('tabAudit');
+          if (tabAudit) tabAudit.click();
+        });
+      }
       tbody.appendChild(accTr);
     }
   });
@@ -1437,10 +1456,10 @@ async function loadTimeOff() {
       const tr = document.createElement('tr');
       tr.className = 'hover:bg-[#f8f9fa]';
       tr.innerHTML = `
-        <td class="font-bold text-[#1e293b]">${item.title}</td>
+        <td class="font-bold text-[#1e293b]">${escapePaycheckHtml(item.title)}</td>
         <td class="font-bold font-mono text-[#212529]">${formatDecimal(item.available_time)}</td>
-        <td class="text-[#495057]">${item.time_basis}</td>
-        <td class="font-mono text-[#6c757d]">${item.next_earn_date || 'N/A'}</td>
+        <td class="text-[#495057]">${escapePaycheckHtml(item.time_basis)}</td>
+        <td class="font-mono text-[#6c757d]">${escapePaycheckHtml(item.next_earn_date || 'N/A')}</td>
       `;
       tbody.appendChild(tr);
     });
@@ -1540,7 +1559,7 @@ function renderAuditHistoryForCurrentWeek() {
 
   if (logs.length === 0) {
     const msg = activeWeekEnd
-      ? `No punch modifications detected for week ending ${activeWeekEnd}.`
+      ? `No punch modifications detected for week ending ${escapePaycheckHtml(activeWeekEnd)}.`
       : 'No punch modifications detected yet.';
     tbody.innerHTML = `<tr><td colspan="7" class="p-6 text-center text-[#6c757d]">${msg}</td></tr>`;
   } else {
@@ -2188,14 +2207,15 @@ document.addEventListener('DOMContentLoaded', async () => {
   window.showApkDownloadStatus = function (status) {
     const msg = document.getElementById('otaModalStatusMsg');
     const bannerBtn = document.getElementById('apkInstallBannerBtn');
+    const safeMsg = escapePaycheckHtml(status && status.message ? status.message : '');
     if (status && status.downloading) {
-      if (msg) msg.innerHTML = `<span class="text-[#0d6efd] font-semibold"><i class="fa-solid fa-cloud-arrow-down fa-spin mr-1"></i> ${status.message || 'Downloading APK from GitHub...'}</span>`;
+      if (msg) msg.innerHTML = `<span class="text-[#0d6efd] font-semibold"><i class="fa-solid fa-cloud-arrow-down fa-spin mr-1"></i> ${safeMsg || 'Downloading APK from GitHub...'}</span>`;
       if (bannerBtn) bannerBtn.textContent = 'Downloading APK...';
     } else if (status && status.installing) {
-      if (msg) msg.innerHTML = `<span class="text-[#198754] font-bold"><i class="fa-brands fa-android mr-1"></i> ${status.message || 'Launching Android installer...'}</span>`;
+      if (msg) msg.innerHTML = `<span class="text-[#198754] font-bold"><i class="fa-brands fa-android mr-1"></i> ${safeMsg || 'Launching Android installer...'}</span>`;
       if (bannerBtn) bannerBtn.textContent = 'Install APK Update';
     } else if (status && status.error) {
-      if (msg) msg.innerHTML = `<span class="text-[#dc3545] font-semibold"><i class="fa-solid fa-triangle-exclamation mr-1"></i> ${status.message || 'APK download failed.'}</span>`;
+      if (msg) msg.innerHTML = `<span class="text-[#dc3545] font-semibold"><i class="fa-solid fa-triangle-exclamation mr-1"></i> ${safeMsg || 'APK download failed.'}</span>`;
       if (bannerBtn) bannerBtn.textContent = 'Install APK Update';
     }
   };
@@ -2228,7 +2248,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       msg.innerHTML = `<div class="text-left bg-[#ecfdf5] border border-[#a7f3d0] rounded p-2 text-[#065f46] text-[11px] space-y-1">
         <div class="font-bold"><i class="fa-solid fa-check mr-1"></i> Direct APK Link Copied to Clipboard!</div>
         <div>Paste in Chrome to install <b>v2.4.7 APK</b> once (all future APK updates install 1-tap inside the app):</div>
-        <div class="font-mono text-[10px] break-all select-all bg-white p-1 rounded border border-[#a7f3d0]">${latestKnownApkUrl}</div>
+        <div class="font-mono text-[10px] break-all select-all bg-white p-1 rounded border border-[#a7f3d0]">${escapePaycheckHtml(latestKnownApkUrl)}</div>
       </div>`;
     }
     if (otaModal) otaModal.classList.remove('hidden');
@@ -2247,19 +2267,21 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
     if (!msg) return;
 
+    const safeVer = escapePaycheckHtml(result && result.version ? result.version : '');
+    const safeErr = escapePaycheckHtml(result && result.message ? result.message : 'Check failed. Tap Check Now to retry.');
     if (result && result.apk_update_available) {
-      msg.innerHTML = `<span class="text-[#059669] font-bold"><i class="fa-brands fa-android mr-1"></i> App update v${result.version || ''} ready — tap below to install (.APK)</span>`;
+      msg.innerHTML = `<span class="text-[#059669] font-bold"><i class="fa-brands fa-android mr-1"></i> App update v${safeVer} ready — tap below to install (.APK)</span>`;
       refreshOtaModalInfo();
     } else if (result && result.up_to_date) {
-      msg.innerHTML = `<span class="text-[#198754] font-bold"><i class="fa-solid fa-circle-check mr-1"></i> Up to date (v${result.version || ''})</span>`;
+      msg.innerHTML = `<span class="text-[#198754] font-bold"><i class="fa-solid fa-circle-check mr-1"></i> Up to date (v${safeVer})</span>`;
       refreshOtaModalInfo();
     } else if (result && result.downloading) {
-      msg.innerHTML = `<span class="text-[#0d6efd] font-semibold"><i class="fa-solid fa-cloud-arrow-down fa-spin mr-1"></i> Downloading update v${result.version || ''}...</span>`;
+      msg.innerHTML = `<span class="text-[#0d6efd] font-semibold"><i class="fa-solid fa-cloud-arrow-down fa-spin mr-1"></i> Downloading update v${safeVer}...</span>`;
     } else if (result && (result.update_installed || result.update_ready)) {
-      msg.innerHTML = `<span class="text-[#198754] font-bold"><i class="fa-solid fa-circle-check mr-1"></i> Update v${result.version || ''} applied!</span>`;
+      msg.innerHTML = `<span class="text-[#198754] font-bold"><i class="fa-solid fa-circle-check mr-1"></i> Update v${safeVer} applied!</span>`;
       refreshOtaModalInfo();
     } else if (result && result.error) {
-      msg.innerHTML = `<span class="text-[#dc3545] font-semibold"><i class="fa-solid fa-triangle-exclamation mr-1"></i> ${result.message || 'Check failed. Tap Check Now to retry.'}</span>`;
+      msg.innerHTML = `<span class="text-[#dc3545] font-semibold"><i class="fa-solid fa-triangle-exclamation mr-1"></i> ${safeErr}</span>`;
     } else {
       msg.innerHTML = `<span class="text-[#198754] font-bold"><i class="fa-solid fa-circle-check mr-1"></i> Up to date</span>`;
     }
@@ -2348,7 +2370,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         if (msg && msg.innerHTML.includes('fa-spin')) {
           try {
             const st = await (await fetch('/api/ota/status')).json();
-            msg.innerHTML = `<span class="text-[#495057] font-semibold"><i class="fa-solid fa-circle-check text-[#198754] mr-1"></i> Up to date (v${st.version || '2.4.1'})</span>`;
+            msg.innerHTML = `<span class="text-[#495057] font-semibold"><i class="fa-solid fa-circle-check text-[#198754] mr-1"></i> Up to date (v${escapePaycheckHtml(st.version || '2.10.0')})</span>`;
           } catch (e) {
             msg.innerHTML = `<span class="text-[#6c757d]">Check completed.</span>`;
           }

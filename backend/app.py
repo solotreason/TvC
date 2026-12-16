@@ -115,16 +115,41 @@ app = FastAPI(
 
 @app.middleware("http")
 async def add_security_and_cache_headers(request, call_next):
+    # Origin-based CSRF protection on state-mutating requests
+    if request.method in ("POST", "PUT", "PATCH", "DELETE"):
+        origin = request.headers.get("origin")
+        if origin:
+            try:
+                origin_host = (urllib.parse.urlparse(origin).hostname or "").lower()
+                req_host = (request.headers.get("host") or "").split(":")[0].lower()
+                allowed_hosts = {req_host, "localhost", "127.0.0.1"}
+                if not origin_host or origin_host not in allowed_hosts:
+                    return JSONResponse(status_code=403, content={"detail": "Cross-origin request blocked"})
+            except Exception:
+                return JSONResponse(status_code=403, content={"detail": "Invalid Origin header"})
+
     response = await call_next(request)
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["Referrer-Policy"] = "no-referrer"
     response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
+    response.headers["Content-Security-Policy"] = (
+        "default-src 'self'; "
+        "script-src 'self' 'unsafe-eval'; "
+        "style-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com; "
+        "font-src 'self' https://cdnjs.cloudflare.com; "
+        "img-src 'self' data:; "
+        "connect-src 'self'; "
+        "object-src 'none'; "
+        "base-uri 'self'; "
+        "frame-ancestors 'none'"
+    )
     if request.url.path == "/" or request.url.path.startswith("/static/"):
         response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
     return response
 
 
+_ARCHIVE_WRITE_LOCK = threading.Lock()
 sync_lock = threading.Lock()
 sync_in_progress = False
 sync_state = {
@@ -155,11 +180,11 @@ def list_weeks():
 
 class ArchiveSyncPayload(BaseModel):
     emp_id: Optional[str] = Field(default=None, max_length=128)
-    archived_weeks: Optional[list] = None
+    archived_weeks: Optional[list] = Field(default=None, max_length=600)
     week_details: Optional[dict] = None
-    audit_logs: Optional[list] = None
-    corrections: Optional[list] = None
-    paychecks: Optional[list] = None
+    audit_logs: Optional[list] = Field(default=None, max_length=2500)
+    corrections: Optional[list] = Field(default=None, max_length=2500)
+    paychecks: Optional[list] = Field(default=None, max_length=2500)
 
 
 @app.post("/api/archive/sync")
@@ -247,9 +272,12 @@ def sync_archive_vault(payload: ArchiveSyncPayload, background_tasks: Background
     }
 
     try:
-        os.makedirs(os.path.dirname(ARCHIVE_FILE), exist_ok=True)
-        with open(ARCHIVE_FILE, "w", encoding="utf-8") as f:
-            json.dump(archive_data, f, indent=2)
+        with _ARCHIVE_WRITE_LOCK:
+            os.makedirs(os.path.dirname(ARCHIVE_FILE), exist_ok=True)
+            tmp_archive = f"{ARCHIVE_FILE}.tmp"
+            with open(tmp_archive, "w", encoding="utf-8") as f:
+                json.dump(archive_data, f, indent=2)
+            os.replace(tmp_archive, ARCHIVE_FILE)
     except Exception:
         pass
 
@@ -425,7 +453,8 @@ def _execute_paycheck_sync(headless: bool, max_details: int):
                 progress_callback=update_sync_progress,
             )
         except Exception as e:
-            update_sync_progress(0, "Error", str(e), False)
+            from .scraper import _scrub_portal_url
+            update_sync_progress(0, "Error", _scrub_portal_url(e), False)
         finally:
             sync_in_progress = False
 
@@ -457,7 +486,8 @@ def _execute_legacy_paycheck_sync(headless: bool):
                 progress_callback=update_sync_progress,
             )
         except Exception as e:
-            update_sync_progress(0, "Error", str(e), False)
+            from .scraper import _scrub_portal_url
+            update_sync_progress(0, "Error", _scrub_portal_url(e), False)
         finally:
             sync_in_progress = False
 
@@ -571,7 +601,8 @@ def _execute_sync(max_weeks: int, headless: bool, sync_timeoff: bool):
                 if res.get("option_day_alerts"):
                     sync_state["option_day_alerts"] = res["option_day_alerts"]
         except Exception as e:
-            update_sync_progress(0, "Error", str(e), False)
+            from .scraper import _scrub_portal_url
+            update_sync_progress(0, "Error", _scrub_portal_url(e), False)
         finally:
             sync_in_progress = False
 

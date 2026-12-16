@@ -69,8 +69,8 @@ public class MainActivity extends Activity {
     private static final String OTA_VERSION_FILENAME = "ota_version.json";
     private static final String PREFS_NAME = "tvc_prefs";
     private static final String PREF_KEY_GITHUB_REPO = "github_repo";
-    private static final long APP_BASE_BUILD = 2026121506L;
-    private static final String APP_BASE_VERSION = "2.7.0";
+    private static final long APP_BASE_BUILD = 2026121507L;
+    private static final String APP_BASE_VERSION = "2.7.1";
 
     private static final int MAX_ZIP_ENTRIES = 256;
     private static final long MAX_ZIP_TOTAL_BYTES = 50L * 1024L * 1024L;
@@ -807,6 +807,7 @@ public class MainActivity extends Activity {
                     if (apkUpdateAvailable || !remoteApkSha256.isEmpty()) {
                         if (apkUpdateAvailable) {
                             current.put("remote_apk_build", remoteApkBuild);
+                            current.put("remote_version", remoteVersion);
                             current.put("apk_url", apkUrl);
                         }
                         if (!remoteApkSha256.isEmpty()) {

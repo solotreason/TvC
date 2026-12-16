@@ -2034,20 +2034,22 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (details && details.apk_url) {
       latestKnownApkUrl = details.apk_url;
     }
+    const displayVer = details ? (details.remote_version || details.version || '') : '';
+    const displayApkBuild = details ? (details.remote_apk_build || details.apk_build || details.build || '') : '';
     const apkBanner = document.getElementById('apkUpdateBanner');
     const apkDesc = document.getElementById('apkBannerDesc');
     const modalBtn = document.getElementById('otaModalInstallApkBtn');
     const modalBtnText = document.getElementById('otaModalInstallApkText');
-    if (apkDesc && details && details.version) {
-      apkDesc.textContent = `Native APK v${details.version} (Build ${details.apk_build || details.build || ''}) includes updated background sync & notifications.`;
+    if (apkDesc && displayVer) {
+      apkDesc.textContent = `Native APK v${displayVer} (Build ${displayApkBuild}) is ready to install.`;
     }
     if (apkBanner) {
       apkBanner.classList.remove('hidden');
     }
     if (modalBtn) {
       modalBtn.classList.remove('hidden');
-      if (modalBtnText && details && details.version) {
-        modalBtnText.textContent = `Install Native Update v${details.version} (.APK)`;
+      if (modalBtnText && displayVer) {
+        modalBtnText.textContent = `Install Native Update v${displayVer} (.APK)`;
       }
     }
   };

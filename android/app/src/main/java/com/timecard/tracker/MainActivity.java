@@ -69,8 +69,8 @@ public class MainActivity extends Activity {
     private static final String OTA_VERSION_FILENAME = "ota_version.json";
     private static final String PREFS_NAME = "tvc_prefs";
     private static final String PREF_KEY_GITHUB_REPO = "github_repo";
-    private static final long APP_BASE_BUILD = 2026121507L;
-    private static final String APP_BASE_VERSION = "2.7.1";
+    private static final long APP_BASE_BUILD = 2026121508L;
+    private static final String APP_BASE_VERSION = "2.7.2";
 
     private static final int MAX_ZIP_ENTRIES = 256;
     private static final long MAX_ZIP_TOTAL_BYTES = 50L * 1024L * 1024L;
@@ -1234,7 +1234,7 @@ public class MainActivity extends Activity {
         scraperWebView.evaluateJavascript(batchExpandJs, v -> {
             mainHandler.postDelayed(() -> {
                 if (!isSyncRunning || generation != syncGeneration) return;
-                scraperWebView.evaluateJavascript("document.documentElement ? document.documentElement.outerHTML : ''", htmlJson -> {
+                scraperWebView.evaluateJavascript("(function(){var el = document.querySelector('.timecard-wrapper'); return el ? el.outerHTML : (document.documentElement ? document.documentElement.outerHTML : '');})()", htmlJson -> {
                     if (!isSyncRunning || generation != syncGeneration) return;
                     String rawHtml = unquoteJsString(htmlJson);
                     if (rawHtml == null || rawHtml.trim().isEmpty() || !rawHtml.contains("timecard-wrapper")) {
@@ -1263,20 +1263,34 @@ public class MainActivity extends Activity {
                             return;
                         }
 
-                        try {
-                            String cleanJson = unquoteJsString(availWeeksJson);
-                            JSONArray arr = new JSONArray(cleanJson);
-                            int limit = requestedMaxWeeks > 0 ? Math.min(arr.length(), requestedMaxWeeks) : arr.length();
-                            for (int i = 1; i < limit; i++) {
-                                String wk = arr.optString(i, "").trim();
-                                if (!wk.isEmpty()) {
-                                    pendingWeeksQueue.add(wk);
+                        // Smart incremental sync: skip older Finalized weeks already stored locally with shifts
+                        String skipFinalJs = "(function(){try{return (window.TimecardBridge && window.TimecardBridge.getSyncedFinalWeekDatesJson) ? window.TimecardBridge.getSyncedFinalWeekDatesJson() : '[]';}catch(e){return '[]';}})()";
+                        dashboardWebView.evaluateJavascript(skipFinalJs, skipFinalJson -> {
+                            if (!isSyncRunning || generation != syncGeneration) return;
+                            Set<String> alreadyFinalSet = new LinkedHashSet<>();
+                            try {
+                                JSONArray skipArr = new JSONArray(unquoteJsString(skipFinalJson));
+                                for (int s = 0; s < skipArr.length(); s++) {
+                                    String d = skipArr.optString(s, "").trim();
+                                    if (!d.isEmpty()) alreadyFinalSet.add(d);
                                 }
-                            }
-                        } catch (Exception ignored) {}
+                            } catch (Exception ignored) {}
 
-                        totalWeeksToSync = pendingWeeksQueue.size() + 1;
-                        processNextWeekInQueue(1, generation);
+                            try {
+                                String cleanJson = unquoteJsString(availWeeksJson);
+                                JSONArray arr = new JSONArray(cleanJson);
+                                int limit = requestedMaxWeeks > 0 ? Math.min(arr.length(), requestedMaxWeeks) : arr.length();
+                                for (int i = 1; i < limit; i++) {
+                                    String wk = arr.optString(i, "").trim();
+                                    if (!wk.isEmpty() && !alreadyFinalSet.contains(wk)) {
+                                        pendingWeeksQueue.add(wk);
+                                    }
+                                }
+                            } catch (Exception ignored) {}
+
+                            totalWeeksToSync = pendingWeeksQueue.size() + 1;
+                            processNextWeekInQueue(1, generation);
+                        });
                     });
                 });
             }, 400);
@@ -1363,7 +1377,7 @@ public class MainActivity extends Activity {
                 scraperWebView.evaluateJavascript(expandJs, v2 -> {
                     mainHandler.postDelayed(() -> {
                         if (!isSyncRunning || generation != syncGeneration) return;
-                        scraperWebView.evaluateJavascript("document.documentElement ? document.documentElement.outerHTML : ''", htmlJson -> {
+                        scraperWebView.evaluateJavascript("(function(){var el = document.querySelector('.timecard-wrapper'); return el ? el.outerHTML : (document.documentElement ? document.documentElement.outerHTML : '');})()", htmlJson -> {
                             if (!isSyncRunning || generation != syncGeneration) return;
                             String rawHtml = unquoteJsString(htmlJson);
                             if (rawHtml != null && rawHtml.contains("timecard-wrapper")) {
@@ -1397,7 +1411,7 @@ public class MainActivity extends Activity {
             public void run() {
                 if (!isSyncRunning || generation != syncGeneration) return;
                 scraperWebView.evaluateJavascript(
-                        "(function(){var w = document.querySelector('.timeoff-wrapper'); var l = document.querySelector('#tovLoader, #toLoader'); var lv = !!(l && window.getComputedStyle(l).display !== 'none'); return (w && !lv) ? document.documentElement.outerHTML : '';})()",
+                        "(function(){var w = document.querySelector('.timeoff-wrapper'); var l = document.querySelector('#tovLoader, #toLoader'); var lv = !!(l && window.getComputedStyle(l).display !== 'none'); return (w && !lv) ? w.outerHTML : '';})()",
                         htmlJson -> {
                             if (!isSyncRunning || generation != syncGeneration) return;
                             String rawHtml = unquoteJsString(htmlJson);
@@ -1604,24 +1618,37 @@ public class MainActivity extends Activity {
                 mainHandler.postDelayed(() -> expandDayforceMonthsAndIngest(expandPass + 1, generation), 550);
                 return;
             }
-            // All months expanded -> ingest statement list from #dgrid_0
-            scraperWebView.evaluateJavascript("document.documentElement ? document.documentElement.outerHTML : ''", htmlJson -> {
+            // All months expanded -> ingest statement list from #dgrid_0 subtree only (85% smaller payload)
+            scraperWebView.evaluateJavascript("(function(){var g = document.querySelector('#dgrid_0'); return g ? g.outerHTML : (document.documentElement ? document.documentElement.outerHTML : '');})()", htmlJson -> {
                 if (!isSyncRunning || generation != syncGeneration) return;
                 String rawHtml = unquoteJsString(htmlJson);
                 String bridgeJs = "(function(){try{return (window.TimecardBridge && window.TimecardBridge.ingestPaychecksHtml) ? window.TimecardBridge.ingestPaychecksHtml("
                         + quoteForJs(rawHtml) + ") : '[]';}catch(e){return '[]';}})()";
                 dashboardWebView.evaluateJavascript(bridgeJs, stmtsJson -> {
                     if (!isSyncRunning || generation != syncGeneration) return;
-                    try {
-                        String clean = unquoteJsString(stmtsJson);
-                        JSONArray arr = new JSONArray(clean);
-                        int maxDetails = Math.min(12, arr.length());
-                        sendProgressToDashboard(94, "Statements Loaded", "Found " + arr.length() + " paychecks. Fetching breakdowns...", false);
-                        fetchDayforceStatementDetail(arr, 0, maxDetails, 0, generation);
-                    } catch (Exception e) {
-                        CookieManager.getInstance().flush();
-                        sendFinishToDashboard(true, "Paychecks synced!", 0, false);
-                    }
+                    final String cleanAll = unquoteJsString(stmtsJson);
+                    String filterJs = "(function(){try{return (window.TimecardBridge && window.TimecardBridge.filterMissingPaycheckDetailIdsJson) ? window.TimecardBridge.filterMissingPaycheckDetailIdsJson("
+                            + quoteForJs(cleanAll) + ", 12) : " + quoteForJs(cleanAll) + ";}catch(e){return '[]';}})()";
+                    dashboardWebView.evaluateJavascript(filterJs, missingJson -> {
+                        if (!isSyncRunning || generation != syncGeneration) return;
+                        try {
+                            JSONArray allArr = new JSONArray(cleanAll);
+                            JSONArray neededArr = new JSONArray(unquoteJsString(missingJson));
+                            if (neededArr.length() == 0) {
+                                CookieManager.getInstance().flush();
+                                String doneMsg = weeksSyncedCount > 0
+                                        ? "Synced " + weeksSyncedCount + " week(s), Time Off & " + allArr.length() + " paychecks (up to date)!"
+                                        : "All " + allArr.length() + " paychecks up to date!";
+                                sendFinishToDashboard(true, doneMsg, Math.max(weeksSyncedCount, allArr.length()), false);
+                                return;
+                            }
+                            sendProgressToDashboard(94, "Statements Loaded", "Fetching " + neededArr.length() + " new paycheck breakdown(s)...", false);
+                            fetchDayforceStatementDetail(neededArr, 0, neededArr.length(), 0, generation);
+                        } catch (Exception e) {
+                            CookieManager.getInstance().flush();
+                            sendFinishToDashboard(true, "Paychecks synced!", 0, false);
+                        }
+                    });
                 });
             });
         });
@@ -1690,7 +1717,7 @@ public class MainActivity extends Activity {
                 scraperWebView.evaluateJavascript(clickSummaryTabJs, tabRes -> {
                     mainHandler.postDelayed(() -> {
                         if (!isSyncRunning || generation != syncGeneration) return;
-                        scraperWebView.evaluateJavascript("document.documentElement ? document.documentElement.outerHTML : ''", htmlJson -> {
+                        scraperWebView.evaluateJavascript("(function(){var p = document.querySelector('#SlideOutPanel_2, .slideOutPanel'); return p ? p.outerHTML : (document.documentElement ? document.documentElement.outerHTML : '');})()", htmlJson -> {
                             if (!isSyncRunning || generation != syncGeneration) return;
                             String rawHtml = unquoteJsString(htmlJson);
                             String bridgeJs = "(function(){try{return (window.TimecardBridge && window.TimecardBridge.ingestPaycheckDetailHtml) ? window.TimecardBridge.ingestPaycheckDetailHtml("

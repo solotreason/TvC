@@ -20,7 +20,7 @@ from .timeoff_parser import parse_timeoff_html
 from .paycheck_parser import parse_dayforce_earnings_html, parse_dayforce_statement_detail_html
 from .database import (
     init_db, save_parsed_week, upsert_entitlements, upsert_paychecks, log_sync_start, log_sync_complete,
-    trigger_full_vault_sync
+    trigger_full_vault_sync, get_synced_final_week_dates, get_paycheck_ids_with_details
 )
 
 _DEFAULT_PORTAL_BASE = base64.b64decode("aHR0cHM6Ly93d3cudXBzZXJzLmNvbQ==").decode("utf-8")
@@ -448,7 +448,13 @@ def run_timecard_sync(
             available_options = initial_parsed.get("available_weeks", [])
             print(f"Discovered {len(available_options)} available weeks in dropdown.")
 
-            weeks_to_process = [w["week_end_date"] for w in (available_options if max_weeks == 0 else available_options[:max_weeks])]
+            # Smart incremental sync: skip older Finalized weeks already stored locally with shifts
+            already_final_dates = get_synced_final_week_dates()
+            all_target_weeks = [w["week_end_date"] for w in (available_options if max_weeks == 0 else available_options[:max_weeks])]
+            weeks_to_process = [
+                wd for wd in all_target_weeks
+                if wd == week_summary.get("week_end_date") or wd not in already_final_dates
+            ]
             step_span = 55.0 / max(1, len(weeks_to_process))
 
             for idx, week_date in enumerate(weeks_to_process):
@@ -720,11 +726,16 @@ def run_paycheck_sync(
             upsert_paychecks(statements)
             notify(60, "Statements Loaded", f"Found {len(statements)} pay statements. Loading breakdowns...")
 
-            # Fetch full Gross/Tax/Deduction/Net/Hours breakdowns for top `max_details` statements
+            # Fetch full Gross/Tax/Deduction/Net/Hours breakdowns ONLY for top `max_details` statements missing details
+            existing_detail_ids = get_paycheck_ids_with_details()
+            needed_statements = [
+                s for s in statements[:max_details]
+                if str(s.get("statement_id") or "") not in existing_detail_ids
+            ]
             details_fetched = 0
-            detail_target = min(max_details, len(statements))
+            detail_target = len(needed_statements)
             for idx in range(detail_target):
-                stmt = statements[idx]
+                stmt = needed_statements[idx]
                 pct = min(92, 60 + int(((idx + 1) / max(1, detail_target)) * 30))
                 notify(pct, f"Statement {idx + 1} of {detail_target}", f"Loading breakdown for {stmt['pay_date']}...")
                 try:

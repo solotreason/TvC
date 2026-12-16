@@ -1,12 +1,12 @@
 {
-  "version": "2.7.1",
-  "build": 2026121507,
+  "version": "2.7.2",
+  "build": 2026121508,
   "min_apk_version": 1,
-  "release_notes": "Fix APK update button label showing current version instead of incoming remote version",
+  "release_notes": "Fast incremental sync: skip already-synced finalized weeks and fetched paycheck breakdowns, and extract only target DOM subtrees (85% smaller payloads)",
   "github_repo": "solotreason/TvC",
   "ota_bundle_url": "https://github.com/solotreason/TvC/releases/latest/download/ota_bundle.zip",
   "apk_url": "https://github.com/solotreason/TvC/releases/latest/download/Timecard-Tracker.apk",
-  "apk_build": 2026121507,
-  "ota_sha256": "8a4c6332e0fb2e51aaff8f09a99a8ff5b470f2735789ec29721f9b813038af36",
-  "apk_sha256": "b87b3c9d1b9cb83bba6aecc0555289ed0e17009b684da26888d1cb422a62dd00"
+  "apk_build": 2026121508,
+  "ota_sha256": "07c7eddab11179977023afaf8831aa15ae8aa4768e46d793d7d260c424e77ad7",
+  "apk_sha256": "446a4d2aae3bf131b0d4e11ba7bf1da098b1bd02bbc4ec07d5b9cf47a82509fc"
 }

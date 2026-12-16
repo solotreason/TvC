@@ -1209,6 +1209,52 @@
         return 0;
       }
     },
+    getSyncedFinalWeekDatesJson: function () {
+      try {
+        const db = loadDatabase();
+        const vault = loadPermanentArchiveVault();
+        const finalDates = [];
+        const allWeeks = (db.weeks || []).slice().sort((a, b) => String(b.week_end_date || '').localeCompare(String(a.week_end_date || '')));
+        let skippedNewestFinal = false;
+        allWeeks.forEach(w => {
+          if (!w || !w.week_end_date || w.status === 'Pending') return;
+          const det = (db.week_details && db.week_details[w.week_end_date]) || (vault.week_details && vault.week_details[w.week_end_date]);
+          const hasShifts = !!(det && Array.isArray(det.shifts) && det.shifts.length > 0);
+          if (!hasShifts) return;
+          // Always re-check the single most recent Final week in case a late punch correction landed
+          if (!skippedNewestFinal) {
+            skippedNewestFinal = true;
+            return;
+          }
+          finalDates.push(w.week_end_date);
+        });
+        return JSON.stringify(finalDates);
+      } catch (e) {
+        return '[]';
+      }
+    },
+    filterMissingPaycheckDetailIdsJson: function (statementsJson, maxDetails) {
+      try {
+        const incoming = JSON.parse(statementsJson || '[]');
+        const db = loadDatabase();
+        const vault = loadPermanentArchiveVault();
+        const merged = mergePaycheckLists(vault.paychecks || [], db.paychecks || []);
+        const hasDetailIds = new Set(
+          merged.filter(p => p && Number(p.gross_pay) > 0.005).map(p => String(p.statement_id))
+        );
+        const limit = Number(maxDetails) || 12;
+        const needed = [];
+        for (let i = 0; i < incoming.length && i < limit; i++) {
+          const item = incoming[i];
+          if (item && item.statement_id && !hasDetailIds.has(String(item.statement_id))) {
+            needed.push(item);
+          }
+        }
+        return JSON.stringify(needed);
+      } catch (e) {
+        return statementsJson || '[]';
+      }
+    },
     getStoreSnapshot: function () {
       return loadDatabase();
     },

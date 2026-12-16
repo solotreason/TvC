@@ -610,6 +610,43 @@ def get_all_weeks() -> List[Dict[str, Any]]:
         conn.close()
 
 
+def get_synced_final_week_dates() -> set:
+    """
+    Returns week_end_date values for Finalized weeks already stored with shift rows,
+    always excluding the single newest Final week so late punch corrections are caught.
+    """
+    conn = get_connection()
+    try:
+        rows = conn.execute("""
+            SELECT w.week_end_date, w.status, COUNT(s.id) AS shift_cnt
+            FROM weeks w
+            LEFT JOIN shifts s ON s.week_end_date = w.week_end_date
+            GROUP BY w.week_end_date
+            ORDER BY w.week_end_date DESC
+        """).fetchall()
+        skip_dates = set()
+        skipped_newest_final = False
+        for r in rows:
+            if r["status"] == "Pending" or (r["shift_cnt"] or 0) <= 0:
+                continue
+            if not skipped_newest_final:
+                skipped_newest_final = True
+                continue
+            skip_dates.add(r["week_end_date"])
+        return skip_dates
+    finally:
+        conn.close()
+
+
+def get_paycheck_ids_with_details() -> set:
+    """Returns statement_ids that already have non-zero gross_pay breakdown stored in SQLite or Permanent Vault."""
+    return {
+        str(p["statement_id"])
+        for p in get_all_paychecks(include_vault=True)
+        if p.get("statement_id") and float(p.get("gross_pay") or 0.0) > 0.005
+    }
+
+
 def get_active_and_archived_weeks(limit: int = ACTIVE_WEEK_LIMIT) -> Dict[str, List[Dict[str, Any]]]:
     """
     Splits all stored weeks into the newest `limit` (8) active weeks

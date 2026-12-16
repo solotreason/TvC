@@ -2135,7 +2135,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (!msg) return;
 
     if (result && result.apk_update_available) {
-      msg.innerHTML = `<span class="text-[#059669] font-bold"><i class="fa-brands fa-android mr-1"></i> Web UI up to date • Native APK v${result.version || ''} available below!</span>`;
+      msg.innerHTML = `<span class="text-[#059669] font-bold"><i class="fa-brands fa-android mr-1"></i> App update v${result.version || ''} ready — tap below to install (.APK)</span>`;
       refreshOtaModalInfo();
     } else if (result && result.up_to_date) {
       msg.innerHTML = `<span class="text-[#198754] font-bold"><i class="fa-solid fa-circle-check mr-1"></i> Up to date (v${result.version || ''})</span>`;

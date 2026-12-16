@@ -1,12 +1,12 @@
 {
-  "version": "2.6.2",
-  "build": 2026121503,
+  "version": "2.6.3",
+  "build": 2026121504,
   "min_apk_version": 1,
-  "release_notes": "Use Desktop Chrome UA for Dayforce Earnings on Android, auto-dismiss OneTrust/RemindLater popups, override window.open, and report exact diagnostic stage on timeout",
+  "release_notes": "Single-step updates: skip redundant Web OTA download/reload when a newer Native APK is available",
   "github_repo": "solotreason/TvC",
   "ota_bundle_url": "https://github.com/solotreason/TvC/releases/latest/download/ota_bundle.zip",
   "apk_url": "https://github.com/solotreason/TvC/releases/latest/download/Timecard-Tracker.apk",
-  "apk_build": 2026121503,
-  "ota_sha256": "a0fe231489fe65facb8449f0afe54fd55baa25210844b01bf819abc249a48802",
-  "apk_sha256": "55220e32ce8e11a564bfdee96972bd2ef9b94aa9b7a6515c251f6aa19a78a216"
+  "apk_build": 2026121504,
+  "ota_sha256": "208bb12bc6386b7ccad9e5a9811ce8faa3a981572846d34585bf998a2c9e9f8b",
+  "apk_sha256": "3d7d7ca984aac430ef5d8aa2e11ad5cf190193f5cc4dd37909d78bbf0c34b9b0"
 }

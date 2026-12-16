@@ -69,8 +69,8 @@ public class MainActivity extends Activity {
     private static final String OTA_VERSION_FILENAME = "ota_version.json";
     private static final String PREFS_NAME = "tvc_prefs";
     private static final String PREF_KEY_GITHUB_REPO = "github_repo";
-    private static final long APP_BASE_BUILD = 2026121503L;
-    private static final String APP_BASE_VERSION = "2.6.2";
+    private static final long APP_BASE_BUILD = 2026121504L;
+    private static final String APP_BASE_VERSION = "2.6.3";
 
     private static final int MAX_ZIP_ENTRIES = 256;
     private static final long MAX_ZIP_TOTAL_BYTES = 50L * 1024L * 1024L;
@@ -780,7 +780,9 @@ public class MainActivity extends Activity {
                 JSONObject current = getCurrentOtaInfo();
                 long currentBuild = current.optLong("build", APP_BASE_BUILD);
 
-                if (remoteBuild <= currentBuild) {
+                // When a newer Native APK is available, skip redundant Web OTA download & reload:
+                // the APK already bundles the latest web UI, so present a single 1-tap APK install prompt.
+                if (apkUpdateAvailable || remoteBuild <= currentBuild) {
                     if (apkUpdateAvailable || !remoteApkSha256.isEmpty()) {
                         if (apkUpdateAvailable) {
                             current.put("remote_apk_build", remoteApkBuild);

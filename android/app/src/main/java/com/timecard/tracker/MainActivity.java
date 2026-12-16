@@ -69,8 +69,8 @@ public class MainActivity extends Activity {
     private static final String OTA_VERSION_FILENAME = "ota_version.json";
     private static final String PREFS_NAME = "tvc_prefs";
     private static final String PREF_KEY_GITHUB_REPO = "github_repo";
-    private static final long APP_BASE_BUILD = 2026121510L;
-    private static final String APP_BASE_VERSION = "2.8.0";
+    private static final long APP_BASE_BUILD = 2026121511L;
+    private static final String APP_BASE_VERSION = "2.9.0";
 
     private static final int MAX_ZIP_ENTRIES = 256;
     private static final long MAX_ZIP_TOTAL_BYTES = 50L * 1024L * 1024L;
@@ -126,6 +126,10 @@ public class MainActivity extends Activity {
 
     private String getPaycheckPortalUrl() {
         return PortalHelper.getPaycheckPortalUrl(this);
+    }
+
+    private String getLegacyPaycheckPortalUrl() {
+        return PortalHelper.getLegacyPaycheckPortalUrl();
     }
 
     /**
@@ -1790,6 +1794,216 @@ public class MainActivity extends Activity {
         }, waitPass == 0 ? 750 : 450);
     }
 
+    private void pollForLegacyPaychecksList(final int attempt, final int generation) {
+        if (!isSyncRunning || generation != syncGeneration) return;
+        if (attempt > 45) {
+            sendFinishToDashboard(
+                    false,
+                    "Timed out loading Legacy Paycheck Archive. Please make sure you are signed in and try again.",
+                    0,
+                    !checkCookiesLoggedIn()
+            );
+            return;
+        }
+
+        if (scraperWebView != null) {
+            PortalHelper.injectMicrosoftSecurityBypass(this, scraperWebView);
+        }
+
+        String probeJs = "(function(){" +
+                "try {" +
+                "  var href = (window.location.href || '').toLowerCase();" +
+                "  if (href.indexOf('login.microsoftonline.com') !== -1 || document.querySelector('input[name=\"loginfmt\"], input[type=\"password\"]')) {" +
+                "    return JSON.stringify({status:'LOGIN'});" +
+                "  }" +
+                "  var rows = document.querySelectorAll('#tableBodyData tr.checkPayNumberRow');" +
+                "  if (!rows || rows.length === 0) return JSON.stringify({status:'WAIT', href: href});" +
+                "  var dtos = [];" +
+                "  for (var i = 0; i < rows.length; i++) {" +
+                "    var inp = rows[i].querySelector('input[type=\"hidden\"]');" +
+                "    var val = inp ? (inp.value || '').trim() : '';" +
+                "    if (!val) continue;" +
+                "    var parts = val.split(',');" +
+                "    if (parts.length >= 3) {" +
+                "      dtos.push({CheckNumber: parts[0].trim(), CheckDt: parts[1].trim(), PayEndDt: parts[2].trim()});" +
+                "    }" +
+                "  }" +
+                "  if (dtos.length === 0) return JSON.stringify({status:'WAIT', href: href});" +
+                "  return JSON.stringify({status:'READY', dtos: dtos});" +
+                "} catch(e) { return JSON.stringify({status:'ERR', msg: String(e)}); }" +
+                "})();";
+
+        scraperWebView.evaluateJavascript(probeJs, res -> {
+            if (!isSyncRunning || generation != syncGeneration) return;
+            String decoded = unquoteJsString(res);
+            try {
+                JSONObject obj = new JSONObject(decoded);
+                String status = obj.optString("status", "WAIT");
+                if ("LOGIN".equals(status) && attempt >= 8) {
+                    sendFinishToDashboard(
+                            false,
+                            "Session expired. Please tap Log In first before syncing legacy paychecks.",
+                            0,
+                            true
+                    );
+                    return;
+                }
+                if ("READY".equals(status)) {
+                    final JSONArray allDtos = obj.optJSONArray("dtos");
+                    final int totalFound = allDtos != null ? allDtos.length() : 0;
+                    if (totalFound == 0) {
+                        sendFinishToDashboard(true, "No legacy paychecks found on the portal.", 0, false);
+                        return;
+                    }
+                    sendProgressToDashboard(22, "Legacy Archive Loaded", "Found " + totalFound + " historical paychecks. Checking missing records...", false);
+                    String filterJs = "(function(){try{return (window.TimecardBridge && window.TimecardBridge.filterMissingLegacyPaycheckDtosJson) ? window.TimecardBridge.filterMissingLegacyPaycheckDtosJson("
+                            + quoteForJs(allDtos.toString()) + ") : '[]';}catch(e){return '[]';}})()";
+                    dashboardWebView.evaluateJavascript(filterJs, filteredRes -> {
+                        if (!isSyncRunning || generation != syncGeneration) return;
+                        String filteredJson = unquoteJsString(filteredRes);
+                        JSONArray missingDtos;
+                        try {
+                            missingDtos = new JSONArray(filteredJson);
+                        } catch (Exception e) {
+                            missingDtos = allDtos;
+                        }
+                        if (missingDtos.length() == 0) {
+                            CookieManager.getInstance().flush();
+                            sendFinishToDashboard(
+                                    true,
+                                    "All " + totalFound + " legacy paychecks are already saved in Archive!",
+                                    totalFound,
+                                    false
+                            );
+                            return;
+                        }
+                        fetchLegacyPaycheckBatch(missingDtos, 0, 0, totalFound, generation);
+                    });
+                    return;
+                }
+            } catch (Exception ignored) {}
+
+            int pct = Math.min(20, 12 + (attempt / 3));
+            sendProgressToDashboard(pct, "Connecting to Legacy Archive", "Loading historical paychecks list...", false);
+            mainHandler.postDelayed(() -> pollForLegacyPaychecksList(attempt + 1, generation), 800);
+        });
+    }
+
+    private void fetchLegacyPaycheckBatch(
+            final JSONArray missingDtos,
+            final int startIdx,
+            final int syncedSoFar,
+            final int totalFound,
+            final int generation
+    ) {
+        if (!isSyncRunning || generation != syncGeneration) return;
+        final int totalMissing = missingDtos.length();
+        if (startIdx >= totalMissing) {
+            CookieManager.getInstance().flush();
+            sendFinishToDashboard(
+                    true,
+                    "Synced " + syncedSoFar + " legacy paycheck(s) into Archive (" + totalFound + " total available)!",
+                    syncedSoFar,
+                    false
+            );
+            return;
+        }
+
+        final int batchSize = 25;
+        final int endIdx = Math.min(startIdx + batchSize, totalMissing);
+        JSONArray batch = new JSONArray();
+        for (int i = startIdx; i < endIdx; i++) {
+            JSONObject item = missingDtos.optJSONObject(i);
+            if (item != null) batch.put(item);
+        }
+
+        int pct = Math.min(95, 25 + (int) (((float) endIdx / Math.max(1, totalMissing)) * 68));
+        sendProgressToDashboard(
+                pct,
+                "Syncing Legacy Paychecks",
+                "Fetching paychecks " + (startIdx + 1) + "-" + endIdx + " of " + totalMissing + "...",
+                false
+        );
+
+        String startBatchJs = "(function(dtosJson){" +
+                "window.__tvcLegacyBatch = {done:false, ok:false, html:'', err:''};" +
+                "try {" +
+                "  var dtos = JSON.parse(dtosJson);" +
+                "  fetch('/ViewPayCheckDetails/LoadPage', {" +
+                "    method: 'POST'," +
+                "    credentials: 'same-origin'," +
+                "    headers: {'Content-Type': 'application/json; charset=utf-8', 'X-Requested-With': 'XMLHttpRequest'}," +
+                "    body: JSON.stringify({checkDetailsItemDtos: dtos, sDate: '', tDate: ''})" +
+                "  }).then(function(r){ return r.json(); }).then(function(data){" +
+                "    if (!data || !data.redirectTo) { window.__tvcLegacyBatch = {done:true, ok:false, html:'', err:'No redirectTo'}; return; }" +
+                "    return fetch(data.redirectTo, {method:'GET', credentials:'same-origin'}).then(function(r2){ return r2.text(); }).then(function(html){" +
+                "      window.__tvcLegacyBatch = {done:true, ok:true, html: html || '', err:''};" +
+                "    });" +
+                "  }).catch(function(err){ window.__tvcLegacyBatch = {done:true, ok:false, html:'', err: String(err)}; });" +
+                "} catch(e) { window.__tvcLegacyBatch = {done:true, ok:false, html:'', err: String(e)}; }" +
+                "return 'STARTED';" +
+                "})(" + quoteForJs(batch.toString()) + ");";
+
+        scraperWebView.evaluateJavascript(startBatchJs, ignored -> {
+            if (!isSyncRunning || generation != syncGeneration) return;
+            pollLegacyBatchResult(missingDtos, endIdx, syncedSoFar, totalFound, 0, generation);
+        });
+    }
+
+    private void pollLegacyBatchResult(
+            final JSONArray missingDtos,
+            final int nextIdx,
+            final int syncedSoFar,
+            final int totalFound,
+            final int pollCount,
+            final int generation
+    ) {
+        mainHandler.postDelayed(() -> {
+            if (!isSyncRunning || generation != syncGeneration) return;
+            if (pollCount > 60) {
+                // Skip stalled batch and continue with remaining batches
+                fetchLegacyPaycheckBatch(missingDtos, nextIdx, syncedSoFar, totalFound, generation);
+                return;
+            }
+            String checkJs = "(function(){" +
+                    "var st = window.__tvcLegacyBatch;" +
+                    "if (!st || !st.done) return JSON.stringify({done:false});" +
+                    "var out = JSON.stringify({done:true, ok:!!st.ok, html: st.html || ''});" +
+                    "window.__tvcLegacyBatch = null;" +
+                    "return out;" +
+                    "})();";
+            scraperWebView.evaluateJavascript(checkJs, res -> {
+                if (!isSyncRunning || generation != syncGeneration) return;
+                String decoded = unquoteJsString(res);
+                try {
+                    JSONObject obj = new JSONObject(decoded);
+                    if (!obj.optBoolean("done", false)) {
+                        pollLegacyBatchResult(missingDtos, nextIdx, syncedSoFar, totalFound, pollCount + 1, generation);
+                        return;
+                    }
+                    String html = obj.optString("html", "");
+                    if (obj.optBoolean("ok", false) && !html.isEmpty()) {
+                        String ingestJs = "(function(){try{return (window.TimecardBridge && window.TimecardBridge.ingestLegacyPaycheckDetailsHtml) ? window.TimecardBridge.ingestLegacyPaycheckDetailsHtml("
+                                + quoteForJs(html) + ") : '{\"ok\":false,\"count\":0}';}catch(e){return '{\"ok\":false,\"count\":0}';}})()";
+                        dashboardWebView.evaluateJavascript(ingestJs, ingRes -> {
+                            if (!isSyncRunning || generation != syncGeneration) return;
+                            int added = 0;
+                            try {
+                                JSONObject rObj = new JSONObject(unquoteJsString(ingRes));
+                                added = rObj.optInt("count", 0);
+                            } catch (Exception ignored) {}
+                            fetchLegacyPaycheckBatch(missingDtos, nextIdx, syncedSoFar + added, totalFound, generation);
+                        });
+                    } else {
+                        fetchLegacyPaycheckBatch(missingDtos, nextIdx, syncedSoFar, totalFound, generation);
+                    }
+                } catch (Exception e) {
+                    pollLegacyBatchResult(missingDtos, nextIdx, syncedSoFar, totalFound, pollCount + 1, generation);
+                }
+            });
+        }, pollCount == 0 ? 350 : 250);
+    }
+
     private String unquoteJsString(String raw) {
         if (raw == null || "null".equals(raw)) return "";
         try {
@@ -2153,6 +2367,32 @@ public class MainActivity extends Activity {
                     hideOverlayKeepLayoutBehindDashboard();
                     scraperWebView.loadUrl(getPaycheckPortalUrl());
                     mainHandler.postDelayed(() -> pollForDayforceEarnings(0, gen, false), 900);
+                }, 120);
+            });
+        }
+
+        @JavascriptInterface
+        public void startLegacyPaycheckSync() {
+            mainHandler.post(() -> {
+                final int gen = ++syncGeneration;
+                isSyncRunning = true;
+                isInteractiveLoginMode = false;
+                weeksSyncedCount = 0;
+                wrapperLoadedPolls = 0;
+                armSyncWatchdog(gen, 180_000L);
+                if (scraperWebView != null) {
+                    scraperWebView.onResume();
+                    scraperWebView.stopLoading();
+                    scraperWebView.setAlpha(1f);
+                }
+                hidePortalOverlayImmediately(scraperWebView);
+                sendProgressToDashboard(10, "Connecting to Legacy Archive", "Opening legacy paycheck portal in background...", false);
+                scraperWebView.loadUrl("about:blank");
+                mainHandler.postDelayed(() -> {
+                    if (!isSyncRunning || gen != syncGeneration) return;
+                    hidePortalOverlayImmediately(scraperWebView);
+                    scraperWebView.loadUrl(getLegacyPaycheckPortalUrl());
+                    mainHandler.postDelayed(() -> pollForLegacyPaychecksList(0, gen), 900);
                 }, 120);
             });
         }

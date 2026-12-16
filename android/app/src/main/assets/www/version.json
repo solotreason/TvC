@@ -1,12 +1,12 @@
 {
-  "version": "2.8.0",
-  "build": 2026121510,
+  "version": "2.9.0",
+  "build": 2026121511,
   "min_apk_version": 1,
-  "release_notes": "Capture & display official Dayforce paycheck statement image in View Paycheck, show Modified By / Portal Corrections Log on Punch Audits, and separate Archive by Year",
+  "release_notes": "Sync 2020-2025 legacy paychecks in fast batches into Archive by Year with official monospace statement viewer",
   "github_repo": "solotreason/TvC",
   "ota_bundle_url": "https://github.com/solotreason/TvC/releases/latest/download/ota_bundle.zip",
   "apk_url": "https://github.com/solotreason/TvC/releases/latest/download/Timecard-Tracker.apk",
-  "apk_build": 2026121510,
-  "ota_sha256": "de657cb2f996a5dced285542a172b88dfda3896fd015d7300412f4c444c3bea6",
-  "apk_sha256": "1192b93586c66bbfd5a2ece8adac50d191561f98ba42290e6fa1d31bc1ad1349"
+  "apk_build": 2026121511,
+  "ota_sha256": "bfe25e776485161859ac2a10aeb158228fd0e7b070d7de1295f141e0babbbfe7",
+  "apk_sha256": "d243673695c09f58237f7627b32279cfa85defccc6cb909abddce7e2a0d53a0e"
 }

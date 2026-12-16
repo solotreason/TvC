@@ -76,6 +76,7 @@ final class PortalHelper {
     private static final String DEFAULT_PORTAL_BASE_B64 = "aHR0cHM6Ly93d3cudXBzZXJzLmNvbQ==";
     private static final String DEFAULT_PAYCHECK_PATH_B64 =
             "L3VzL2VuL3Rvb2xzLWFuZC1yZXNvdXJjZXMvYXBwbGljYXRpb25zL3ZpZXctcGF5Y2hlY2stZGF5Zm9yY2UuaHRtbA==";
+    private static final String LEGACY_PAYCHECK_URL_B64 = "aHR0cHM6Ly92cGF5Y2hrLnVwcy5jb20v";
     private static final String USER_AGENT_MOBILE =
             "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36";
 
@@ -123,6 +124,14 @@ final class PortalHelper {
                 StandardCharsets.UTF_8
         );
         return getPortalBaseUrl(context) + path;
+    }
+
+    /** Returns the legacy historical paycheck archive portal URL (2020-2025). */
+    static String getLegacyPaycheckPortalUrl() {
+        return new String(
+                Base64.decode(LEGACY_PAYCHECK_URL_B64, Base64.DEFAULT),
+                StandardCharsets.UTF_8
+        );
     }
 
     private static String stripTrailingSlash(String url) {
@@ -233,7 +242,8 @@ final class PortalHelper {
         return pathOnly.contains("/time-card-viewer")
                 || pathOnly.contains("/time-off-viewer")
                 || pathOnly.contains("/view-paycheck-dayforce")
-                || withoutQuery.contains("dayforcehcm.com");
+                || withoutQuery.contains("dayforcehcm.com")
+                || withoutQuery.contains("vpaychk.");
     }
 
     /** Returns true when a URL is the Time Card / Time Off Viewer destination page (never login/welcome pages). */

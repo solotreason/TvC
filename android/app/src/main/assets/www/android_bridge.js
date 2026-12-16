@@ -959,6 +959,89 @@
     };
   }
 
+  function parseLegacyPaycheckDetailsHtml(htmlContent) {
+    const parser = new DOMParser();
+    const doc = parser.parseFromString(htmlContent || '', 'text/html');
+    const adviceNodes = doc.querySelectorAll('#adviceNoLit, span[id="adviceNoLit"]');
+    const payDtNodes = doc.querySelectorAll('#adviceDt, span[id="adviceDt"]');
+    const begNodes = doc.querySelectorAll('#periodBegin, span[id="periodBegin"]');
+    const endNodes = doc.querySelectorAll('#periodEnd, span[id="periodEnd"]');
+    const earnedNodes = doc.querySelectorAll('#totEarned, span[id="totEarned"]');
+    const taxesNodes = doc.querySelectorAll('#totTaxes, span[id="totTaxes"]');
+    const dedNodes = doc.querySelectorAll('#totDeducted, span[id="totDeducted"]');
+    const netNodes = doc.querySelectorAll('#netAmount, span[id="netAmount"]');
+    const preNodes = doc.querySelectorAll('span[textmode="multiline"]');
+
+    const count = Math.max(adviceNodes.length, netNodes.length);
+    const results = [];
+    const seen = new Set();
+    const txt = (nodes, idx) => (idx < nodes.length ? (nodes[idx].textContent || '').trim() : '');
+
+    for (let i = 0; i < count; i++) {
+      let stmtId = txt(adviceNodes, i);
+      const payDate = normalizeDayforceDate(txt(payDtNodes, i));
+      const pBeg = txt(begNodes, i);
+      const pEnd = txt(endNodes, i);
+      const payPeriod = (pBeg || pEnd) ? `${pBeg} - ${pEnd}`.replace(/^[\s-]+|[\s-]+$/g, '') : '';
+      const grossPay = parseFloatClean(txt(earnedNodes, i));
+      const taxes = Math.abs(parseFloatClean(txt(taxesNodes, i)));
+      const deductions = Math.abs(parseFloatClean(txt(dedNodes, i)));
+      const netPay = parseFloatClean(txt(netNodes, i));
+
+      const rawPre = i < preNodes.length ? (preNodes[i].textContent || '') : '';
+      let totalHours = 0.0;
+      let ytdGross = 0.0;
+      const earningLines = [];
+
+      if (rawPre) {
+        const mHrs = rawPre.match(/TOTAL\s+HOURS\s+WORKED\s+([\d,]+\.\d+)/i);
+        if (mHrs) totalHours = parseFloatClean(mHrs[1]);
+        const mYtd = rawPre.match(/Y-T-D\s+TOTALS\s+[\d,]+\.\d+\s+([\d,]+\.\d+)/i);
+        if (mYtd) ytdGross = parseFloatClean(mYtd[1]);
+        rawPre.split(/\r?\n/).forEach(line => {
+          const mEarn = line.match(/^\s*-\s+([A-Z][A-Z0-9 /.-]{1,18}?)\s+([\d.]+)\s+([\d.]+)\s+([\d,]+\.\d{2})\b/);
+          if (mEarn) {
+            const desc = mEarn[1].trim();
+            const upper = desc.toUpperCase();
+            if (!['CURRENT TOTALS', 'Y-T-D TOTALS', 'TOTAL HOURS WORKED'].includes(upper)) {
+              earningLines.push({
+                description: desc,
+                rate: parseFloatClean(mEarn[2]),
+                hours: parseFloatClean(mEarn[3]),
+                amount: parseFloatClean(mEarn[4])
+              });
+            }
+          }
+        });
+      }
+
+      if (!stmtId) stmtId = extractStatementId('', payDate, 'Normal', netPay);
+      if (!payDate || seen.has(stmtId)) continue;
+      seen.add(stmtId);
+
+      results.push({
+        statement_id: stmtId,
+        pay_date: payDate,
+        pay_period: payPeriod,
+        check_type: 'Normal',
+        gross_pay: Number(grossPay.toFixed(2)),
+        pre_tax_deductions: 0.0,
+        taxes: Number(taxes.toFixed(2)),
+        deductions: Number(deductions.toFixed(2)),
+        net_pay: Number(netPay.toFixed(2)),
+        total_hours: Number(totalHours.toFixed(2)),
+        ytd_gross: Number(ytdGross.toFixed(2)),
+        ytd_net: 0.0,
+        details: {
+          source: 'legacy_vpaychk',
+          earning_lines: earningLines,
+          statement_text: rawPre.trim()
+        }
+      });
+    }
+    return results;
+  }
+
   function mergePaycheckRecord(existing, incoming) {
     const base = existing && typeof existing === 'object' ? existing : {};
     const inc = incoming && typeof incoming === 'object' ? incoming : {};
@@ -1214,6 +1297,34 @@
     },
     getOptionDayAlertsJson: function () {
       return JSON.stringify(syncState.option_day_alerts || []);
+    },
+    ingestLegacyPaycheckDetailsHtml: function (rawHtml) {
+      try {
+        const parsedList = parseLegacyPaycheckDetailsHtml(rawHtml);
+        if (parsedList.length > 0) {
+          upsertPaychecks(parsedList);
+          syncStoreMtimeFromNative();
+        }
+        return String(parsedList.length);
+      } catch (e) {
+        console.error('Failed ingesting legacy paychecks HTML:', e);
+        return '0';
+      }
+    },
+    filterMissingLegacyPaycheckDtosJson: function (dtosJson) {
+      try {
+        const incoming = JSON.parse(dtosJson || '[]');
+        const db = loadDatabase();
+        const vault = loadPermanentArchiveVault();
+        const merged = mergePaycheckLists(vault.paychecks || [], db.paychecks || []);
+        const doneIds = new Set(
+          merged.filter(p => p && Number(p.gross_pay) > 0.005).map(p => String(p.statement_id))
+        );
+        const missing = incoming.filter(item => item && item.CheckNumber && !doneIds.has(String(item.CheckNumber)));
+        return JSON.stringify(missing);
+      } catch (e) {
+        return dtosJson || '[]';
+      }
     },
     getPaychecksCount: function () {
       try {
@@ -1578,6 +1689,20 @@
           years: years
         }
       });
+    }
+
+    if (url.endsWith('/api/paychecks/sync-legacy')) {
+      syncState.sync_in_progress = true;
+      syncState.percent = 5;
+      syncState.stage = 'Syncing Legacy Paychecks';
+      syncState.message = 'Connecting to legacy paycheck archive (2020-2025)...';
+      syncState.requires_login = false;
+      if (typeof window.AndroidNative !== 'undefined' && typeof window.AndroidNative.startLegacyPaycheckSync === 'function') {
+        window.AndroidNative.startLegacyPaycheckSync();
+        return makeJsonResponse({ message: 'Android legacy paycheck sync started' });
+      }
+      syncState.sync_in_progress = false;
+      return makeJsonResponse({ message: 'Legacy paycheck sync requires updated APK' }, 501);
     }
 
     if (url.endsWith('/api/paychecks/sync')) {

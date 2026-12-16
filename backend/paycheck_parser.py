@@ -238,3 +238,129 @@ def parse_dayforce_statement_detail_html(
             "earning_lines": earning_lines,
         },
     }
+
+
+def parse_legacy_paychecks_list_html(html_content: str) -> List[Dict[str, Any]]:
+    """
+    Parses the legacy ViewPayChecks list table (#tableBodyData tr.checkPayNumberRow)
+    into normalized DTOs: { CheckNumber, CheckDt, PayEndDt, statement_id, pay_date, pay_period }.
+    """
+    soup = BeautifulSoup(html_content or "", "html.parser")
+    items: List[Dict[str, Any]] = []
+    seen = set()
+
+    for row in soup.select("#tableBodyData tr.checkPayNumberRow, tr.checkPayNumberRow"):
+        hidden = row.select_one('input[type="hidden"]')
+        raw_val = (hidden.get("value") or "").strip() if hidden else ""
+        parts = [p.strip() for p in raw_val.split(",")] if raw_val else []
+        if len(parts) < 3:
+            tds = [td.get_text(" ", strip=True) for td in row.find_all("td")]
+            if len(tds) >= 4:
+                parts = [tds[3], tds[1], tds[2]]
+        if len(parts) < 3 or not parts[0]:
+            continue
+        chk_no, chk_dt, pay_end = parts[0], parts[1], parts[2]
+        if chk_no in seen:
+            continue
+        seen.add(chk_no)
+        items.append({
+            "CheckNumber": chk_no,
+            "CheckDt": chk_dt,
+            "PayEndDt": pay_end,
+            "statement_id": chk_no,
+            "pay_date": normalize_dayforce_date(chk_dt),
+            "pay_period": pay_end,
+        })
+    return items
+
+
+def parse_legacy_paychecks_details_html(html_content: str) -> List[Dict[str, Any]]:
+    """
+    Parses single or multi-paycheck HTML returned by /ViewPayCheckDetails/ViewDetails.
+    Extracts Advice No, Advice Date, Period Begin/End, Total Earned, Total Taxes,
+    Total Deducted, Net Amount, Hours, YTD Gross, Earning lines, and monospace statement text.
+    """
+    soup = BeautifulSoup(html_content or "", "html.parser")
+    advice_nodes = soup.select("#adviceNoLit, span[id='adviceNoLit']")
+    pay_dt_nodes = soup.select("#adviceDt, span[id='adviceDt']")
+    beg_nodes = soup.select("#periodBegin, span[id='periodBegin']")
+    end_nodes = soup.select("#periodEnd, span[id='periodEnd']")
+    earned_nodes = soup.select("#totEarned, span[id='totEarned']")
+    taxes_nodes = soup.select("#totTaxes, span[id='totTaxes']")
+    ded_nodes = soup.select("#totDeducted, span[id='totDeducted']")
+    net_nodes = soup.select("#netAmount, span[id='netAmount']")
+    pre_nodes = soup.select('span[textmode="multiline"]')
+
+    count = max(len(advice_nodes), len(net_nodes))
+    results: List[Dict[str, Any]] = []
+    seen = set()
+
+    def _txt(nodes, idx):
+        return nodes[idx].get_text(" ", strip=True) if idx < len(nodes) else ""
+
+    for i in range(count):
+        stmt_id = _txt(advice_nodes, i)
+        pay_date = normalize_dayforce_date(_txt(pay_dt_nodes, i))
+        p_beg = _txt(beg_nodes, i)
+        p_end = _txt(end_nodes, i)
+        pay_period = f"{p_beg} - {p_end}".strip(" -") if (p_beg or p_end) else ""
+        gross_pay = parse_float(_txt(earned_nodes, i))
+        taxes = abs(parse_float(_txt(taxes_nodes, i)))
+        deductions = abs(parse_float(_txt(ded_nodes, i)))
+        net_pay = parse_float(_txt(net_nodes, i))
+
+        raw_pre = pre_nodes[i].get_text() if i < len(pre_nodes) else ""
+        total_hours = 0.0
+        ytd_gross = 0.0
+        earning_lines: List[Dict[str, Any]] = []
+
+        if raw_pre:
+            m_hrs = re.search(r"TOTAL\s+HOURS\s+WORKED\s+([\d,]+\.\d+)", raw_pre, re.IGNORECASE)
+            if m_hrs:
+                total_hours = parse_float(m_hrs.group(1))
+            m_ytd = re.search(r"Y-T-D\s+TOTALS\s+[\d,]+\.\d+\s+([\d,]+\.\d+)", raw_pre, re.IGNORECASE)
+            if m_ytd:
+                ytd_gross = parse_float(m_ytd.group(1))
+            for line in raw_pre.splitlines():
+                m_earn = re.match(
+                    r"^\s*-\s+([A-Z][A-Z0-9 /.-]{1,18}?)\s+([\d.]+)\s+([\d.]+)\s+([\d,]+\.\d{2})\b",
+                    line,
+                )
+                if m_earn:
+                    desc = m_earn.group(1).strip()
+                    if desc.upper() not in ("CURRENT TOTALS", "Y-T-D TOTALS", "TOTAL HOURS WORKED"):
+                        earning_lines.append({
+                            "description": desc,
+                            "rate": parse_float(m_earn.group(2)),
+                            "hours": parse_float(m_earn.group(3)),
+                            "amount": parse_float(m_earn.group(4)),
+                        })
+
+        if not stmt_id:
+            stmt_id = _extract_statement_id("", pay_date, "Legacy", net_pay)
+        if not pay_date or stmt_id in seen:
+            continue
+        seen.add(stmt_id)
+
+        results.append({
+            "statement_id": stmt_id,
+            "pay_date": pay_date,
+            "pay_period": pay_period,
+            "check_type": "Normal",
+            "gross_pay": round(gross_pay, 2),
+            "pre_tax_deductions": 0.0,
+            "taxes": round(taxes, 2),
+            "deductions": round(deductions, 2),
+            "net_pay": round(net_pay, 2),
+            "total_hours": round(total_hours, 2),
+            "ytd_gross": round(ytd_gross, 2),
+            "ytd_net": 0.0,
+            "details": {
+                "source": "legacy_vpaychk",
+                "earning_lines": earning_lines,
+                "statement_text": raw_pre.strip(),
+            },
+        })
+
+    results.sort(key=lambda p: (p["pay_date"], p["statement_id"]), reverse=True)
+    return results

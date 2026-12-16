@@ -17,7 +17,12 @@ from typing import Dict, Any, Optional, Callable
 from playwright.sync_api import BrowserContext, Page, Route, sync_playwright
 from .parser import parse_timecard_html
 from .timeoff_parser import parse_timeoff_html
-from .paycheck_parser import parse_dayforce_earnings_html, parse_dayforce_statement_detail_html
+from .paycheck_parser import (
+    parse_dayforce_earnings_html,
+    parse_dayforce_statement_detail_html,
+    parse_legacy_paychecks_list_html,
+    parse_legacy_paychecks_details_html,
+)
 from .database import (
     init_db, save_parsed_week, upsert_entitlements, upsert_paychecks, log_sync_start, log_sync_complete,
     trigger_full_vault_sync, get_synced_final_week_dates, get_paycheck_ids_with_details
@@ -27,6 +32,7 @@ _DEFAULT_PORTAL_BASE = base64.b64decode("aHR0cHM6Ly93d3cudXBzZXJzLmNvbQ==").deco
 _DEFAULT_PAYCHECK_PATH = base64.b64decode(
     "L3VzL2VuL3Rvb2xzLWFuZC1yZXNvdXJjZXMvYXBwbGljYXRpb25zL3ZpZXctcGF5Y2hlY2stZGF5Zm9yY2UuaHRtbA=="
 ).decode("utf-8")
+_LEGACY_PAYCHECK_BASE = base64.b64decode("aHR0cHM6Ly92cGF5Y2hrLnVwcy5jb20v").decode("utf-8")
 DAYFORCE_EARNINGS_HASH = "#RW1wbG95ZWVFYXJuaW5nPyZPbk5hdmlnYXRlPUNyZWF0ZU5ld1JlcXVlc3Q%3D"
 TIMECARD_PORTAL_URL = os.environ.get(
     "TIMECARD_PORTAL_URL",
@@ -40,13 +46,17 @@ PAYCHECK_PORTAL_URL = os.environ.get(
     "PAYCHECK_PORTAL_URL",
     f"{_DEFAULT_PORTAL_BASE}{_DEFAULT_PAYCHECK_PATH}"
 )
+LEGACY_PAYCHECK_PORTAL_URL = os.environ.get(
+    "LEGACY_PAYCHECK_PORTAL_URL",
+    _LEGACY_PAYCHECK_BASE
+)
 PROJECT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SESSION_DIR = os.path.join(PROJECT_DIR, ".portal_session")
 AUTH_MARKER_FILE = os.path.join(SESSION_DIR, ".authenticated")
 
 
 def _scrub_portal_url(text: Any) -> str:
-    return str(text).replace(_DEFAULT_PORTAL_BASE, "[portal]")
+    return str(text).replace(_DEFAULT_PORTAL_BASE, "[portal]").replace(_LEGACY_PAYCHECK_BASE.rstrip("/"), "[legacy-portal]")
 
 
 def _mark_authenticated():
@@ -842,6 +852,178 @@ def run_paycheck_sync(
         except Exception as e:
             clean_err = _scrub_portal_url(e)
             err_msg = f"Paycheck sync error: {clean_err}"
+            notify(0, "Error", err_msg)
+            log_sync_complete(sync_id, "FAILED", err_msg, 0)
+            try:
+                context.close()
+            except Exception:
+                pass
+            return {"success": False, "error": err_msg}
+
+
+def run_legacy_paycheck_sync(
+    headless: bool = True,
+    batch_size: int = 25,
+    progress_callback: Optional[Callable[[int, str, str, bool], None]] = None,
+) -> Dict[str, Any]:
+    """
+    Syncs historical paychecks (2020-2025) from the legacy paycheck archive portal in fast batches
+    using POST /ViewPayCheckDetails/LoadPage -> GET redirectTo, skipping any already saved locally.
+    """
+    def notify(percent: int, stage: str, message: str, requires_login: bool = False):
+        print(f"[Legacy Paychecks {percent}%] {stage}: {message}")
+        if progress_callback:
+            try:
+                progress_callback(percent, stage, message, requires_login)
+            except Exception:
+                pass
+
+    init_db()
+    sync_id = log_sync_start()
+    os.makedirs(SESSION_DIR, exist_ok=True)
+    notify(5, "Starting Legacy Sync", "Connecting to Legacy Paycheck Archive...")
+
+    with sync_playwright() as p:
+        try:
+            context: BrowserContext = p.chromium.launch_persistent_context(
+                user_data_dir=SESSION_DIR,
+                headless=headless,
+                viewport={"width": 1280, "height": 900},
+                args=["--disable-blink-features=AutomationControlled"],
+            )
+        except Exception as launch_err:
+            msg = f"Failed to launch browser engine: {_scrub_portal_url(launch_err)}"
+            notify(0, "Error", msg)
+            log_sync_complete(sync_id, "FAILED", msg, 0)
+            return {"success": False, "error": msg}
+
+        page: Page = context.pages[0] if context.pages else context.new_page()
+
+        def route_filter(route: Route):
+            req = route.request
+            if req.resource_type in ["image", "media", "font"]:
+                route.abort()
+            else:
+                route.continue_()
+
+        page.route("**/*", route_filter)
+
+        try:
+            notify(12, "Connecting", "Opening Legacy Paycheck Archive...")
+            page.goto(LEGACY_PAYCHECK_PORTAL_URL, wait_until="domcontentloaded", timeout=60000)
+
+            deadline = time.time() + 45.0
+            list_ready = False
+            while time.time() < deadline:
+                curr_url = (page.url or "").lower()
+                if page.locator("#tableBodyData tr.checkPayNumberRow").count() > 0:
+                    list_ready = True
+                    break
+                try:
+                    kmsi = page.locator("#idSIButton9")
+                    if kmsi.count() > 0 and kmsi.first.is_visible():
+                        kmsi.first.click()
+                        time.sleep(1.0)
+                        continue
+                except Exception:
+                    pass
+                if headless and (
+                    "login.microsoftonline.com" in curr_url
+                    or page.locator("input[name='loginfmt'], input[type='password']").count() > 0
+                ):
+                    if time.time() > deadline - 35.0:
+                        context.close()
+                        msg = "Session expired. Please log in first before syncing legacy paychecks."
+                        notify(0, "Login Required", msg, requires_login=True)
+                        log_sync_complete(sync_id, "FAILED", msg, 0)
+                        return {"success": False, "requires_login": True, "error": msg}
+                time.sleep(0.8)
+
+            if not list_ready:
+                msg = "Timed out waiting for Legacy Paycheck Archive list to load."
+                notify(0, "Failed", msg, requires_login=True)
+                log_sync_complete(sync_id, "FAILED", msg, 0)
+                context.close()
+                return {"success": False, "requires_login": True, "error": msg}
+
+            list_html = page.content()
+            all_dtos = parse_legacy_paychecks_list_html(list_html)
+            existing_detail_ids = get_paycheck_ids_with_details()
+            missing_dtos = [
+                d for d in all_dtos
+                if str(d.get("statement_id") or d.get("CheckNumber") or "") not in existing_detail_ids
+            ]
+            total_found = len(all_dtos)
+            total_missing = len(missing_dtos)
+            if total_missing == 0:
+                msg = f"All {total_found} legacy paychecks are already saved in Archive!"
+                notify(100, "Complete", msg)
+                log_sync_complete(sync_id, "SUCCESS", msg, total_found)
+                context.close()
+                return {"success": True, "paychecks_synced": 0, "total_available": total_found}
+
+            notify(22, "Legacy Archive Loaded", f"Found {total_found} historical paychecks ({total_missing} new to sync)...")
+            synced_total = 0
+            step = max(1, min(int(batch_size or 25), 50))
+            for start in range(0, total_missing, step):
+                chunk = missing_dtos[start:start + step]
+                payload_dtos = [
+                    {
+                        "CheckNumber": d["CheckNumber"],
+                        "CheckDt": d["CheckDt"],
+                        "PayEndDt": d["PayEndDt"],
+                    }
+                    for d in chunk
+                ]
+                end = min(start + step, total_missing)
+                pct = min(94, 24 + int((end / max(1, total_missing)) * 68))
+                notify(pct, "Syncing Legacy Paychecks", f"Fetching paychecks {start + 1}-{end} of {total_missing}...")
+                try:
+                    batch_html = page.evaluate(
+                        """
+                        async (dtos) => {
+                            const r1 = await fetch('/ViewPayCheckDetails/LoadPage', {
+                                method: 'POST',
+                                credentials: 'same-origin',
+                                headers: {
+                                    'Content-Type': 'application/json; charset=utf-8',
+                                    'X-Requested-With': 'XMLHttpRequest'
+                                },
+                                body: JSON.stringify({ checkDetailsItemDtos: dtos, sDate: '', tDate: '' })
+                            });
+                            const data = await r1.json();
+                            if (!data || !data.redirectTo) return '';
+                            const r2 = await fetch(data.redirectTo, { method: 'GET', credentials: 'same-origin' });
+                            return await r2.text();
+                        }
+                        """,
+                        payload_dtos,
+                    )
+                    if isinstance(batch_html, str) and batch_html.strip():
+                        parsed_records = parse_legacy_paychecks_details_html(batch_html)
+                        if parsed_records:
+                            upsert_paychecks(parsed_records)
+                            synced_total += len(parsed_records)
+                except Exception as batch_ex:
+                    print(f"[Legacy Paychecks] Batch {start + 1}-{end} warning: {_scrub_portal_url(batch_ex)}")
+
+            try:
+                trigger_full_vault_sync()
+            except Exception as v_ex:
+                print(f"[Legacy Paychecks] Vault sync warning: {v_ex}")
+
+            msg = f"Synced {synced_total} legacy paycheck(s) into Archive ({total_found} total available)!"
+            notify(100, "Complete", msg)
+            log_sync_complete(sync_id, "SUCCESS", msg, synced_total)
+            context.close()
+            return {
+                "success": True,
+                "paychecks_synced": synced_total,
+                "total_available": total_found,
+            }
+        except Exception as e:
+            clean_err = _scrub_portal_url(e)
+            err_msg = f"Legacy paycheck sync error: {clean_err}"
             notify(0, "Error", err_msg)
             log_sync_complete(sync_id, "FAILED", err_msg, 0)
             try:

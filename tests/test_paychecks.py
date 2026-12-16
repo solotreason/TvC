@@ -14,6 +14,8 @@ from backend.paycheck_parser import (
     normalize_dayforce_date,
     parse_dayforce_earnings_html,
     parse_dayforce_statement_detail_html,
+    parse_legacy_paychecks_list_html,
+    parse_legacy_paychecks_details_html,
 )
 
 
@@ -197,6 +199,83 @@ class TestDayforcePaychecks(unittest.TestCase):
             resolve_valid_shift_date("2026-11-04", "Wed 11/04/2026", "2026-11-07", "Wed"),
             "2026-11-04",
         )
+
+    def test_parse_legacy_paychecks_list_and_batch_details(self):
+        list_html = """
+        <table>
+          <tbody id="tableBodyData">
+            <tr class="checkPayNumberRow">
+              <td><input type="hidden" value="0700001001,12/26/2025,12/20/2025" /></td>
+              <td>0700001001</td><td>12/26/2025</td><td>12/20/2025</td>
+            </tr>
+            <tr class="checkPayNumberRow">
+              <td><input type="hidden" value="0700001002,12/19/2025,12/13/2025" /></td>
+              <td>0700001002</td><td>12/19/2025</td><td>12/13/2025</td>
+            </tr>
+          </tbody>
+        </table>
+        """
+        dtos = parse_legacy_paychecks_list_html(list_html)
+        self.assertEqual(len(dtos), 2)
+        self.assertEqual(dtos[0]["CheckNumber"], "0700001001")
+        self.assertEqual(dtos[0]["pay_date"], "2025-12-26")
+        self.assertEqual(dtos[1]["PayEndDt"], "12/13/2025")
+
+        details_html = """
+        <div>
+          <div class="page-break-up">
+            <span id="adviceNoLit">0700001001</span>
+            <span id="adviceDt">12/26/2025</span>
+            <span id="periodBegin">12/14/2025</span>
+            <span id="periodEnd">12/20/2025</span>
+            <span id="totEarned">1,520.00</span>
+            <span id="totTaxes">280.50</span>
+            <span id="totDeducted">95.25</span>
+            <span id="netAmount">1,144.25</span>
+            <span textmode="multiline">
+- REGULAR PAY             35.00    40.00      1,400.00
+- OVERTIME                52.50     2.29        120.00
+  TOTAL HOURS WORKED  42.29
+  Y-T-D TOTALS        1,940.00   65,400.00
+            </span>
+          </div>
+          <div class="page-break-up">
+            <span id="adviceNoLit">0700001002</span>
+            <span id="adviceDt">12/19/2025</span>
+            <span id="periodBegin">12/07/2025</span>
+            <span id="periodEnd">12/13/2025</span>
+            <span id="totEarned">1,400.00</span>
+            <span id="totTaxes">250.00</span>
+            <span id="totDeducted">80.00</span>
+            <span id="netAmount">1,070.00</span>
+            <span textmode="multiline">
+- REGULAR PAY             35.00    40.00      1,400.00
+  TOTAL HOURS WORKED  40.00
+  Y-T-D TOTALS        1,897.71   63,880.00
+            </span>
+          </div>
+        </div>
+        """
+        records = parse_legacy_paychecks_details_html(details_html)
+        self.assertEqual(len(records), 2)
+        first = records[0]
+        self.assertEqual(first["statement_id"], "0700001001")
+        self.assertEqual(first["pay_date"], "2025-12-26")
+        self.assertEqual(first["pay_period"], "12/14/2025 - 12/20/2025")
+        self.assertAlmostEqual(first["gross_pay"], 1520.00, places=2)
+        self.assertAlmostEqual(first["taxes"], 280.50, places=2)
+        self.assertAlmostEqual(first["deductions"], 95.25, places=2)
+        self.assertAlmostEqual(first["net_pay"], 1144.25, places=2)
+        self.assertAlmostEqual(first["total_hours"], 42.29, places=2)
+        self.assertAlmostEqual(first["ytd_gross"], 65400.00, places=2)
+        self.assertIn("REGULAR PAY", first["details"].get("statement_text", ""))
+        self.assertGreaterEqual(len(first["details"].get("earning_lines", [])), 2)
+
+        added = database.upsert_paychecks(records)
+        self.assertEqual(len(added), 2)
+        detail_ids = database.get_paycheck_ids_with_details()
+        self.assertIn("0700001001", detail_ids)
+        self.assertIn("0700001002", detail_ids)
 
 
 if __name__ == "__main__":

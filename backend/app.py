@@ -444,6 +444,36 @@ def trigger_paycheck_sync(background_tasks: BackgroundTasks, req: Optional[Paych
     }
 
 
+def _execute_legacy_paycheck_sync(headless: bool):
+    global sync_in_progress
+    with sync_lock:
+        sync_in_progress = True
+        update_sync_progress(5, "Starting Legacy Sync", "Connecting to Legacy Paycheck Archive...")
+        try:
+            from .scraper import run_legacy_paycheck_sync
+            run_legacy_paycheck_sync(
+                headless=headless,
+                batch_size=25,
+                progress_callback=update_sync_progress,
+            )
+        except Exception as e:
+            update_sync_progress(0, "Error", str(e), False)
+        finally:
+            sync_in_progress = False
+
+
+@app.post("/api/paychecks/sync-legacy")
+def trigger_legacy_paycheck_sync(background_tasks: BackgroundTasks, req: Optional[PaycheckSyncRequest] = None):
+    if sync_in_progress:
+        return JSONResponse(status_code=409, content={"message": "A sync is already in progress"})
+    headless = True if req is None else req.headless
+    background_tasks.add_task(_execute_legacy_paycheck_sync, headless)
+    return {
+        "message": "Legacy paycheck archive sync started in background",
+        "headless": headless,
+    }
+
+
 @app.get("/api/auth/status")
 def auth_status():
     """Checks if active login session exists in .portal_session."""

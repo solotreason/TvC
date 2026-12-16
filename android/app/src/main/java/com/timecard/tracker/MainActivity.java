@@ -69,8 +69,8 @@ public class MainActivity extends Activity {
     private static final String OTA_VERSION_FILENAME = "ota_version.json";
     private static final String PREFS_NAME = "tvc_prefs";
     private static final String PREF_KEY_GITHUB_REPO = "github_repo";
-    private static final long APP_BASE_BUILD = 2026121505L;
-    private static final String APP_BASE_VERSION = "2.6.4";
+    private static final long APP_BASE_BUILD = 2026121506L;
+    private static final String APP_BASE_VERSION = "2.7.0";
 
     private static final int MAX_ZIP_ENTRIES = 256;
     private static final long MAX_ZIP_TOTAL_BYTES = 50L * 1024L * 1024L;
@@ -1405,24 +1405,32 @@ public class MainActivity extends Activity {
                                 dashboardWebView.evaluateJavascript(bridgeJs, r -> {
                                     if (!isSyncRunning || generation != syncGeneration) return;
                                     CookieManager.getInstance().flush();
-                                    sendFinishToDashboard(
-                                            true,
-                                            "Successfully synced " + weeksSyncedCount + " week(s) & Time Off bank!",
-                                            weeksSyncedCount,
-                                            false
-                                    );
+                                    if (requestedMaxWeeks == 0) {
+                                        startChainedDayforcePaycheckSync(generation);
+                                    } else {
+                                        sendFinishToDashboard(
+                                                true,
+                                                "Successfully synced " + weeksSyncedCount + " week(s) & Time Off bank!",
+                                                weeksSyncedCount,
+                                                false
+                                        );
+                                    }
                                 });
                             } else if (retries < 15) {
                                 retries++;
                                 mainHandler.postDelayed(this, 600);
                             } else {
                                 CookieManager.getInstance().flush();
-                                sendFinishToDashboard(
-                                        true,
-                                        "Synced " + weeksSyncedCount + " week(s).",
-                                        weeksSyncedCount,
-                                        false
-                                );
+                                if (requestedMaxWeeks == 0) {
+                                    startChainedDayforcePaycheckSync(generation);
+                                } else {
+                                    sendFinishToDashboard(
+                                            true,
+                                            "Synced " + weeksSyncedCount + " week(s).",
+                                            weeksSyncedCount,
+                                            false
+                                    );
+                                }
                             }
                         }
                 );
@@ -1430,9 +1438,33 @@ public class MainActivity extends Activity {
         }, 1000);
     }
 
+    private void startChainedDayforcePaycheckSync(final int generation) {
+        if (!isSyncRunning || generation != syncGeneration) return;
+        lastDayforceDiag = "";
+        armSyncWatchdog(generation, 110_000L);
+        if (scraperWebView != null) {
+            scraperWebView.stopLoading();
+            scraperWebView.getSettings().setUserAgentString(USER_AGENT_DESKTOP);
+        }
+        hideOverlayKeepLayoutBehindDashboard();
+        sendProgressToDashboard(92, "Syncing Paychecks", "Fetching full-year paychecks from Dayforce...", false);
+        scraperWebView.loadUrl(getPaycheckPortalUrl());
+        mainHandler.postDelayed(() -> pollForDayforceEarnings(0, generation, false), 900);
+    }
+
     private void pollForDayforceEarnings(final int attempt, final int generation, final boolean hashApplied) {
         if (!isSyncRunning || generation != syncGeneration) return;
         if (attempt > 55) {
+            if (weeksSyncedCount > 0) {
+                CookieManager.getInstance().flush();
+                sendFinishToDashboard(
+                        true,
+                        "Synced " + weeksSyncedCount + " week(s) & Time Off bank!",
+                        weeksSyncedCount,
+                        false
+                );
+                return;
+            }
             String diagSuffix = (lastDayforceDiag != null && !lastDayforceDiag.isEmpty())
                     ? " (" + lastDayforceDiag + ")"
                     : "";
@@ -1582,8 +1614,8 @@ public class MainActivity extends Activity {
                     try {
                         String clean = unquoteJsString(stmtsJson);
                         JSONArray arr = new JSONArray(clean);
-                        int maxDetails = Math.min(6, arr.length());
-                        sendProgressToDashboard(60, "Statements Loaded", "Found " + arr.length() + " paychecks. Fetching breakdowns...", false);
+                        int maxDetails = Math.min(12, arr.length());
+                        sendProgressToDashboard(94, "Statements Loaded", "Found " + arr.length() + " paychecks. Fetching breakdowns...", false);
                         fetchDayforceStatementDetail(arr, 0, maxDetails, 0, generation);
                     } catch (Exception e) {
                         CookieManager.getInstance().flush();
@@ -1604,10 +1636,13 @@ public class MainActivity extends Activity {
         if (!isSyncRunning || generation != syncGeneration) return;
         if (idx >= maxDetails) {
             CookieManager.getInstance().flush();
+            String doneMsg = weeksSyncedCount > 0
+                    ? "Synced " + weeksSyncedCount + " week(s), Time Off & " + statements.length() + " paychecks!"
+                    : "Synced " + statements.length() + " paychecks (" + detailsFetched + " full breakdowns)!";
             sendFinishToDashboard(
                     true,
-                    "Synced " + statements.length() + " paychecks (" + detailsFetched + " full breakdowns)!",
-                    statements.length(),
+                    doneMsg,
+                    Math.max(weeksSyncedCount, statements.length()),
                     false
             );
             return;
@@ -1988,7 +2023,7 @@ public class MainActivity extends Activity {
                 requestedSyncTimeoff = syncTimeoff;
                 weeksSyncedCount = 0;
                 wrapperLoadedPolls = 0;
-                armSyncWatchdog(gen, maxWeeks == 1 ? 45_000L : 90_000L);
+                armSyncWatchdog(gen, maxWeeks == 1 ? 45_000L : 150_000L);
                 if (scraperWebView != null) {
                     scraperWebView.onResume();
                     scraperWebView.stopLoading();

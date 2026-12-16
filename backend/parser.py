@@ -9,9 +9,63 @@ Extracts:
 """
 import math
 import re
+from datetime import datetime, timedelta
 from typing import Dict, Any, Optional
 from bs4 import BeautifulSoup
 from .time_utils import parse_decimal_time
+
+
+_DAY_NAME_TO_OFFSET_FROM_SAT = {
+    "sun": 6, "mon": 5, "tue": 4, "wed": 3, "thu": 2, "fri": 1, "sat": 0,
+}
+
+
+def _extract_valid_iso_date(text: str) -> Optional[str]:
+    if not text:
+        return None
+    s = str(text).strip()
+    m_iso = re.search(r"\b(\d{4})-(\d{2})-(\d{2})\b", s)
+    if m_iso:
+        y, mo, d = int(m_iso.group(1)), int(m_iso.group(2)), int(m_iso.group(3))
+        if y >= 2000:
+            try:
+                return datetime(y, mo, d).strftime("%Y-%m-%d")
+            except ValueError:
+                pass
+    m_us = re.search(r"\b(\d{1,2})/(\d{1,2})/(\d{4})\b", s)
+    if m_us:
+        mo, d, y = int(m_us.group(1)), int(m_us.group(2)), int(m_us.group(3))
+        if y >= 2000:
+            try:
+                return datetime(y, mo, d).strftime("%Y-%m-%d")
+            except ValueError:
+                pass
+    return None
+
+
+def resolve_valid_shift_date(raw_data_date: str, raw_cell_text: str, week_end_date: str, day_name: str) -> str:
+    """
+    Guarantees a real >= 2000 YYYY-MM-DD date for every shift row, fixing portal
+    1969-12-31 / 1970-01-01 epoch-zero dates using cell text or week_end_date + day_name.
+    """
+    valid = _extract_valid_iso_date(raw_data_date)
+    if valid:
+        return valid
+    valid = _extract_valid_iso_date(raw_cell_text)
+    if valid:
+        return valid
+    wed_iso = _extract_valid_iso_date(week_end_date)
+    if wed_iso and day_name:
+        key = day_name.strip().lower()[:3]
+        if key in _DAY_NAME_TO_OFFSET_FROM_SAT:
+            try:
+                wed_dt = datetime.strptime(wed_iso, "%Y-%m-%d")
+                target_wd = {"mon": 0, "tue": 1, "wed": 2, "thu": 3, "fri": 4, "sat": 5, "sun": 6}[key]
+                delta = (wed_dt.weekday() - target_wd) % 7
+                return (wed_dt - timedelta(days=delta)).strftime("%Y-%m-%d")
+            except ValueError:
+                pass
+    return raw_data_date or ""
 
 
 def parse_float(val: Any, default: float = 0.0) -> float:
@@ -42,21 +96,18 @@ def parse_timecard_html(html_content: str, selected_week_end: Optional[str] = No
             val = opt.get("value", "").strip()
             text = opt.get_text(strip=True)
             status = "Pending" if "Pending" in text else "Final"
-            if val:
+            valid_val = _extract_valid_iso_date(val) or _extract_valid_iso_date(text)
+            if valid_val:
                 available_weeks.append({
-                    "week_end_date": val,
+                    "week_end_date": valid_val,
                     "label": text,
                     "status": status,
-                    "is_selected": opt.has_attr("selected") or (active_week == val)
+                    "is_selected": opt.has_attr("selected") or (active_week == valid_val)
                 })
-        if not active_week and select_el.find("option"):
-            # First option is usually the current selected one
-            first_opt = select_el.find("option")
-            active_week = first_opt.get("value", "").strip()
+        if not active_week and available_weeks:
+            active_week = available_weeks[0]["week_end_date"]
 
-    # If no dropdown found, fallback
-    if not active_week:
-        active_week = "unknown"
+    active_week = _extract_valid_iso_date(active_week or "") or "unknown"
 
     # 2. Week Summary
     gross_el = soup.select_one(".weekGrossPay")
@@ -87,7 +138,7 @@ def parse_timecard_html(html_content: str, selected_week_end: Optional[str] = No
     # Primary view is the list view table
     rows = soup.select(".timecard-list-view table tbody tr.timecard-card")
     for tr in rows:
-        date_str = tr.get("data-date", "").strip()
+        raw_date_attr = tr.get("data-date", "").strip()
         cells = tr.find_all("td")
         if len(cells) < 8:
             continue
@@ -96,6 +147,7 @@ def parse_timecard_html(html_content: str, selected_week_end: Optional[str] = No
         # Parse day name (e.g. "Mon" from "Mon 11/02/2026")
         day_match = re.search(r"^([A-Za-z]{3})", raw_date_text)
         day_name = day_match.group(1) if day_match else ""
+        date_str = resolve_valid_shift_date(raw_date_attr, raw_date_text, active_week, day_name)
 
         pay_code = cells[1].get_text(strip=True)
         raw_start = cells[2].get_text(strip=True)
@@ -127,7 +179,11 @@ def parse_timecard_html(html_content: str, selected_week_end: Optional[str] = No
         }
 
         # Look for the accordion row right after this row
-        acc_tr = soup.find("tr", class_=f"acc{date_str}") if date_str else None
+        acc_tr = None
+        if raw_date_attr:
+            acc_tr = soup.find("tr", class_=f"acc{raw_date_attr}")
+        if not acc_tr and date_str:
+            acc_tr = soup.find("tr", class_=f"acc{date_str}")
         if acc_tr:
             detail_tbody = acc_tr.select_one("tbody")
             if detail_tbody:

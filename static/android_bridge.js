@@ -170,6 +170,46 @@
     return { val, clock12h, isLate };
   }
 
+  function extractValidIsoDate(text) {
+    if (!text) return '';
+    const s = String(text).trim();
+    const mIso = s.match(/\b(\d{4})-(\d{2})-(\d{2})\b/);
+    if (mIso && parseInt(mIso[1], 10) >= 2000) {
+      return `${mIso[1]}-${mIso[2]}-${mIso[3]}`;
+    }
+    const mUs = s.match(/\b(\d{1,2})\/(\d{1,2})\/(\d{4})\b/);
+    if (mUs && parseInt(mUs[3], 10) >= 2000) {
+      const mm = String(parseInt(mUs[1], 10)).padStart(2, '0');
+      const dd = String(parseInt(mUs[2], 10)).padStart(2, '0');
+      return `${mUs[3]}-${mm}-${dd}`;
+    }
+    return '';
+  }
+
+  function resolveValidShiftDate(rawDataDate, rawCellText, weekEndDate, dayName) {
+    const fromAttr = extractValidIsoDate(rawDataDate);
+    if (fromAttr) return fromAttr;
+    const fromCell = extractValidIsoDate(rawCellText);
+    if (fromCell) return fromCell;
+    const wedIso = extractValidIsoDate(weekEndDate);
+    if (wedIso && dayName) {
+      const dayMap = { sun: 0, mon: 1, tue: 2, wed: 3, thu: 4, fri: 5, sat: 6 };
+      const targetDow = dayMap[String(dayName).trim().toLowerCase().slice(0, 3)];
+      if (targetDow !== undefined) {
+        const parts = wedIso.split('-').map(Number);
+        const dt = new Date(Date.UTC(parts[0], parts[1] - 1, parts[2]));
+        const wedDow = dt.getUTCDay();
+        const delta = (wedDow - targetDow + 7) % 7;
+        dt.setUTCDate(dt.getUTCDate() - delta);
+        const yyyy = dt.getUTCFullYear();
+        const mm = String(dt.getUTCMonth() + 1).padStart(2, '0');
+        const dd = String(dt.getUTCDate()).padStart(2, '0');
+        return `${yyyy}-${mm}-${dd}`;
+      }
+    }
+    return rawDataDate || '';
+  }
+
   // Port of backend/parser.py: Parses Time Card Viewer HTML
   function parseTimecardHtml(htmlContent, selectedWeekEnd = null) {
     const parser = new DOMParser();
@@ -177,7 +217,7 @@
 
     const availableWeeks = [];
     const selectEl = doc.querySelector('.timecard-date-dropdown select');
-    let activeWeek = selectedWeekEnd;
+    let activeWeek = extractValidIsoDate(selectedWeekEnd || '');
 
     if (selectEl) {
       const options = selectEl.querySelectorAll('option');
@@ -185,17 +225,18 @@
         const val = (opt.getAttribute('value') || '').trim();
         const text = (opt.textContent || '').trim();
         const status = text.includes('Pending') ? 'Pending' : 'Final';
-        if (val) {
+        const validVal = extractValidIsoDate(val) || extractValidIsoDate(text);
+        if (validVal) {
           availableWeeks.push({
-            week_end_date: val,
+            week_end_date: validVal,
             label: text,
             status: status,
-            is_selected: opt.hasAttribute('selected') || (activeWeek === val)
+            is_selected: opt.hasAttribute('selected') || (activeWeek === validVal)
           });
         }
       });
-      if (!activeWeek && options.length > 0) {
-        activeWeek = (options[0].getAttribute('value') || '').trim();
+      if (!activeWeek && availableWeeks.length > 0) {
+        activeWeek = availableWeeks[0].week_end_date;
       }
     }
 
@@ -228,13 +269,14 @@
     const shifts = [];
     const rows = doc.querySelectorAll('.timecard-list-view table tbody tr.timecard-card');
     rows.forEach(tr => {
-      const dateStr = (tr.getAttribute('data-date') || '').trim();
+      const rawDateAttr = (tr.getAttribute('data-date') || '').trim();
       const cells = tr.querySelectorAll('td');
       if (cells.length < 8) return;
 
       const rawDateText = cells[0].textContent.trim();
       const dayMatch = rawDateText.match(/^([A-Za-z]{3})/);
       const dayName = dayMatch ? dayMatch[1] : '';
+      const dateStr = resolveValidShiftDate(rawDateAttr, rawDateText, activeWeek, dayName);
 
       const payCode = cells[1].textContent.trim();
       const rawStart = cells[2].textContent.trim();
@@ -265,7 +307,9 @@
         details: []
       };
 
-      const accTr = doc.querySelector(`tr.acc${CSS.escape(dateStr)}`) || doc.querySelector(`tr[class*="acc${dateStr}"]`);
+      const accKey = rawDateAttr || dateStr;
+      const accTr = (accKey ? (doc.querySelector(`tr.acc${CSS.escape(accKey)}`) || doc.querySelector(`tr[class*="acc${accKey}"]`)) : null)
+        || (dateStr && dateStr !== accKey ? (doc.querySelector(`tr.acc${CSS.escape(dateStr)}`) || doc.querySelector(`tr[class*="acc${dateStr}"]`)) : null);
       if (accTr) {
         const detailTbody = accTr.querySelector('tbody');
         if (detailTbody) {
@@ -1156,6 +1200,15 @@
     getOptionDayAlertsJson: function () {
       return JSON.stringify(syncState.option_day_alerts || []);
     },
+    getPaychecksCount: function () {
+      try {
+        const db = loadDatabase();
+        const vault = loadPermanentArchiveVault();
+        return mergePaycheckLists(vault.paychecks || [], db.paychecks || []).length;
+      } catch (e) {
+        return 0;
+      }
+    },
     getStoreSnapshot: function () {
       return loadDatabase();
     },
@@ -1311,10 +1364,11 @@
     };
 
     if (url.endsWith('/api/weeks')) {
-      const sortedWeeks = db.weeks || [];
+      const sortedWeeks = (db.weeks || []).filter(w => w && extractValidIsoDate(w.week_end_date));
+      const archived = getArchivedWeeksFromList(sortedWeeks).filter(w => w && extractValidIsoDate(w.week_end_date));
       return makeJsonResponse({
         weeks: sortedWeeks.slice(0, 8),
-        archived_weeks: getArchivedWeeksFromList(sortedWeeks)
+        archived_weeks: archived
       });
     }
 

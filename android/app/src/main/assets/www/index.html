@@ -305,14 +305,6 @@
         <span id="archiveBadge"
           class="hidden text-[10px] bg-[#d1e7dd] text-[#0f5132] font-bold px-1.5 py-0.2 rounded-full border border-[#badbcc]">0</span>
       </button>
-
-      <button id="tabPaychecks"
-        class="tab-btn col-span-2 sm:col-span-1 px-3 sm:px-4 py-2 text-xs font-semibold rounded border sm:border-0 border-[#dee2e6] sm:rounded-t text-[#6c757d] hover:text-[#212529] bg-white/60 sm:bg-transparent hover:bg-white flex items-center justify-center sm:justify-start gap-1.5">
-        <i class="fa-solid fa-money-check-dollar text-[#0f766e]"></i>
-        <span>Paychecks</span>
-        <span id="paychecksBadge"
-          class="hidden text-[10px] bg-[#ccfbf1] text-[#115e59] font-bold px-1.5 py-0.2 rounded-full border border-[#99f6e4]">0</span>
-      </button>
     </div>
 
     <!-- TAB 1: Time Card Viewer (Responsive Mobile Fit + Full Desktop Table) -->
@@ -455,11 +447,12 @@
 
         <!-- Monthly Summary Bar -->
         <div id="archiveMonthSummary" class="flex flex-wrap items-center justify-between gap-2 bg-[#f8f9fa] border border-[#e9ecef] rounded px-3.5 py-2 text-xs">
-          <span id="archiveMonthLabel" class="font-bold text-[#1e293b]">Select a month to view archived weeks</span>
-          <div class="flex flex-wrap items-center gap-4 font-semibold text-[#495057]">
-            <span>Weeks: <b id="archiveMonthWeeksCount" class="text-[#1e293b]">0</b></span>
-            <span>Month Hours: <b id="archiveMonthHours" class="text-[#1e293b]">0.00</b></span>
-            <span>Month Gross Pay: <b id="archiveMonthGrossPay" class="text-[#198754]">$0.00</b></span>
+          <span id="archiveMonthLabel" class="font-bold text-[#1e293b]">Select a month to view archive</span>
+          <div class="flex flex-wrap items-center gap-3 sm:gap-4 font-semibold text-[#495057]">
+            <span>Entries: <b id="archiveMonthWeeksCount" class="text-[#1e293b]">0</b></span>
+            <span>Hours: <b id="archiveMonthHours" class="text-[#1e293b]">0.00</b></span>
+            <span>Gross: <b id="archiveMonthGrossPay" class="text-[#198754]">$0.00</b></span>
+            <span>Net: <b id="archiveMonthNetPay" class="text-[#0f766e]">$0.00</b></span>
           </div>
         </div>
 
@@ -467,100 +460,16 @@
           <table class="w-full text-left text-xs table-bordered">
             <thead>
               <tr>
-                <th>Week Ending</th>
-                <th>Status</th>
-                <th class="text-right">Total Hours</th>
-                <th class="text-right">Gross Pay</th>
-                <th class="text-right">Action</th>
+                <th>Date / Week</th>
+                <th class="hidden sm:table-cell">Status</th>
+                <th class="text-right hidden sm:table-cell">Hours</th>
+                <th class="text-right">Pay</th>
+                <th class="text-right">Actions</th>
               </tr>
             </thead>
             <tbody id="archiveTableBody" class="divide-y divide-[#dee2e6]">
               <tr>
-                <td colspan="5" class="p-6 text-center text-[#6c757d]">No archived weeks yet. Weeks older than the 8 most recent active weeks are automatically stored here.</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </div>
-    </section>
-
-    <!-- TAB 5: Previous Paychecks & Timecard Reconciliation -->
-    <section id="viewPaychecks" class="hidden space-y-4">
-      <div class="bg-white border border-[#dee2e6] rounded-lg p-4 sm:p-5 shadow-sm space-y-3.5">
-        <div class="flex flex-col sm:flex-row sm:items-center justify-between pb-3 border-b border-[#dee2e6] gap-3">
-          <div>
-            <h3 class="text-base font-bold text-[#1e293b] flex items-center gap-2">
-              <i class="fa-solid fa-money-check-dollar text-[#0f766e]"></i>
-              <span>Paycheck History &amp; Reconciliation</span>
-            </h3>
-            <p class="text-xs text-[#6c757d] mt-0.5">
-              Syncs pay statements from Dayforce, compares gross pay against your synced timecards, and stores statements in your Permanent Vault.
-            </p>
-          </div>
-
-          <div class="flex flex-wrap items-center gap-2">
-            <div class="relative">
-              <select id="paycheckYearSelect"
-                class="bg-white text-[#212529] text-xs font-semibold rounded border border-[#ced4da] px-3 py-1.5 pr-7 focus:border-[#f59e0b] focus:ring-1 focus:ring-[#f59e0b] focus:outline-none appearance-none cursor-pointer">
-                <option value="ALL">All Years</option>
-              </select>
-              <div class="pointer-events-none absolute inset-y-0 right-0 flex items-center px-2 text-[#6c757d]">
-                <i class="fa-solid fa-chevron-down text-[10px]"></i>
-              </div>
-            </div>
-
-            <button id="syncPaychecksBtn" type="button"
-              class="bg-[#0f766e] hover:bg-[#115e59] text-white text-xs font-bold px-3 py-1.5 rounded shadow-sm flex items-center gap-1.5 transition-colors cursor-pointer active:scale-95">
-              <i id="syncPaychecksIcon" class="fa-solid fa-arrows-rotate text-[11px]"></i>
-              <span>Sync Paychecks</span>
-            </button>
-          </div>
-        </div>
-
-        <!-- Inline Paycheck Sync Status Feedback -->
-        <div id="paycheckSyncStatus" class="hidden rounded border border-[#99f6e4] bg-[#f0fdfa] px-3 py-2 text-xs text-[#115e59] flex items-center justify-between gap-2">
-          <div class="flex items-center gap-2">
-            <i id="paycheckSyncStatusIcon" class="fa-solid fa-circle-notch fa-spin text-[#0f766e]"></i>
-            <span id="paycheckSyncStatusText" class="font-semibold">Connecting to Dayforce...</span>
-          </div>
-          <span id="paycheckSyncPercent" class="font-mono font-bold text-[11px]">0%</span>
-        </div>
-
-        <!-- Paychecks KPI Summary Bar -->
-        <div class="grid grid-cols-3 gap-2 sm:gap-3">
-          <div class="bg-[#f8f9fa] border border-[#e9ecef] rounded p-2.5 sm:p-3">
-            <div class="text-[10px] sm:text-xs font-semibold text-[#6c757d] uppercase">Latest Net Pay</div>
-            <div id="paycheckLatestNet" class="text-sm sm:text-lg font-bold text-[#0f766e] mt-0.5">$0.00</div>
-            <div id="paycheckLatestDate" class="text-[10px] text-[#6c757d]">—</div>
-          </div>
-          <div class="bg-[#f8f9fa] border border-[#e9ecef] rounded p-2.5 sm:p-3">
-            <div class="text-[10px] sm:text-xs font-semibold text-[#6c757d] uppercase">Total Net (Shown)</div>
-            <div id="paycheckTotalNet" class="text-sm sm:text-lg font-bold text-[#1e293b] mt-0.5">$0.00</div>
-            <div id="paycheckYearLabel" class="text-[10px] text-[#6c757d]">All synced</div>
-          </div>
-          <div class="bg-[#f8f9fa] border border-[#e9ecef] rounded p-2.5 sm:p-3">
-            <div class="text-[10px] sm:text-xs font-semibold text-[#6c757d] uppercase">Statements</div>
-            <div id="paycheckTotalCount" class="text-sm sm:text-lg font-bold text-[#1e293b] mt-0.5">0</div>
-            <div id="paycheckDiscrepancyNote" class="text-[10px] text-[#6c757d]">Tap a row for breakdown</div>
-          </div>
-        </div>
-
-        <div class="overflow-x-auto border border-[#dee2e6] rounded">
-          <table class="w-full text-left text-xs table-bordered">
-            <thead>
-              <tr>
-                <th class="w-6 text-center"></th>
-                <th>Pay Date</th>
-                <th class="hidden sm:table-cell">Type</th>
-                <th class="text-right hidden sm:table-cell">Gross Pay</th>
-                <th class="text-right hidden md:table-cell">Taxes &amp; Ded.</th>
-                <th class="text-right">Net Pay</th>
-                <th class="text-right">Timecard Match</th>
-              </tr>
-            </thead>
-            <tbody id="paychecksTableBody" class="divide-y divide-[#dee2e6]">
-              <tr>
-                <td colspan="7" class="p-6 text-center text-[#6c757d]">No paychecks synced yet. Tap <b>Sync Paychecks</b> to fetch your statements from Dayforce.</td>
+                <td colspan="5" class="p-6 text-center text-[#6c757d]">No archived weeks or paychecks yet. Tap <b>Sync</b> to load your current &amp; past weeks and Dayforce paychecks.</td>
               </tr>
             </tbody>
           </table>
@@ -590,6 +499,23 @@
     </div>
   </footer>
 
+  <!-- Paycheck Statement Detail Modal (Opened from Archive -> View Paycheck) -->
+  <div id="paycheckModal" class="hidden fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-3 sm:p-4">
+    <div class="bg-white rounded-xl shadow-2xl max-w-lg w-full max-h-[88vh] flex flex-col overflow-hidden border border-[#dee2e6]">
+      <div class="bg-[#1e293b] text-white px-4 py-3 flex items-center justify-between shrink-0">
+        <div class="flex items-center gap-2">
+          <i class="fa-solid fa-money-check-dollar text-[#f59e0b]"></i>
+          <h3 id="paycheckModalTitle" class="font-bold text-sm">Paycheck Statement</h3>
+        </div>
+        <button id="closePaycheckModalBtn" type="button" class="text-slate-400 hover:text-white cursor-pointer p-1">
+          <i class="fa-solid fa-xmark"></i>
+        </button>
+      </div>
+      <div id="paycheckModalBody" class="p-4 space-y-3 text-xs text-[#212529] overflow-y-auto">
+      </div>
+    </div>
+  </div>
+
   <!-- OTA Settings & Update Status Modal -->
   <div id="otaModal" class="hidden fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
     <div class="bg-white rounded-xl shadow-2xl max-w-sm w-full overflow-hidden border border-[#dee2e6]">
@@ -606,15 +532,15 @@
         <div class="bg-[#f8f9fa] rounded-lg p-3 border border-[#dee2e6] space-y-1.5">
           <div class="flex justify-between">
             <span class="text-[#6c757d]">Installed Version:</span>
-            <span class="font-bold text-[#1e293b]" id="otaModalVersion">v2.6.4</span>
+            <span class="font-bold text-[#1e293b]" id="otaModalVersion">v2.7.0</span>
           </div>
           <div class="flex justify-between">
             <span class="text-[#6c757d]">Web Bundle Build:</span>
-            <span class="font-mono text-[#1e293b]" id="otaModalBuild">2026121505</span>
+            <span class="font-mono text-[#1e293b]" id="otaModalBuild">2026121506</span>
           </div>
           <div class="flex justify-between">
             <span class="text-[#6c757d]">Native APK Build:</span>
-            <span class="font-mono text-[#1e293b]" id="otaModalApkBuild">2026121505</span>
+            <span class="font-mono text-[#1e293b]" id="otaModalApkBuild">2026121506</span>
           </div>
           <div class="flex justify-between">
             <span class="text-[#6c757d]">GitHub Repository:</span>

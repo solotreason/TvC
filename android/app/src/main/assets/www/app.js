@@ -2,9 +2,9 @@
 
 let currentWeekData = null;
 let archivedWeeksList = [];
+let activeWeeksList = [];
 let allAuditLogs = [];
 let allPaychecksList = [];
-const expandedPaycheckIds = new Set();
 let latestNotifiedTarget = null;
 let pollStatusInterval = null;
 let isCheckingSyncStatus = false;
@@ -272,26 +272,91 @@ function formatDiffMinutes(mins, fieldName) {
   return mins > 0 ? `+${abs}m later` : `-${abs}m earlier`;
 }
 
-// Format Date string "Mon 11/02/2026"
-function formatShiftDate(dateStr, dayName) {
-  if (!dateStr) return '';
-  const parts = dateStr.split('-');
-  if (parts.length === 3) {
+function isValidIsoYearDate(dateStr) {
+  if (!dateStr) return false;
+  const m = String(dateStr).trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  return !!(m && parseInt(m[1], 10) >= 2000);
+}
+
+// Format Date string "Mon 11/02/2026" (auto-repairs legacy 1969/1970 epoch-zero dates using weekEndDate + dayName)
+function formatShiftDate(dateStr, dayName, weekEndDate = null) {
+  let clean = String(dateStr || '').trim();
+  if (!isValidIsoYearDate(clean) && isValidIsoYearDate(weekEndDate) && dayName) {
+    const dayMap = { sun: 0, mon: 1, tue: 2, wed: 3, thu: 4, fri: 5, sat: 6 };
+    const targetDow = dayMap[String(dayName).trim().toLowerCase().slice(0, 3)];
+    if (targetDow !== undefined) {
+      const wp = String(weekEndDate).split('-').map(Number);
+      const dt = new Date(Date.UTC(wp[0], wp[1] - 1, wp[2]));
+      const delta = (dt.getUTCDay() - targetDow + 7) % 7;
+      dt.setUTCDate(dt.getUTCDate() - delta);
+      clean = `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}-${String(dt.getUTCDate()).padStart(2, '0')}`;
+    }
+  }
+  if (!clean) return '';
+  const parts = clean.split('-');
+  if (parts.length === 3 && parseInt(parts[0], 10) >= 2000) {
     const shortDay = dayName ? dayName.slice(0, 3) : '';
     return `${shortDay} ${parts[1]}/${parts[2]}/${parts[0]}`.trim();
   }
-  return dateStr;
+  return dayName ? dayName.slice(0, 3) : clean;
 }
 
 // Format YYYY-MM to "September 2026"
 function formatArchiveMonthLabel(yyyyMm) {
   if (!yyyyMm || !yyyyMm.includes('-')) return yyyyMm || '';
   const [y, m] = yyyyMm.split('-').map(Number);
-  if (!y || !m) return yyyyMm;
+  if (!y || !m || y < 2000) return yyyyMm;
   return MONTH_FORMATTER.format(new Date(y, m - 1, 1));
 }
 
-// Render Monthly Historical Archive (weeks older than 8 active weeks)
+function buildUnifiedArchiveEntries() {
+  const knownWeeksByDate = new Map();
+  (archivedWeeksList || []).forEach(w => {
+    if (w && isValidIsoYearDate(w.week_end_date)) knownWeeksByDate.set(w.week_end_date, w);
+  });
+  (activeWeeksList || []).forEach(w => {
+    if (w && isValidIsoYearDate(w.week_end_date) && !knownWeeksByDate.has(w.week_end_date)) {
+      knownWeeksByDate.set(w.week_end_date, w);
+    }
+  });
+
+  const entries = [];
+  const usedWeekDates = new Set();
+
+  // 1. Add all synced paychecks (linking matched timecard week if available)
+  (allPaychecksList || []).forEach(p => {
+    if (!p || !isValidIsoYearDate(p.pay_date)) return;
+    const matchedWeek = p.matched_week_end && knownWeeksByDate.has(p.matched_week_end)
+      ? knownWeeksByDate.get(p.matched_week_end)
+      : null;
+    if (matchedWeek) {
+      usedWeekDates.add(matchedWeek.week_end_date);
+    }
+    const sortDate = matchedWeek ? matchedWeek.week_end_date : p.pay_date;
+    entries.push({
+      sortDate,
+      monthKey: sortDate.slice(0, 7),
+      week: matchedWeek,
+      paycheck: p
+    });
+  });
+
+  // 2. Add remaining archived timecard weeks that don't have a linked paycheck yet
+  (archivedWeeksList || []).forEach(w => {
+    if (!w || !isValidIsoYearDate(w.week_end_date) || usedWeekDates.has(w.week_end_date)) return;
+    entries.push({
+      sortDate: w.week_end_date,
+      monthKey: w.week_end_date.slice(0, 7),
+      week: w,
+      paycheck: null
+    });
+  });
+
+  entries.sort((a, b) => b.sortDate.localeCompare(a.sortDate));
+  return entries;
+}
+
+// Render Unified Monthly Historical Archive (Timecard Weeks + Dayforce Paychecks)
 function renderArchiveSection(preferredMonth = null) {
   const badge = document.getElementById('archiveBadge');
   const monthSelect = document.getElementById('archiveMonthSelect');
@@ -300,10 +365,13 @@ function renderArchiveSection(preferredMonth = null) {
   const countEl = document.getElementById('archiveMonthWeeksCount');
   const hoursEl = document.getElementById('archiveMonthHours');
   const payEl = document.getElementById('archiveMonthGrossPay');
+  const netEl = document.getElementById('archiveMonthNetPay');
+
+  const allEntries = buildUnifiedArchiveEntries();
 
   if (badge) {
-    if (archivedWeeksList.length > 0) {
-      badge.textContent = String(archivedWeeksList.length);
+    if (allEntries.length > 0) {
+      badge.textContent = String(allEntries.length);
       badge.classList.remove('hidden');
     } else {
       badge.textContent = '0';
@@ -313,23 +381,24 @@ function renderArchiveSection(preferredMonth = null) {
 
   if (!monthSelect || !tbody) return;
 
-  if (!archivedWeeksList || archivedWeeksList.length === 0) {
+  if (allEntries.length === 0) {
     monthSelect.innerHTML = '<option value="">No archived months</option>';
-    if (monthLabelEl) monthLabelEl.textContent = 'No archived weeks yet';
+    if (monthLabelEl) monthLabelEl.textContent = 'No archived weeks or paychecks yet';
     if (countEl) countEl.textContent = '0';
     if (hoursEl) hoursEl.textContent = '0.00';
     if (payEl) payEl.textContent = '$0.00';
-    tbody.innerHTML = '<tr><td colspan="5" class="p-6 text-center text-[#6c757d]">No archived weeks yet. Weeks older than the 8 most recent active weeks are automatically stored here.</td></tr>';
+    if (netEl) netEl.textContent = '$0.00';
+    tbody.innerHTML = '<tr><td colspan="5" class="p-6 text-center text-[#6c757d]">No archived weeks or paychecks yet. Tap <b>Sync</b> to load your current &amp; past weeks and Dayforce paychecks.</td></tr>';
     return;
   }
 
   // Extract unique YYYY-MM months in descending chronological order
   const monthsMap = new Map();
-  archivedWeeksList.forEach(w => {
-    const ym = (w.week_end_date || '').slice(0, 7);
+  allEntries.forEach(entry => {
+    const ym = entry.monthKey;
     if (!ym) return;
     if (!monthsMap.has(ym)) monthsMap.set(ym, []);
-    monthsMap.get(ym).push(w);
+    monthsMap.get(ym).push(entry);
   });
 
   const sortedMonths = Array.from(monthsMap.keys()).sort((a, b) => b.localeCompare(a));
@@ -342,7 +411,7 @@ function renderArchiveSection(preferredMonth = null) {
     const opt = document.createElement('option');
     opt.value = ym;
     const count = monthsMap.get(ym).length;
-    opt.textContent = `${formatArchiveMonthLabel(ym)} (${count} week${count === 1 ? '' : 's'})`;
+    opt.textContent = `${formatArchiveMonthLabel(ym)} (${count} ${count === 1 ? 'entry' : 'entries'})`;
     monthSelect.appendChild(opt);
   });
 
@@ -356,46 +425,209 @@ function renderArchivedWeeksForMonth(yyyyMm) {
   const countEl = document.getElementById('archiveMonthWeeksCount');
   const hoursEl = document.getElementById('archiveMonthHours');
   const payEl = document.getElementById('archiveMonthGrossPay');
+  const netEl = document.getElementById('archiveMonthNetPay');
   if (!tbody) return;
 
-  const weeksInMonth = archivedWeeksList.filter(w => (w.week_end_date || '').startsWith(yyyyMm));
-  if (weeksInMonth.length === 0) {
-    tbody.innerHTML = '<tr><td colspan="5" class="p-6 text-center text-[#6c757d]">No archived weeks for this month.</td></tr>';
+  const entriesInMonth = buildUnifiedArchiveEntries().filter(e => e.monthKey === yyyyMm);
+  if (entriesInMonth.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="5" class="p-6 text-center text-[#6c757d]">No archived records for this month.</td></tr>';
     return;
   }
 
-  const totalHours = weeksInMonth.reduce((sum, w) => sum + Number(w.total_hours || 0), 0);
-  const totalPay = weeksInMonth.reduce((sum, w) => sum + Number(w.gross_pay || 0), 0);
+  const totalHours = entriesInMonth.reduce((sum, e) => {
+    const hrs = e.week ? Number(e.week.total_hours || 0) : Number((e.paycheck && e.paycheck.total_hours) || 0);
+    return sum + hrs;
+  }, 0);
+  const totalGross = entriesInMonth.reduce((sum, e) => {
+    const g = (e.paycheck && Number(e.paycheck.gross_pay) > 0)
+      ? Number(e.paycheck.gross_pay)
+      : Number((e.week && e.week.gross_pay) || 0);
+    return sum + g;
+  }, 0);
+  const totalNet = entriesInMonth.reduce((sum, e) => sum + Number((e.paycheck && e.paycheck.net_pay) || 0), 0);
 
   if (monthLabelEl) monthLabelEl.textContent = `${formatArchiveMonthLabel(yyyyMm)} Archive`;
-  if (countEl) countEl.textContent = String(weeksInMonth.length);
+  if (countEl) countEl.textContent = String(entriesInMonth.length);
   if (hoursEl) hoursEl.textContent = formatDecimal(totalHours);
-  if (payEl) payEl.textContent = formatCurrency(totalPay);
+  if (payEl) payEl.textContent = formatCurrency(totalGross);
+  if (netEl) netEl.textContent = formatCurrency(totalNet);
 
   tbody.innerHTML = '';
-  weeksInMonth.forEach(w => {
+  entriesInMonth.forEach(entry => {
+    const w = entry.week;
+    const p = entry.paycheck;
     const tr = document.createElement('tr');
     tr.className = 'hover:bg-[#f8f9fa] transition-colors';
+
+    const primaryDate = w
+      ? `Week ${escapePaycheckHtml(w.week_end_date)}`
+      : `Pay ${escapePaycheckHtml(formatPaycheckDate(p.pay_date))}`;
+    const subDate = (w && p)
+      ? `<div class="text-[10px] text-[#6c757d] font-normal">Paid ${escapePaycheckHtml(formatPaycheckDate(p.pay_date))}</div>`
+      : (p && p.pay_period ? `<div class="text-[10px] text-[#6c757d] font-normal">${escapePaycheckHtml(p.pay_period)}</div>` : '');
+
+    let statusBadge = `<span class="px-2 py-0.5 rounded bg-[#e9ecef] text-[#495057] text-[10px] font-semibold">${escapePaycheckHtml((w && w.status) || (p && p.check_type) || 'Archived')}</span>`;
+    if (p && p.reconcile_status === 'matched') {
+      statusBadge += ` <span class="px-1.5 py-0.5 rounded bg-[#d1e7dd] text-[#0f5132] text-[10px] font-bold">Matched</span>`;
+    } else if (p && p.reconcile_status === 'discrepancy') {
+      const sign = (p.gross_diff || 0) >= 0 ? '+' : '';
+      statusBadge += ` <span class="px-1.5 py-0.5 rounded bg-[#f8d7da] text-[#842029] text-[10px] font-bold">Diff ${sign}${formatCurrency(p.gross_diff)}</span>`;
+    }
+
+    const hrsVal = w ? Number(w.total_hours || 0) : Number((p && p.total_hours) || 0);
+    const hrsDisplay = hrsVal > 0 ? `${formatDecimal(hrsVal)}h` : '<span class="text-[#adb5bd]">—</span>';
+
+    const grossVal = (p && Number(p.gross_pay) > 0) ? Number(p.gross_pay) : Number((w && w.gross_pay) || 0);
+    const netVal = p ? Number(p.net_pay || 0) : 0;
+    let payHtml = '';
+    if (grossVal > 0 && netVal > 0) {
+      payHtml = `<div class="font-mono font-bold text-[#0f766e]">${formatCurrency(netVal)} <span class="text-[10px] font-normal text-[#6c757d]">net</span></div>
+                 <div class="font-mono text-[10px] text-[#495057]">${formatCurrency(grossVal)} gross</div>`;
+    } else if (netVal > 0) {
+      payHtml = `<div class="font-mono font-bold text-[#0f766e]">${formatCurrency(netVal)} <span class="text-[10px] font-normal text-[#6c757d]">net</span></div>`;
+    } else {
+      payHtml = `<div class="font-mono font-bold text-[#198754]">${formatCurrency(grossVal)}</div>`;
+    }
+
+    const viewWeekBtnHtml = w
+      ? `<button type="button" class="view-archived-week-btn px-2 py-1 rounded bg-[#1e293b] hover:bg-[#0f172a] text-white text-[10px] sm:text-[11px] font-bold cursor-pointer transition-colors whitespace-nowrap">
+           <i class="fa-regular fa-eye mr-1"></i>View Week
+         </button>`
+      : `<span title="Timecard punch details are not available for weeks prior to app sync"
+           class="px-2 py-1 rounded bg-[#f1f3f5] text-[#adb5bd] border border-[#e9ecef] text-[10px] sm:text-[11px] font-semibold whitespace-nowrap inline-block">
+           Unavailable
+         </span>`;
+
+    const viewPaycheckBtnHtml = p
+      ? `<button type="button" class="view-archived-paycheck-btn px-2 py-1 rounded bg-[#0f766e] hover:bg-[#115e59] text-white text-[10px] sm:text-[11px] font-bold cursor-pointer transition-colors whitespace-nowrap">
+           <i class="fa-solid fa-money-check-dollar mr-1"></i>View Paycheck
+         </button>`
+      : '';
+
     tr.innerHTML = `
-      <td class="font-bold text-[#1e293b]">${w.week_end_date}</td>
-      <td><span class="px-2 py-0.5 rounded bg-[#e9ecef] text-[#495057] text-[11px] font-semibold">${w.status || 'Archived'}</span></td>
-      <td class="text-right font-mono font-semibold text-[#212529]">${formatDecimal(w.total_hours || 0)}h</td>
-      <td class="text-right font-mono font-bold text-[#198754]">${formatCurrency(w.gross_pay || 0)}</td>
+      <td class="font-bold text-[#1e293b]">${primaryDate}${subDate}</td>
+      <td class="hidden sm:table-cell">${statusBadge}</td>
+      <td class="text-right hidden sm:table-cell font-mono font-semibold text-[#212529]">${hrsDisplay}</td>
+      <td class="text-right">${payHtml}</td>
       <td class="text-right">
-        <button type="button" data-archive-week="${w.week_end_date}"
-          class="view-archived-week-btn px-2.5 py-1 rounded bg-[#1e293b] hover:bg-[#0f172a] text-white text-[11px] font-bold cursor-pointer transition-colors">
-          <i class="fa-regular fa-eye mr-1"></i>View Week
-        </button>
+        <div class="inline-flex flex-wrap items-center justify-end gap-1.5">
+          ${viewWeekBtnHtml}
+          ${viewPaycheckBtnHtml}
+        </div>
       </td>
     `;
-    const btn = tr.querySelector('.view-archived-week-btn');
-    if (btn) {
-      btn.addEventListener('click', () => {
+
+    const wkBtn = tr.querySelector('.view-archived-week-btn');
+    if (wkBtn && w) {
+      wkBtn.addEventListener('click', () => {
         openArchivedWeekInViewer(w.week_end_date, w.status || 'Archived');
+      });
+    }
+    const pcBtn = tr.querySelector('.view-archived-paycheck-btn');
+    if (pcBtn && p) {
+      pcBtn.addEventListener('click', () => {
+        openPaycheckModal(p, w);
       });
     }
     tbody.appendChild(tr);
   });
+}
+
+function openPaycheckModal(p, linkedWeek = null) {
+  const modal = document.getElementById('paycheckModal');
+  const titleEl = document.getElementById('paycheckModalTitle');
+  const bodyEl = document.getElementById('paycheckModalBody');
+  if (!modal || !bodyEl || !p) return;
+
+  if (titleEl) {
+    titleEl.textContent = `Paycheck • ${formatPaycheckDate(p.pay_date)} (${p.check_type || 'Normal'})`;
+  }
+
+  const hasDetail = (Number(p.gross_pay) || 0) > 0.005;
+  const det = (p.details && typeof p.details === 'object') ? p.details : {};
+  const lines = Array.isArray(det.earning_lines) ? det.earning_lines : [];
+
+  const linesHtml = lines.length > 0
+    ? `<div class="pt-2.5 border-t border-[#dee2e6]">
+         <div class="text-[11px] font-bold text-[#1e293b] mb-1.5">Earning Details</div>
+         <div class="space-y-1 text-[11px]">
+           ${lines.map(l => `<div class="flex justify-between items-center bg-[#f8f9fa] px-2.5 py-1.5 rounded border border-[#e9ecef]">
+             <span class="font-medium text-[#495057]">${escapePaycheckHtml(l.description)} <span class="text-[#6c757d]">(${formatDecimal(l.hours)}h @ ${formatCurrency(l.rate)})</span></span>
+             <span class="font-mono font-bold text-[#1e293b]">${formatCurrency(l.amount)}</span>
+           </div>`).join('')}
+         </div>
+       </div>`
+    : '';
+
+  const reconcileHtml = p.matched_week_end
+    ? `<div class="pt-2.5 border-t border-[#dee2e6] bg-[#f8f9fa] rounded p-2.5 border flex flex-wrap items-center justify-between gap-2 text-[11px]">
+         <div>
+           <div class="font-bold text-[#1e293b]">Timecard vs. Paycheck (${escapePaycheckHtml(p.matched_week_end)})</div>
+           <div class="text-[#495057] mt-0.5">
+             Timecard Gross: <b>${formatCurrency(p.timecard_gross)}</b> (${formatDecimal(p.timecard_hours)}h)
+             ${p.gross_diff !== null && p.gross_diff !== undefined ? ` • <b class="${Math.abs(p.gross_diff) <= 1 ? 'text-[#198754]' : 'text-[#dc3545]'}">Diff: ${p.gross_diff >= 0 ? '+' : ''}${formatCurrency(p.gross_diff)}</b>` : ''}
+           </div>
+         </div>
+         ${linkedWeek ? `<button type="button" id="modalJumpWeekBtn" class="px-2.5 py-1 rounded bg-[#1e293b] hover:bg-[#0f172a] text-white text-[11px] font-bold cursor-pointer">View Week →</button>` : ''}
+       </div>`
+    : '';
+
+  bodyEl.innerHTML = `
+    <div class="bg-[#f8f9fa] rounded-lg p-3 border border-[#e9ecef] grid grid-cols-2 gap-2 text-[11px]">
+      <div><span class="text-[#6c757d] block text-[10px]">Pay Date</span><b class="text-[#1e293b]">${escapePaycheckHtml(formatPaycheckDate(p.pay_date))}</b></div>
+      <div><span class="text-[#6c757d] block text-[10px]">Check Type</span><b class="text-[#1e293b]">${escapePaycheckHtml(p.check_type || 'Normal')}</b></div>
+      <div><span class="text-[#6c757d] block text-[10px]">Pay Period</span><b class="text-[#1e293b]">${escapePaycheckHtml(p.pay_period || '—')}</b></div>
+      <div><span class="text-[#6c757d] block text-[10px]">Statement ID</span><b class="font-mono text-[#1e293b]">${escapePaycheckHtml(p.statement_id || '—')}</b></div>
+    </div>
+
+    ${hasDetail ? `
+      <div class="grid grid-cols-2 sm:grid-cols-3 gap-2 text-[11px]">
+        <div class="bg-white border border-[#dee2e6] rounded p-2.5">
+          <div class="text-[10px] text-[#6c757d]">Earnings (Gross)</div>
+          <div class="font-mono font-bold text-sm text-[#1e293b]">${formatCurrency(p.gross_pay)}</div>
+        </div>
+        <div class="bg-white border border-[#dee2e6] rounded p-2.5">
+          <div class="text-[10px] text-[#6c757d]">Pre-Tax Deductions</div>
+          <div class="font-mono font-bold text-sm text-[#b45309]">-${formatCurrency(p.pre_tax_deductions)}</div>
+        </div>
+        <div class="bg-white border border-[#dee2e6] rounded p-2.5">
+          <div class="text-[10px] text-[#6c757d]">Taxes</div>
+          <div class="font-mono font-bold text-sm text-[#dc3545]">-${formatCurrency(p.taxes)}</div>
+        </div>
+        <div class="bg-white border border-[#dee2e6] rounded p-2.5">
+          <div class="text-[10px] text-[#6c757d]">Post-Tax Deductions</div>
+          <div class="font-mono font-bold text-sm text-[#dc3545]">-${formatCurrency(p.deductions)}</div>
+        </div>
+        <div class="bg-[#f0fdfa] border border-[#99f6e4] rounded p-2.5">
+          <div class="text-[10px] text-[#115e59] font-semibold">Net Pay</div>
+          <div class="font-mono font-bold text-sm text-[#0f766e]">${formatCurrency(p.net_pay)}</div>
+        </div>
+        <div class="bg-white border border-[#dee2e6] rounded p-2.5">
+          <div class="text-[10px] text-[#6c757d]">Hours / YTD Net</div>
+          <div class="font-mono font-bold text-sm text-[#1e293b]">${formatDecimal(p.total_hours)}h</div>
+          ${p.ytd_net ? `<div class="text-[10px] text-[#6c757d]">YTD: ${formatCurrency(p.ytd_net)}</div>` : ''}
+        </div>
+      </div>
+    ` : `
+      <div class="bg-[#f0fdfa] border border-[#99f6e4] rounded-lg p-3.5 text-center space-y-1">
+        <div class="text-[11px] font-semibold text-[#115e59] uppercase">Net Pay</div>
+        <div class="text-2xl font-mono font-bold text-[#0f766e]">${formatCurrency(p.net_pay)}</div>
+        <div class="text-[11px] text-[#495057] pt-1">Synced from Dayforce 12-month statement list. Detailed Gross/Tax/Deduction breakdowns are fetched automatically for recent paychecks.</div>
+      </div>
+    `}
+    ${linesHtml}
+    ${reconcileHtml}
+  `;
+
+  const jumpBtn = bodyEl.querySelector('#modalJumpWeekBtn');
+  if (jumpBtn && linkedWeek) {
+    jumpBtn.addEventListener('click', () => {
+      modal.classList.add('hidden');
+      openArchivedWeekInViewer(linkedWeek.week_end_date, linkedWeek.status || 'Archived');
+    });
+  }
+
+  modal.classList.remove('hidden');
 }
 
 async function openArchivedWeekInViewer(weekEndDate, statusLabel = 'Archived') {
@@ -424,7 +656,8 @@ async function loadWeeks(preferredWeek = null, suppressNotify = false) {
   try {
     const res = await fetch('/api/weeks');
     const data = await res.json();
-    archivedWeeksList = Array.isArray(data.archived_weeks) ? data.archived_weeks : [];
+    activeWeeksList = (Array.isArray(data.weeks) ? data.weeks : []).filter(w => w && isValidIsoYearDate(w.week_end_date));
+    archivedWeeksList = (Array.isArray(data.archived_weeks) ? data.archived_weeks : []).filter(w => w && isValidIsoYearDate(w.week_end_date));
     renderArchiveSection();
 
     const select = document.getElementById('weekSelect');
@@ -871,7 +1104,7 @@ function renderShiftsTable(shifts) {
       ? `<i class="fa-solid fa-chevron-${isExpanded ? 'up text-[#f59e0b]' : 'down text-[#6c757d]'} text-xs"></i>`
       : '';
 
-    const formattedDateStr = formatShiftDate(shift.date, shift.day_name);
+    const formattedDateStr = formatShiftDate(shift.date, shift.day_name, currentWeekData ? currentWeekData.week_end_date : null);
 
     // Desktop Punch Displays
     const startDisplay = shift.start_time_dec !== null && shift.start_time_dec !== undefined
@@ -1571,7 +1804,7 @@ async function checkSyncStatus() {
   }
 }
 
-// ---- Paychecks History & Reconciliation Tab ----
+// ---- Paychecks Helpers (Unified into Archive Tab) ----
 function escapePaycheckHtml(str) {
   return String(str === null || str === undefined ? '' : str)
     .replace(/&/g, '&amp;')
@@ -1584,7 +1817,7 @@ function escapePaycheckHtml(str) {
 function formatPaycheckDate(isoDate) {
   if (!isoDate) return '—';
   const m = String(isoDate).match(/^(\d{4})-(\d{2})-(\d{2})$/);
-  if (m) return `${m[2]}/${m[3]}/${m[1]}`;
+  if (m && parseInt(m[1], 10) >= 2000) return `${m[2]}/${m[3]}/${m[1]}`;
   return String(isoDate);
 }
 
@@ -1593,261 +1826,10 @@ async function loadPaychecks() {
     const res = await fetch('/api/paychecks');
     if (!res.ok) return;
     const data = await res.json();
-    allPaychecksList = Array.isArray(data.paychecks) ? data.paychecks : [];
-    renderPaychecksSection();
+    allPaychecksList = (Array.isArray(data.paychecks) ? data.paychecks : []).filter(p => p && isValidIsoYearDate(p.pay_date));
+    renderArchiveSection();
   } catch (err) {
     console.warn('Could not load paychecks:', err);
-  }
-}
-
-function renderPaychecksSection() {
-  const badge = document.getElementById('paychecksBadge');
-  const yearSelect = document.getElementById('paycheckYearSelect');
-  const tbody = document.getElementById('paychecksTableBody');
-  const latestNetEl = document.getElementById('paycheckLatestNet');
-  const latestDateEl = document.getElementById('paycheckLatestDate');
-  const totalNetEl = document.getElementById('paycheckTotalNet');
-  const yearLabelEl = document.getElementById('paycheckYearLabel');
-  const countEl = document.getElementById('paycheckTotalCount');
-  const discNoteEl = document.getElementById('paycheckDiscrepancyNote');
-
-  if (badge) {
-    if (allPaychecksList.length > 0) {
-      badge.textContent = String(allPaychecksList.length);
-      badge.classList.remove('hidden');
-    } else {
-      badge.textContent = '0';
-      badge.classList.add('hidden');
-    }
-  }
-  if (!tbody) return;
-
-  const years = Array.from(new Set(allPaychecksList.map(p => String(p.pay_date || '').slice(0, 4)).filter(y => y.length === 4))).sort((a, b) => b.localeCompare(a));
-  const prevYear = yearSelect ? yearSelect.value : 'ALL';
-  if (yearSelect) {
-    yearSelect.innerHTML = '<option value="ALL">All Years</option>' + years.map(y => `<option value="${escapePaycheckHtml(y)}">${escapePaycheckHtml(y)}</option>`).join('');
-    if (prevYear && (prevYear === 'ALL' || years.includes(prevYear))) {
-      yearSelect.value = prevYear;
-    }
-  }
-
-  const activeYear = yearSelect ? yearSelect.value : 'ALL';
-  const filtered = activeYear === 'ALL'
-    ? allPaychecksList
-    : allPaychecksList.filter(p => String(p.pay_date || '').startsWith(activeYear));
-
-  if (latestNetEl) latestNetEl.textContent = filtered.length > 0 ? formatCurrency(filtered[0].net_pay) : '$0.00';
-  if (latestDateEl) latestDateEl.textContent = filtered.length > 0 ? formatPaycheckDate(filtered[0].pay_date) : '—';
-  if (totalNetEl) {
-    const sumNet = filtered.reduce((acc, p) => acc + (Number(p.net_pay) || 0), 0);
-    totalNetEl.textContent = formatCurrency(sumNet);
-  }
-  if (yearLabelEl) yearLabelEl.textContent = activeYear === 'ALL' ? 'All synced' : `Year ${activeYear}`;
-  if (countEl) countEl.textContent = String(filtered.length);
-
-  const discrepancies = filtered.filter(p => p.reconcile_status === 'discrepancy').length;
-  if (discNoteEl) {
-    if (discrepancies > 0) {
-      discNoteEl.innerHTML = `<span class="text-[#dc3545] font-bold">${discrepancies} discrepancy flag${discrepancies > 1 ? 's' : ''}</span>`;
-    } else {
-      discNoteEl.textContent = 'Tap a row for breakdown';
-    }
-  }
-
-  if (filtered.length === 0) {
-    tbody.innerHTML = '<tr><td colspan="7" class="p-6 text-center text-[#6c757d]">No paychecks synced yet. Tap <b>Sync Paychecks</b> to fetch your statements from Dayforce.</td></tr>';
-    return;
-  }
-
-  const rowsHtml = [];
-  filtered.forEach(p => {
-    const sid = String(p.statement_id || '');
-    const isExpanded = expandedPaycheckIds.has(sid);
-    const hasDetail = (Number(p.gross_pay) || 0) > 0.005;
-    const totalTaxesDed = (Number(p.pre_tax_deductions) || 0) + (Number(p.taxes) || 0) + (Number(p.deductions) || 0);
-
-    let matchHtml = '<span class="text-[10px] px-2 py-0.5 rounded bg-[#f1f3f5] text-[#6c757d]">Unmatched</span>';
-    if (p.reconcile_status === 'matched') {
-      matchHtml = '<span class="text-[10px] px-2 py-0.5 rounded bg-[#d1e7dd] text-[#0f5132] font-bold">Matched</span>';
-    } else if (p.reconcile_status === 'discrepancy') {
-      const sign = (p.gross_diff || 0) >= 0 ? '+' : '';
-      matchHtml = `<span class="text-[10px] px-2 py-0.5 rounded bg-[#f8d7da] text-[#842029] font-bold">Diff ${sign}${formatCurrency(p.gross_diff)}</span>`;
-    } else if (p.reconcile_status === 'summary_only') {
-      matchHtml = '<span class="text-[10px] px-2 py-0.5 rounded bg-[#fff3cd] text-[#664d03] font-semibold">Week Linked</span>';
-    }
-
-    rowsHtml.push(`
-      <tr class="paycheck-row hover:bg-[#f8f9fa] cursor-pointer transition-colors" data-stmt-id="${escapePaycheckHtml(sid)}">
-        <td class="text-center text-[#6c757d]"><i class="fa-solid ${isExpanded ? 'fa-chevron-down' : 'fa-chevron-right'} text-[10px]"></i></td>
-        <td class="font-semibold text-[#1e293b]">
-          <div>${escapePaycheckHtml(formatPaycheckDate(p.pay_date))}</div>
-          <div class="text-[10px] text-[#6c757d] sm:hidden">${escapePaycheckHtml(p.check_type || 'Normal')}</div>
-        </td>
-        <td class="hidden sm:table-cell text-[#495057]">${escapePaycheckHtml(p.check_type || 'Normal')}</td>
-        <td class="text-right hidden sm:table-cell font-mono">${hasDetail ? formatCurrency(p.gross_pay) : '—'}</td>
-        <td class="text-right hidden md:table-cell font-mono text-[#dc3545]">${hasDetail ? '-' + formatCurrency(totalTaxesDed) : '—'}</td>
-        <td class="text-right font-mono font-bold text-[#0f766e]">${formatCurrency(p.net_pay)}</td>
-        <td class="text-right">${matchHtml}</td>
-      </tr>
-    `);
-
-    if (isExpanded) {
-      const det = (p.details && typeof p.details === 'object') ? p.details : {};
-      const lines = Array.isArray(det.earning_lines) ? det.earning_lines : [];
-      const linesHtml = lines.length > 0
-        ? `<div class="mt-2.5 pt-2.5 border-t border-[#dee2e6]">
-             <div class="text-[11px] font-bold text-[#1e293b] mb-1">Earning Details</div>
-             <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-[11px]">
-               ${lines.map(l => `<div class="flex justify-between bg-white px-2 py-1 rounded border border-[#e9ecef]">
-                 <span class="font-medium text-[#495057]">${escapePaycheckHtml(l.description)} (${formatDecimal(l.hours)}h @ ${formatCurrency(l.rate)})</span>
-                 <span class="font-mono font-semibold text-[#1e293b]">${formatCurrency(l.amount)}</span>
-               </div>`).join('')}
-             </div>
-           </div>`
-        : '';
-
-      const reconcileBox = p.matched_week_end
-        ? `<div class="mt-2.5 pt-2.5 border-t border-[#dee2e6] flex flex-wrap items-center justify-between gap-2 text-[11px]">
-             <div>
-               <span class="font-bold text-[#1e293b]">Linked Timecard Week (${escapePaycheckHtml(p.matched_week_end)}):</span>
-               <span class="ml-1.5">Timecard Gross <b>${formatCurrency(p.timecard_gross)}</b> (${formatDecimal(p.timecard_hours)}h)</span>
-               ${p.gross_diff !== null && p.gross_diff !== undefined ? `<span class="ml-2 font-bold ${Math.abs(p.gross_diff) <= 1 ? 'text-[#198754]' : 'text-[#dc3545]'}">Diff: ${p.gross_diff >= 0 ? '+' : ''}${formatCurrency(p.gross_diff)}</span>` : ''}
-             </div>
-             <button type="button" class="jump-week-btn text-[11px] font-bold text-[#0d6efd] hover:underline cursor-pointer" data-week-end="${escapePaycheckHtml(p.matched_week_end)}">
-               Open Week →
-             </button>
-           </div>`
-        : '';
-
-      rowsHtml.push(`
-        <tr class="bg-[#f8f9fa]">
-          <td colspan="7" class="p-3 sm:p-4">
-            <div class="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#495057] mb-2">
-              <span><b>Statement ID:</b> <span class="font-mono">${escapePaycheckHtml(sid)}</span></span>
-              <span><b>Pay Period:</b> ${escapePaycheckHtml(p.pay_period || 'Summary only')}</span>
-              ${det.pay_frequency ? `<span><b>Frequency:</b> ${escapePaycheckHtml(det.pay_frequency)}</span>` : ''}
-            </div>
-            ${hasDetail ? `
-              <div class="grid grid-cols-2 sm:grid-cols-6 gap-2 text-[11px]">
-                <div class="bg-white border border-[#e9ecef] rounded p-2">
-                  <div class="text-[10px] text-[#6c757d]">Gross Pay</div>
-                  <div class="font-mono font-bold text-[#1e293b]">${formatCurrency(p.gross_pay)}</div>
-                </div>
-                <div class="bg-white border border-[#e9ecef] rounded p-2">
-                  <div class="text-[10px] text-[#6c757d]">Pre-Tax Ded.</div>
-                  <div class="font-mono font-bold text-[#b45309]">-${formatCurrency(p.pre_tax_deductions)}</div>
-                </div>
-                <div class="bg-white border border-[#e9ecef] rounded p-2">
-                  <div class="text-[10px] text-[#6c757d]">Taxes</div>
-                  <div class="font-mono font-bold text-[#dc3545]">-${formatCurrency(p.taxes)}</div>
-                </div>
-                <div class="bg-white border border-[#e9ecef] rounded p-2">
-                  <div class="text-[10px] text-[#6c757d]">Post-Tax Ded.</div>
-                  <div class="font-mono font-bold text-[#dc3545]">-${formatCurrency(p.deductions)}</div>
-                </div>
-                <div class="bg-white border border-[#e9ecef] rounded p-2">
-                  <div class="text-[10px] text-[#6c757d]">Net Pay</div>
-                  <div class="font-mono font-bold text-[#0f766e]">${formatCurrency(p.net_pay)}</div>
-                </div>
-                <div class="bg-white border border-[#e9ecef] rounded p-2">
-                  <div class="text-[10px] text-[#6c757d]">Hours / YTD Net</div>
-                  <div class="font-mono font-bold text-[#1e293b]">${formatDecimal(p.total_hours)}h</div>
-                  ${p.ytd_net ? `<div class="text-[10px] text-[#6c757d]">YTD: ${formatCurrency(p.ytd_net)}</div>` : ''}
-                </div>
-              </div>
-            ` : `<div class="text-[11px] text-[#6c757d]">Summary record synced from 12-month statement list (Net Pay: <b>${formatCurrency(p.net_pay)}</b>). Detailed Gross/Tax/Deduction breakdown is automatically fetched for the 6 most recent paychecks.</div>`}
-            ${linesHtml}
-            ${reconcileBox}
-          </td>
-        </tr>
-      `);
-    }
-  });
-
-  tbody.innerHTML = rowsHtml.join('');
-
-  tbody.querySelectorAll('tr.paycheck-row').forEach(tr => {
-    tr.addEventListener('click', () => {
-      const id = tr.getAttribute('data-stmt-id');
-      if (!id) return;
-      if (expandedPaycheckIds.has(id)) expandedPaycheckIds.delete(id);
-      else expandedPaycheckIds.add(id);
-      renderPaychecksSection();
-    });
-  });
-
-  tbody.querySelectorAll('.jump-week-btn').forEach(btn => {
-    btn.addEventListener('click', async (e) => {
-      e.stopPropagation();
-      const wed = btn.getAttribute('data-week-end');
-      if (!wed) return;
-      const tcTab = document.getElementById('tabTimeCard');
-      if (tcTab) tcTab.click();
-      await loadWeekDetails(wed);
-    });
-  });
-}
-
-async function triggerPaycheckSync() {
-  if (!isUserLoggedIn) {
-    alert('Please log in first before syncing paychecks from Dayforce.');
-    return;
-  }
-  const btn = document.getElementById('syncPaychecksBtn');
-  const icon = document.getElementById('syncPaychecksIcon');
-  const banner = document.getElementById('statusBanner');
-  const stageTitle = document.getElementById('syncStageTitle');
-  const percentBadge = document.getElementById('syncPercentBadge');
-  const progressBar = document.getElementById('syncProgressBar');
-  const statusMsg = document.getElementById('statusMessage');
-  const syncDetails = document.getElementById('syncDetails');
-  const syncPing = document.getElementById('syncPing');
-  const pcStatus = document.getElementById('paycheckSyncStatus');
-  const pcStatusIcon = document.getElementById('paycheckSyncStatusIcon');
-  const pcStatusText = document.getElementById('paycheckSyncStatusText');
-  const pcStatusPct = document.getElementById('paycheckSyncPercent');
-
-  isSilentSync = false;
-  syncPollStartedAt = Date.now();
-  if (btn) btn.disabled = true;
-  if (icon) icon.classList.add('fa-spin');
-  if (banner) banner.classList.remove('hidden');
-  if (syncPing) syncPing.classList.remove('hidden');
-  if (stageTitle) stageTitle.textContent = 'Syncing Dayforce Paychecks...';
-  if (percentBadge) percentBadge.textContent = '10%';
-  if (progressBar) progressBar.style.width = '10%';
-  if (statusMsg) statusMsg.textContent = 'Connecting to Dayforce Earnings portal...';
-  if (syncDetails) syncDetails.textContent = 'Fetching statements & breakdowns';
-
-  if (pcStatus) {
-    pcStatus.classList.remove('hidden');
-    if (pcStatusIcon) pcStatusIcon.className = 'fa-solid fa-circle-notch fa-spin text-[#0f766e]';
-    if (pcStatusText) pcStatusText.textContent = 'Connecting to Dayforce Earnings portal...';
-    if (pcStatusPct) pcStatusPct.textContent = '10%';
-  }
-
-  try {
-    const res = await fetch('/api/paychecks/sync', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ headless: true, max_details: 6 })
-    });
-    if (!res.ok) {
-      const errData = await res.json().catch(() => ({}));
-      throw new Error(errData.message || `HTTP ${res.status}`);
-    }
-    if (pollStatusInterval) clearInterval(pollStatusInterval);
-    pollStatusInterval = setInterval(checkSyncStatus, 800);
-  } catch (err) {
-    if (btn) btn.disabled = false;
-    if (icon) icon.classList.remove('fa-spin');
-    if (stageTitle) stageTitle.textContent = 'Paycheck Sync Unavailable';
-    if (statusMsg) statusMsg.textContent = err.message;
-    if (pcStatus) {
-      if (pcStatusIcon) pcStatusIcon.className = 'fa-solid fa-triangle-exclamation text-[#dc3545]';
-      if (pcStatusText) pcStatusText.textContent = err.message;
-      if (pcStatusPct) pcStatusPct.textContent = '';
-    }
   }
 }
 
@@ -1857,8 +1839,7 @@ function setupTabs() {
     { btnId: 'tabTimeCard', viewId: 'viewTimeCard' },
     { btnId: 'tabTimeOff', viewId: 'viewTimeOff' },
     { btnId: 'tabAudit', viewId: 'viewAudit' },
-    { btnId: 'tabArchive', viewId: 'viewArchive' },
-    { btnId: 'tabPaychecks', viewId: 'viewPaychecks' }
+    { btnId: 'tabArchive', viewId: 'viewArchive' }
   ];
 
   tabs.forEach(tab => {
@@ -1870,12 +1851,11 @@ function setupTabs() {
         const otherBtn = document.getElementById(t.btnId);
         const otherView = document.getElementById(t.viewId);
         if (!otherBtn || !otherView) return;
-        const mobileSpan = t.btnId === 'tabPaychecks' ? ' col-span-2 sm:col-span-1' : '';
         if (t.btnId === tab.btnId) {
-          otherBtn.className = 'tab-btn' + mobileSpan + ' px-3 sm:px-4 py-2 text-xs font-bold rounded border sm:border-0 sm:rounded-t sm:border-b-2 border-[#1e293b] text-[#1e293b] bg-white flex items-center justify-center sm:justify-start gap-1.5 shadow-sm';
+          otherBtn.className = 'tab-btn px-3 sm:px-4 py-2 text-xs font-bold rounded border sm:border-0 sm:rounded-t sm:border-b-2 border-[#1e293b] text-[#1e293b] bg-white flex items-center justify-center sm:justify-start gap-1.5 shadow-sm';
           otherView.classList.remove('hidden');
         } else {
-          otherBtn.className = 'tab-btn' + mobileSpan + ' px-3 sm:px-4 py-2 text-xs font-semibold rounded border sm:border-0 border-[#dee2e6] sm:rounded-t text-[#6c757d] hover:text-[#212529] bg-white/60 sm:bg-transparent hover:bg-white flex items-center justify-center sm:justify-start gap-1.5';
+          otherBtn.className = 'tab-btn px-3 sm:px-4 py-2 text-xs font-semibold rounded border sm:border-0 border-[#dee2e6] sm:rounded-t text-[#6c757d] hover:text-[#212529] bg-white/60 sm:bg-transparent hover:bg-white flex items-center justify-center sm:justify-start gap-1.5';
           otherView.classList.add('hidden');
         }
       });
@@ -1896,13 +1876,13 @@ document.addEventListener('DOMContentLoaded', async () => {
     loadPaychecks()
   ]).catch(err => console.error('Initial load error:', err));
 
-  const paycheckYearSelect = document.getElementById('paycheckYearSelect');
-  if (paycheckYearSelect) {
-    paycheckYearSelect.addEventListener('change', () => renderPaychecksSection());
-  }
-  const syncPaychecksBtn = document.getElementById('syncPaychecksBtn');
-  if (syncPaychecksBtn) {
-    syncPaychecksBtn.addEventListener('click', () => triggerPaycheckSync());
+  const closePaycheckModalBtn = document.getElementById('closePaycheckModalBtn');
+  const paycheckModal = document.getElementById('paycheckModal');
+  if (closePaycheckModalBtn && paycheckModal) {
+    closePaycheckModalBtn.addEventListener('click', () => paycheckModal.classList.add('hidden'));
+    paycheckModal.addEventListener('click', (e) => {
+      if (e.target === paycheckModal) paycheckModal.classList.add('hidden');
+    });
   }
 
   const batteryBanner = document.getElementById('batteryOptNotice');
@@ -1976,10 +1956,10 @@ document.addEventListener('DOMContentLoaded', async () => {
     loadWeekDetails(e.target.value);
   });
 
-  // "Sync" button syncs ONLY the current pending week (initial Login already syncs all 8+ weeks)
+  // "Sync" button syncs current + past weeks, Time Off bank, and Dayforce paychecks
   document.getElementById('syncBtn').addEventListener('click', () => {
     requestBrowserNotificationPermission();
-    triggerSync(true, 1, false);
+    triggerSync(true, 0, true);
   });
 
   const loginFallbackBtn = document.getElementById('loginFallbackBtn');

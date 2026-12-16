@@ -1,12 +1,12 @@
 {
-  "version": "2.6.4",
-  "build": 2026121505,
+  "version": "2.7.0",
+  "build": 2026121506,
   "min_apk_version": 1,
-  "release_notes": "Fix Dayforce Earnings stuck at 30%: preserve hidden WebView layout dimensions for Dojo #dgrid_0 virtual grid and click #earnings-2-anchor / #wallet-earnings-widget-view-earnings-statement once Hub mounts",
+  "release_notes": "Unified Archive tab with View Week + View Paycheck modal, removed standalone Paychecks tab, full-year paycheck sync on Login & Sync button, and fixed 1969 past timecard date bug",
   "github_repo": "solotreason/TvC",
   "ota_bundle_url": "https://github.com/solotreason/TvC/releases/latest/download/ota_bundle.zip",
   "apk_url": "https://github.com/solotreason/TvC/releases/latest/download/Timecard-Tracker.apk",
-  "apk_build": 2026121505,
-  "ota_sha256": "00b459e9786450025e5ec4128d4f3ef930812c8e8549d0abb6a65e175a2a4e2e",
-  "apk_sha256": "83a3fc76bcdd497963bf7b8b7849558e934f10838e4f8ec6d01709526547d40d"
+  "apk_build": 2026121506,
+  "ota_sha256": "4a521fcfe3cab8ab309c39e352a217f653ffdada2499235f5dfca363f57ac456",
+  "apk_sha256": "5f3400cc7debd7366a8620967bea348ece7046fdc0504dc9d1530c6589695440"
 }

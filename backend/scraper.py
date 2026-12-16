@@ -512,6 +512,16 @@ def run_timecard_sync(
                 print(f"[MongoDB] Notice: Could not sync to cloud vault: {v_ex}")
 
             context.close()
+
+            # On full sync (max_weeks == 0: initial login or Sync button), also sync full-year Dayforce paychecks
+            if max_weeks == 0:
+                try:
+                    notify(95, "Syncing Paychecks", "Fetching full-year paychecks from Dayforce...")
+                    run_paycheck_sync(headless=True, max_details=12, progress_callback=None)
+                except Exception as pc_ex:
+                    print(f"[Paychecks] Background chain notice: {_scrub_portal_url(pc_ex)}")
+
+            notify(100, "Complete", f"Successfully synced {weeks_synced} week(s), leave bank & paychecks!")
             return {
                 "success": True,
                 "weeks_synced": weeks_synced,

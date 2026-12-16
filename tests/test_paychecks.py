@@ -180,6 +180,24 @@ class TestDayforcePaychecks(unittest.TestCase):
         self.assertEqual(body["summary"]["total_count"], 1)
         self.assertEqual(body["paychecks"][0]["statement_id"], "90001001")
 
+    def test_1969_epoch_zero_shift_date_repaired(self):
+        from backend.parser import resolve_valid_shift_date
+        # Repairs 1969-12-31 from cell text
+        self.assertEqual(
+            resolve_valid_shift_date("1969-12-31", "Mon 11/02/2026", "2026-11-07", "Mon"),
+            "2026-11-02",
+        )
+        # Repairs 1969-12-31 from week_end_date + day_name when cell text has no date
+        self.assertEqual(
+            resolve_valid_shift_date("1969-12-31", "Tue", "2026-11-07", "Tue"),
+            "2026-11-03",
+        )
+        # Keeps valid >= 2000 date untouched
+        self.assertEqual(
+            resolve_valid_shift_date("2026-11-04", "Wed 11/04/2026", "2026-11-07", "Wed"),
+            "2026-11-04",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -490,27 +490,29 @@ function renderArchivedWeeksForMonth(yyyyMm) {
     }
 
     const viewWeekBtnHtml = w
-      ? `<button type="button" class="view-archived-week-btn px-2 py-1 rounded bg-[#1e293b] hover:bg-[#0f172a] text-white text-[10px] sm:text-[11px] font-bold cursor-pointer transition-colors whitespace-nowrap">
-           <i class="fa-regular fa-eye mr-1"></i>View Week
+      ? `<button type="button" class="view-archived-week-btn w-full sm:w-auto sm:min-w-[102px] inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded bg-[#1e293b] hover:bg-[#0f172a] text-white text-[11px] font-bold cursor-pointer transition-colors whitespace-nowrap shadow-xs">
+           <i class="fa-regular fa-eye text-[10px]"></i><span>View Week</span>
          </button>`
       : `<span title="Timecard punch details are not available for weeks prior to app sync"
-           class="px-2 py-1 rounded bg-[#f1f3f5] text-[#adb5bd] border border-[#e9ecef] text-[10px] sm:text-[11px] font-semibold whitespace-nowrap inline-block">
+           class="w-full sm:w-auto sm:min-w-[102px] inline-flex items-center justify-center px-2.5 py-1.5 rounded bg-[#f1f3f5] text-[#adb5bd] border border-[#e9ecef] text-[11px] font-semibold whitespace-nowrap">
            Unavailable
          </span>`;
 
     const viewPaycheckBtnHtml = p
-      ? `<button type="button" class="view-archived-paycheck-btn px-2 py-1 rounded bg-[#0f766e] hover:bg-[#115e59] text-white text-[10px] sm:text-[11px] font-bold cursor-pointer transition-colors whitespace-nowrap">
-           <i class="fa-solid fa-money-check-dollar mr-1"></i>View Paycheck
+      ? `<button type="button" class="view-archived-paycheck-btn w-full sm:w-auto sm:min-w-[116px] inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded bg-[#0f766e] hover:bg-[#115e59] text-white text-[11px] font-bold cursor-pointer transition-colors whitespace-nowrap shadow-xs">
+           <i class="fa-solid fa-money-check-dollar text-[10px]"></i><span>View Paycheck</span>
          </button>`
-      : '';
+      : `<span class="hidden sm:inline-flex sm:min-w-[116px] items-center justify-center px-2.5 py-1.5 rounded bg-[#f8f9fa] text-[#ced4da] border border-[#f1f3f5] text-[11px] font-medium whitespace-nowrap">
+           No Paycheck
+         </span>`;
 
     tr.innerHTML = `
-      <td class="font-bold text-[#1e293b]">${primaryDate}${subDate}</td>
-      <td class="hidden sm:table-cell">${statusBadge}</td>
-      <td class="text-right hidden sm:table-cell font-mono font-semibold text-[#212529]">${hrsDisplay}</td>
-      <td class="text-right">${payHtml}</td>
-      <td class="text-right">
-        <div class="inline-flex flex-wrap items-center justify-end gap-1.5">
+      <td class="font-bold text-[#1e293b] align-middle whitespace-nowrap">${primaryDate}${subDate}</td>
+      <td class="hidden sm:table-cell align-middle">${statusBadge}</td>
+      <td class="text-right hidden sm:table-cell align-middle font-mono font-semibold text-[#212529] whitespace-nowrap">${hrsDisplay}</td>
+      <td class="text-right align-middle whitespace-nowrap">${payHtml}</td>
+      <td class="text-right align-middle w-[124px] sm:w-auto">
+        <div class="flex flex-col sm:flex-row items-stretch sm:items-center justify-end gap-1.5">
           ${viewWeekBtnHtml}
           ${viewPaycheckBtnHtml}
         </div>

@@ -1,12 +1,12 @@
 {
-  "version": "2.7.2",
-  "build": 2026121508,
+  "version": "2.7.3",
+  "build": 2026121509,
   "min_apk_version": 1,
-  "release_notes": "Fast incremental sync: skip already-synced finalized weeks and fetched paycheck breakdowns, and extract only target DOM subtrees (85% smaller payloads)",
+  "release_notes": "Clean aligned layout for View Week and View Paycheck buttons in Archive tab",
   "github_repo": "solotreason/TvC",
   "ota_bundle_url": "https://github.com/solotreason/TvC/releases/latest/download/ota_bundle.zip",
   "apk_url": "https://github.com/solotreason/TvC/releases/latest/download/Timecard-Tracker.apk",
   "apk_build": 2026121508,
-  "ota_sha256": "07c7eddab11179977023afaf8831aa15ae8aa4768e46d793d7d260c424e77ad7",
+  "ota_sha256": "9995e2fb62d483db6216220b63f3f520894f84aac704c1c785d01d948c170077",
   "apk_sha256": "446a4d2aae3bf131b0d4e11ba7bf1da098b1bd02bbc4ec07d5b9cf47a82509fc"
 }

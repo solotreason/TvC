@@ -69,8 +69,8 @@ public class MainActivity extends Activity {
     private static final String OTA_VERSION_FILENAME = "ota_version.json";
     private static final String PREFS_NAME = "tvc_prefs";
     private static final String PREF_KEY_GITHUB_REPO = "github_repo";
-    private static final long APP_BASE_BUILD = 2026121504L;
-    private static final String APP_BASE_VERSION = "2.6.3";
+    private static final long APP_BASE_BUILD = 2026121505L;
+    private static final String APP_BASE_VERSION = "2.6.4";
 
     private static final int MAX_ZIP_ENTRIES = 256;
     private static final long MAX_ZIP_TOTAL_BYTES = 50L * 1024L * 1024L;
@@ -147,7 +147,23 @@ public class MainActivity extends Activity {
         if (loginOverlayContainer != null) {
             loginOverlayContainer.setVisibility(View.GONE);
         }
+        if (dashboardWebView != null) {
+            dashboardWebView.bringToFront();
+        }
         maskPortalPageVisuals(view);
+    }
+
+    /**
+     * Keeps scraperWebView 100% hidden behind dashboardWebView while preserving real
+     * layout dimensions (View.INVISIBLE) so virtualized SPA grids like Dayforce #dgrid_0 render rows.
+     */
+    private void hideOverlayKeepLayoutBehindDashboard() {
+        if (loginOverlayContainer != null) {
+            loginOverlayContainer.setVisibility(View.INVISIBLE);
+        }
+        if (dashboardWebView != null) {
+            dashboardWebView.bringToFront();
+        }
     }
 
     private void maskPortalPageVisuals(WebView view) {
@@ -161,10 +177,15 @@ public class MainActivity extends Activity {
         }
         if (loginOverlayContainer == null) return;
         String lower = url != null ? url.trim().toLowerCase() : "";
+        if (!isInteractiveLoginMode && lower.contains("dayforcehcm.com")) {
+            hideOverlayKeepLayoutBehindDashboard();
+            return;
+        }
         if (isTimecardOrTimeoffViewerUrl(lower) || lower.contains("mysignins.microsoft.com")) {
             loginOverlayContainer.setVisibility(View.GONE);
         } else if (isInteractiveLoginMode && (lower.startsWith("http://") || lower.startsWith("https://"))) {
             loginOverlayContainer.setVisibility(View.VISIBLE);
+            loginOverlayContainer.bringToFront();
         } else if (!isInteractiveLoginMode) {
             loginOverlayContainer.setVisibility(View.GONE);
         }
@@ -1439,8 +1460,10 @@ public class MainActivity extends Activity {
                 "  var rows = document.querySelectorAll('#dgrid_0 .dgrid-row');" +
                 "  if (rows && rows.length > 0) return 'GRID_READY|' + diag;" +
                 "  var splash = document.querySelector('#splashScreen');" +
-                "  var splashVis = !!(splash && window.getComputedStyle(splash).display !== 'none');" +
-                "  return 'ON_DAYFORCE|' + diag + (splashVis ? ' [splash]' : ' [no-grid]');" +
+                "  var splashVis = !!(splash && window.getComputedStyle(splash).display !== 'none' && window.getComputedStyle(splash).visibility !== 'hidden');" +
+                "  var hasNav = !!document.querySelector('#earnings-2-anchor, #wallet-earnings-widget-view-earnings-statement');" +
+                "  var hasGridBox = !!document.querySelector('#dgrid_0, .EmployeeEarning');" +
+                "  return 'ON_DAYFORCE|' + diag + (hasGridBox ? ' [earnings-loading]' : (hasNav ? ' [hub-ready]' : (splashVis ? ' [splash]' : ' [booting]')));" +
                 "}" +
                 "var kmsi = document.querySelector('#idSIButton9');" +
                 "var body = document.body ? (document.body.innerText || '').toLowerCase() : '';" +
@@ -1484,28 +1507,31 @@ public class MainActivity extends Activity {
                 sendProgressToDashboard(45, "Expanding Months", "Expanding all 12 months of pay statements...", false);
                 expandDayforceMonthsAndIngest(0, generation);
             } else if ("ON_DAYFORCE".equals(state)) {
-                if (!hashApplied) {
-                    sendProgressToDashboard(30, "Opening Earnings", "Navigating to Dayforce Earnings statements...", false);
-                    String setHashJs = "(function(h){" +
+                hideOverlayKeepLayoutBehindDashboard();
+                boolean isHubReady = lastDayforceDiag.contains("[hub-ready]");
+                boolean isEarningsLoading = lastDayforceDiag.contains("[earnings-loading]");
+                if (isEarningsLoading) {
+                    sendProgressToDashboard(38, "Loading Earnings Grid", "Waiting for pay statements table to load...", false);
+                } else if (isHubReady || (!hashApplied && attempt >= 3) || (attempt % 4 == 3)) {
+                    sendProgressToDashboard(32, "Opening Earnings", "Navigating to Dayforce Earnings statements...", false);
+                    String navToEarningsJs = "(function(h){" +
+                            "var directBtn = document.querySelector('#earnings-2-anchor, #wallet-earnings-widget-view-earnings-statement');" +
+                            "if (directBtn) { directBtn.click(); return 'CLICKED_DIRECT'; }" +
+                            "var els = Array.from(document.querySelectorAll('a, button, [role=\"button\"]'));" +
+                            "for (var i = 0; i < els.length; i++) {" +
+                            "  var t = (els[i].innerText || '').trim().toLowerCase();" +
+                            "  if (t === 'earnings' || t === 'view earnings statement') { els[i].click(); return 'CLICKED_TEXT'; }" +
+                            "}" +
                             "if (window.location.hash !== h) {" +
                             "  window.location.hash = h;" +
                             "  try { window.dispatchEvent(new HashChangeEvent('hashchange')); } catch(e) {}" +
-                            "}" +
-                            "})(" + quoteForJs(PortalHelper.DAYFORCE_EARNINGS_HASH) + ");";
-                    scraperWebView.evaluateJavascript(setHashJs, null);
-                } else if (attempt % 4 == 2) {
-                    // Fallback: click 'Earnings' or 'View earnings statement' button on Dayforce Hub
-                    String clickEarnJs = "(function(){" +
-                            "var els = Array.from(document.querySelectorAll('a, button, [role=\"button\"], span, div'));" +
-                            "for (var i = 0; i < els.length; i++) {" +
-                            "  var t = (els[i].innerText || '').trim().toLowerCase();" +
-                            "  if ((t === 'earnings' || t === 'view earnings statement') && els[i].offsetParent !== null) { els[i].click(); return 'CLICKED'; }" +
+                            "  return 'SET_HASH';" +
                             "}" +
                             "return 'NOOP';" +
-                            "})();";
-                    scraperWebView.evaluateJavascript(clickEarnJs, null);
+                            "})(" + quoteForJs(PortalHelper.DAYFORCE_EARNINGS_HASH) + ");";
+                    scraperWebView.evaluateJavascript(navToEarningsJs, null);
                 }
-                mainHandler.postDelayed(() -> pollForDayforceEarnings(attempt + 1, generation, true), 750);
+                mainHandler.postDelayed(() -> pollForDayforceEarnings(attempt + 1, generation, true), 800);
             } else if ("LAUNCHING_DF".equals(state)) {
                 sendProgressToDashboard(22, "Launching Dayforce", "Redirecting to Dayforce payroll portal...", false);
                 mainHandler.postDelayed(() -> pollForDayforceEarnings(attempt + 1, generation, false), 1000);
@@ -2001,12 +2027,12 @@ public class MainActivity extends Activity {
                     // Use Desktop Chrome UA so Dayforce serves its full Dojo #dgrid_0 + SlideOutPanel Summary UI
                     scraperWebView.getSettings().setUserAgentString(USER_AGENT_DESKTOP);
                 }
-                hidePortalOverlayImmediately(scraperWebView);
+                hideOverlayKeepLayoutBehindDashboard();
                 sendProgressToDashboard(12, "Connecting to Dayforce", "Opening Dayforce Earnings portal in background...", false);
                 scraperWebView.loadUrl("about:blank");
                 mainHandler.postDelayed(() -> {
                     if (!isSyncRunning || gen != syncGeneration) return;
-                    hidePortalOverlayImmediately(scraperWebView);
+                    hideOverlayKeepLayoutBehindDashboard();
                     scraperWebView.loadUrl(getPaycheckPortalUrl());
                     mainHandler.postDelayed(() -> pollForDayforceEarnings(0, gen, false), 900);
                 }, 120);

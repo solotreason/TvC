@@ -1,12 +1,12 @@
 {
-  "version": "2.6.3",
-  "build": 2026121504,
+  "version": "2.6.4",
+  "build": 2026121505,
   "min_apk_version": 1,
-  "release_notes": "Single-step updates: skip redundant Web OTA download/reload when a newer Native APK is available",
+  "release_notes": "Fix Dayforce Earnings stuck at 30%: preserve hidden WebView layout dimensions for Dojo #dgrid_0 virtual grid and click #earnings-2-anchor / #wallet-earnings-widget-view-earnings-statement once Hub mounts",
   "github_repo": "solotreason/TvC",
   "ota_bundle_url": "https://github.com/solotreason/TvC/releases/latest/download/ota_bundle.zip",
   "apk_url": "https://github.com/solotreason/TvC/releases/latest/download/Timecard-Tracker.apk",
-  "apk_build": 2026121504,
-  "ota_sha256": "208bb12bc6386b7ccad9e5a9811ce8faa3a981572846d34585bf998a2c9e9f8b",
-  "apk_sha256": "3d7d7ca984aac430ef5d8aa2e11ad5cf190193f5cc4dd37909d78bbf0c34b9b0"
+  "apk_build": 2026121505,
+  "ota_sha256": "00b459e9786450025e5ec4128d4f3ef930812c8e8549d0abb6a65e175a2a4e2e",
+  "apk_sha256": "83a3fc76bcdd497963bf7b8b7849558e934f10838e4f8ec6d01709526547d40d"
 }

@@ -660,6 +660,8 @@ def run_paycheck_sync(
                 try:
                     page.evaluate("""
                         () => {
+                            const direct = document.querySelector('#earnings-2-anchor, #wallet-earnings-widget-view-earnings-statement');
+                            if (direct) { direct.click(); return true; }
                             const els = Array.from(document.querySelectorAll('a, button, [role="button"]'));
                             for (const el of els) {
                                 const t = (el.innerText || '').trim().toLowerCase();

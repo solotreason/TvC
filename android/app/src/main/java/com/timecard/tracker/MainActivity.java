@@ -69,8 +69,8 @@ public class MainActivity extends Activity {
     private static final String OTA_VERSION_FILENAME = "ota_version.json";
     private static final String PREFS_NAME = "tvc_prefs";
     private static final String PREF_KEY_GITHUB_REPO = "github_repo";
-    private static final long APP_BASE_BUILD = 2026121502L;
-    private static final String APP_BASE_VERSION = "2.6.1";
+    private static final long APP_BASE_BUILD = 2026121503L;
+    private static final String APP_BASE_VERSION = "2.6.2";
 
     private static final int MAX_ZIP_ENTRIES = 256;
     private static final long MAX_ZIP_TOTAL_BYTES = 50L * 1024L * 1024L;
@@ -100,6 +100,9 @@ public class MainActivity extends Activity {
     private String pendingApkUrl = null;
     private String lastPostedNotifSignature = null;
     private long lastPostedNotifAtMs = 0L;
+    private String lastDayforceDiag = "";
+    private static final String USER_AGENT_DESKTOP =
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
 
     private static byte[] readFileFully(File file) throws IOException {
         try (FileInputStream fis = new FileInputStream(file);
@@ -1036,6 +1039,7 @@ public class MainActivity extends Activity {
             try {
                 if (scraperWebView != null && (loginOverlayContainer == null || loginOverlayContainer.getVisibility() != View.VISIBLE)) {
                     scraperWebView.stopLoading();
+                    PortalHelper.setupWebViewDefaults(scraperWebView);
                     scraperWebView.loadUrl("about:blank");
                     scraperWebView.onPause();
                 }
@@ -1406,9 +1410,12 @@ public class MainActivity extends Activity {
     private void pollForDayforceEarnings(final int attempt, final int generation, final boolean hashApplied) {
         if (!isSyncRunning || generation != syncGeneration) return;
         if (attempt > 55) {
+            String diagSuffix = (lastDayforceDiag != null && !lastDayforceDiag.isEmpty())
+                    ? " (" + lastDayforceDiag + ")"
+                    : "";
             sendFinishToDashboard(
                     false,
-                    "Timed out loading Dayforce Earnings. Please make sure you are signed in and try again.",
+                    "Timed out loading Dayforce Earnings" + diagSuffix + ". Please make sure you are signed in and try again.",
                     0,
                     !checkCookiesLoggedIn()
             );
@@ -1416,39 +1423,61 @@ public class MainActivity extends Activity {
         }
 
         String checkJs = "(function(){" +
+                "try { window.open = function(u){ if (u) window.location.href = u; return window; }; } catch(e) {}" +
                 "var href = (window.location.href || '').toLowerCase();" +
-                "var isDf = href.indexOf('dayforcehcm.com') !== -1 && href.indexOf('/mydayforce/') !== -1;" +
+                "var host = (window.location.hostname || '').toLowerCase();" +
+                "var path = (window.location.pathname || '').toLowerCase();" +
+                "var diag = host + path.slice(0, 48);" +
+                "var ot = document.querySelector('#onetrust-accept-btn-handler');" +
+                "if (ot && ot.offsetParent !== null) { try { ot.click(); } catch(e) {} }" +
+                "var rem = document.querySelector('#btnRemindLater, .remindLaterCloseButton');" +
+                "if (rem && rem.offsetParent !== null) { try { rem.click(); } catch(e) {} }" +
+                "var isDf = host.indexOf('dayforcehcm.com') !== -1 && href.indexOf('/mydayforce/') !== -1;" +
                 "if (isDf) {" +
                 "  var rows = document.querySelectorAll('#dgrid_0 .dgrid-row');" +
-                "  if (rows && rows.length > 0) return 'GRID_READY';" +
-                "  return 'ON_DAYFORCE';" +
+                "  if (rows && rows.length > 0) return 'GRID_READY|' + diag;" +
+                "  var splash = document.querySelector('#splashScreen');" +
+                "  var splashVis = !!(splash && window.getComputedStyle(splash).display !== 'none');" +
+                "  return 'ON_DAYFORCE|' + diag + (splashVis ? ' [splash]' : ' [no-grid]');" +
                 "}" +
                 "var kmsi = document.querySelector('#idSIButton9');" +
                 "var body = document.body ? (document.body.innerText || '').toLowerCase() : '';" +
                 "if (kmsi && (document.querySelector('#KmsiDescription') || body.indexOf('stay signed in?') !== -1) && kmsi.offsetParent !== null) {" +
-                "  kmsi.click(); return 'BYPASS_KMSI';" +
+                "  kmsi.click(); return 'BYPASS_KMSI|' + diag;" +
                 "}" +
-                "if (href.indexOf('view-paycheck-dayforce') !== -1) {" +
-                "  var dfLinks = Array.from(document.querySelectorAll('a[href]'));" +
+                "if (path.indexOf('view-paycheck-dayforce') !== -1) {" +
+                "  var dfLinks = Array.from(document.querySelectorAll('a[href], button, [role=\"button\"]'));" +
                 "  for (var i = 0; i < dfLinks.length; i++) {" +
-                "    var lh = (dfLinks[i].href || '').toLowerCase();" +
-                "    var lt = (dfLinks[i].innerText || '').trim().toLowerCase();" +
-                "    if (lh.indexOf('dayforcehcm.com') !== -1 || lh.indexOf('mydayforce') !== -1 || lt.indexOf('view paycheck') !== -1 || lt.indexOf('launch') !== -1 || lt.indexOf('go to dayforce') !== -1) {" +
-                "      dfLinks[i].removeAttribute('target');" +
-                "      window.location.href = dfLinks[i].href;" +
-                "      return 'LAUNCHING_DF';" +
+                "    var el = dfLinks[i];" +
+                "    var lh = (el.href || '').toLowerCase();" +
+                "    var lt = (el.innerText || '').trim().toLowerCase();" +
+                "    var isMatch = (lh.indexOf('dayforcehcm.com') !== -1 || lh.indexOf('mydayforce') !== -1 || lh.indexOf('saml') !== -1 || lh.indexOf('sso') !== -1 || lh.indexOf('payroll') !== -1);" +
+                "    var isTextMatch = (lt === 'view paycheck' || lt === 'dayforce' || lt.indexOf('go to dayforce') !== -1 || lt.indexOf('launch') !== -1 || lt.indexOf('access dayforce') !== -1 || lt.indexOf('open dayforce') !== -1 || lt.indexOf('view my paycheck') !== -1 || lt.indexOf('my pay') !== -1);" +
+                "    if ((isMatch || isTextMatch) && el.offsetParent !== null) {" +
+                "      if (el.tagName === 'A' && el.href && el.href.indexOf('javascript:') !== 0) {" +
+                "        el.removeAttribute('target');" +
+                "        window.location.href = el.href;" +
+                "      } else {" +
+                "        el.click();" +
+                "      }" +
+                "      return 'LAUNCHING_DF|' + diag;" +
                 "    }" +
                 "  }" +
                 "}" +
-                "if (href.indexOf('login.microsoftonline.com') !== -1 || href.indexOf('/welcome') !== -1 || document.querySelector('input[name=\"loginfmt\"], input[type=\"password\"]')) {" +
-                "  return 'LOGIN';" +
+                "if (href.indexOf('login.microsoftonline.com') !== -1 || path.indexOf('/welcome') !== -1 || document.querySelector('input[name=\"loginfmt\"], input[type=\"password\"]')) {" +
+                "  return 'LOGIN|' + diag;" +
                 "}" +
-                "return 'WAITING';" +
+                "return 'WAITING|' + diag;" +
                 "})();";
 
         scraperWebView.evaluateJavascript(checkJs, val -> {
             if (!isSyncRunning || generation != syncGeneration) return;
-            String state = val != null ? val.replace("\"", "") : "WAITING";
+            String raw = val != null ? val.replace("\"", "") : "WAITING|";
+            String[] parts = raw.split("\\|", 2);
+            String state = parts[0];
+            if (parts.length > 1 && !parts[1].isEmpty()) {
+                lastDayforceDiag = state + " @ " + parts[1];
+            }
             if ("GRID_READY".equals(state)) {
                 sendProgressToDashboard(45, "Expanding Months", "Expanding all 12 months of pay statements...", false);
                 expandDayforceMonthsAndIngest(0, generation);
@@ -1465,19 +1494,19 @@ public class MainActivity extends Activity {
                 } else if (attempt % 4 == 2) {
                     // Fallback: click 'Earnings' or 'View earnings statement' button on Dayforce Hub
                     String clickEarnJs = "(function(){" +
-                            "var els = Array.from(document.querySelectorAll('a, button, [role=\"button\"]'));" +
+                            "var els = Array.from(document.querySelectorAll('a, button, [role=\"button\"], span, div'));" +
                             "for (var i = 0; i < els.length; i++) {" +
                             "  var t = (els[i].innerText || '').trim().toLowerCase();" +
-                            "  if (t === 'earnings' || t === 'view earnings statement') { els[i].click(); return 'CLICKED'; }" +
+                            "  if ((t === 'earnings' || t === 'view earnings statement') && els[i].offsetParent !== null) { els[i].click(); return 'CLICKED'; }" +
                             "}" +
                             "return 'NOOP';" +
                             "})();";
                     scraperWebView.evaluateJavascript(clickEarnJs, null);
                 }
-                mainHandler.postDelayed(() -> pollForDayforceEarnings(attempt + 1, generation, true), 700);
+                mainHandler.postDelayed(() -> pollForDayforceEarnings(attempt + 1, generation, true), 750);
             } else if ("LAUNCHING_DF".equals(state)) {
                 sendProgressToDashboard(22, "Launching Dayforce", "Redirecting to Dayforce payroll portal...", false);
-                mainHandler.postDelayed(() -> pollForDayforceEarnings(attempt + 1, generation, false), 900);
+                mainHandler.postDelayed(() -> pollForDayforceEarnings(attempt + 1, generation, false), 1000);
             } else if ("LOGIN".equals(state)) {
                 if (attempt < 8) {
                     mainHandler.postDelayed(() -> pollForDayforceEarnings(attempt + 1, generation, hashApplied), 700);
@@ -1486,7 +1515,7 @@ public class MainActivity extends Activity {
                     sendFinishToDashboard(false, "Session expired. Please tap Log In first before syncing paychecks.", 0, true);
                 }
             } else {
-                mainHandler.postDelayed(() -> pollForDayforceEarnings(attempt + 1, generation, hashApplied), 650);
+                mainHandler.postDelayed(() -> pollForDayforceEarnings(attempt + 1, generation, hashApplied), 700);
             }
         });
     }
@@ -1961,11 +1990,14 @@ public class MainActivity extends Activity {
                 isInteractiveLoginMode = false;
                 weeksSyncedCount = 0;
                 wrapperLoadedPolls = 0;
+                lastDayforceDiag = "";
                 armSyncWatchdog(gen, 95_000L);
                 if (scraperWebView != null) {
                     scraperWebView.onResume();
                     scraperWebView.stopLoading();
                     scraperWebView.setAlpha(1f);
+                    // Use Desktop Chrome UA so Dayforce serves its full Dojo #dgrid_0 + SlideOutPanel Summary UI
+                    scraperWebView.getSettings().setUserAgentString(USER_AGENT_DESKTOP);
                 }
                 hidePortalOverlayImmediately(scraperWebView);
                 sendProgressToDashboard(12, "Connecting to Dayforce", "Opening Dayforce Earnings portal in background...", false);

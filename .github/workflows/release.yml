@@ -266,6 +266,7 @@ jobs:
           PY
 
           chmod +x android/gradlew
+          export TVC_KEYSTORE_FILE="$HOME/.android/debug.keystore"
           (cd android && ./gradlew assembleDebug --no-daemon --console=plain)
 
           BUILT_APK="android/app/build/outputs/apk/debug/app-debug.apk"
@@ -274,7 +275,16 @@ jobs:
             exit 1
           fi
 
-          keytool -printcert -jarfile "$BUILT_APK" >/dev/null
+          # Fail-closed check: verify the APK was actually signed with ANDROID_KEYSTORE_BASE64 (not an ephemeral keystore)
+          KS_CERT_SHA="$(keytool -list -v -keystore "$TVC_KEYSTORE_FILE" -storepass android -alias androiddebugkey | awk '/SHA256:/ {gsub(/:/,"",$2); print tolower($2); exit}')"
+          APKSIGNER="$ANDROID_HOME/build-tools/34.0.0/apksigner"
+          APK_CERT_SHA="$("$APKSIGNER" verify --print-certs "$BUILT_APK" | awk '/certificate SHA-256 digest:/ {print tolower($NF); exit}')"
+          echo "Expected keystore cert SHA-256: $KS_CERT_SHA"
+          echo "Compiled APK cert SHA-256:      $APK_CERT_SHA"
+          if [ -z "$KS_CERT_SHA" ] || [ "$KS_CERT_SHA" != "$APK_CERT_SHA" ]; then
+            echo "ERROR: APK signing certificate mismatch! Gradle did not sign with ANDROID_KEYSTORE_BASE64." >&2
+            exit 1
+          fi
           cp "$BUILT_APK" "$RUNNER_TEMP/out/Timecard-Tracker.apk"
 
           python3 - <<'PY'

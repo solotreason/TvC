@@ -9,8 +9,18 @@ android {
         applicationId "com.timecard.tracker"
         minSdk 26
         targetSdk 34
-        versionCode 2026121511
-        versionName "2.9.0"
+        versionCode 2026121512
+        versionName "2.9.1"
+    }
+
+    signingConfigs {
+        debug {
+            def ksPath = System.getenv("TVC_KEYSTORE_FILE") ?: "${System.getProperty('user.home')}/.android/debug.keystore"
+            storeFile file(ksPath)
+            storePassword "android"
+            keyAlias "androiddebugkey"
+            keyPassword "android"
+        }
     }
 
     buildTypes {
@@ -19,6 +29,7 @@ android {
         }
         debug {
             applicationIdSuffix ""
+            signingConfig signingConfigs.debug
         }
     }
 

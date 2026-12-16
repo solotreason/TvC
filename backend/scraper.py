@@ -594,6 +594,29 @@ def run_paycheck_sync(
                 if "dayforcehcm.com" in curr_url and "/mydayforce/" in curr_url:
                     reached_dayforce = True
                     break
+                # If portal entry page has a launch link to Dayforce, navigate directly (avoid target=_blank popup)
+                if "view-paycheck-dayforce" in curr_url:
+                    try:
+                        launched = page.evaluate("""
+                            () => {
+                                const links = Array.from(document.querySelectorAll('a[href]'));
+                                for (const a of links) {
+                                    const h = (a.href || '').toLowerCase();
+                                    const t = (a.innerText || '').trim().toLowerCase();
+                                    if (h.includes('dayforcehcm.com') || h.includes('mydayforce') || t.includes('view paycheck') || t.includes('launch') || t.includes('go to dayforce')) {
+                                        a.removeAttribute('target');
+                                        window.location.href = a.href;
+                                        return true;
+                                    }
+                                }
+                                return false;
+                            }
+                        """)
+                        if launched:
+                            time.sleep(1.5)
+                            continue
+                    except Exception:
+                        pass
                 # Auto-click Microsoft KMSI if prompted
                 try:
                     kmsi = page.locator("#idSIButton9")
@@ -626,19 +649,35 @@ def run_paycheck_sync(
 
             notify(30, "Opening Earnings", "Navigating to Dayforce Earnings statements...")
             page.evaluate(
-                "(h) => { if (window.location.hash !== h) window.location.hash = h; }",
+                "(h) => { if (window.location.hash !== h) { window.location.hash = h; try { window.dispatchEvent(new HashChangeEvent('hashchange')); } catch(e) {} } }",
                 DAYFORCE_EARNINGS_HASH,
             )
 
-            # Wait for #dgrid_0 statement rows to mount
+            # Wait for #dgrid_0 statement rows to mount (with Hub 'Earnings' button fallback)
             try:
-                page.wait_for_selector("#dgrid_0 .dgrid-row", timeout=25000)
+                page.wait_for_selector("#dgrid_0 .dgrid-row", timeout=8000)
             except Exception:
-                msg = "Earnings grid (#dgrid_0) did not load in time."
-                notify(0, "Failed", msg)
-                log_sync_complete(sync_id, "FAILED", msg, 0)
-                context.close()
-                return {"success": False, "error": msg}
+                try:
+                    page.evaluate("""
+                        () => {
+                            const els = Array.from(document.querySelectorAll('a, button, [role="button"]'));
+                            for (const el of els) {
+                                const t = (el.innerText || '').trim().toLowerCase();
+                                if (t === 'earnings' || t === 'view earnings statement') {
+                                    el.click();
+                                    return true;
+                                }
+                            }
+                            return false;
+                        }
+                    """)
+                    page.wait_for_selector("#dgrid_0 .dgrid-row", timeout=18000)
+                except Exception:
+                    msg = "Earnings grid (#dgrid_0) did not load in time."
+                    notify(0, "Failed", msg)
+                    log_sync_complete(sync_id, "FAILED", msg, 0)
+                    context.close()
+                    return {"success": False, "error": msg}
 
             time.sleep(0.8)
             notify(45, "Expanding Months", "Expanding all 12 months of pay statements...")
@@ -691,7 +730,21 @@ def run_paycheck_sync(
                     """, stmt["statement_id"])
                     if not clicked_row:
                         continue
-                    time.sleep(1.1)
+                    time.sleep(0.7)
+                    # Dayforce opens SlideOutPanel on the PDF 'Statement' tab by default; click 'Summary' tab for structured HTML breakdown
+                    page.evaluate("""
+                        () => {
+                            const tabs = Array.from(document.querySelectorAll('.slideOutPanel .dijitTab, .slideOutPanel [role="tab"]'));
+                            for (const t of tabs) {
+                                if ((t.innerText || '').trim().toLowerCase().includes('summary')) {
+                                    t.click();
+                                    return true;
+                                }
+                            }
+                            return false;
+                        }
+                    """)
+                    time.sleep(0.9)
                     try:
                         page.wait_for_selector("table.breakdown", timeout=6000)
                     except Exception:

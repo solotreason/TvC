@@ -1,12 +1,12 @@
 {
-  "version": "2.6.0",
-  "build": 2026121501,
+  "version": "2.6.1",
+  "build": 2026121502,
   "min_apk_version": 1,
-  "release_notes": "Dayforce previous paychecks sync, full Gross/Tax/Deduction/Net breakdown, permanent vault & Timecard-vs-Paycheck reconciliation",
+  "release_notes": "Fix Dayforce Paycheck sync: auto-launch from portal page, Hub Earnings fallback, switch SlideOutPanel from PDF Statement tab to structured HTML Summary tab, and add inline Paychecks sync status",
   "github_repo": "solotreason/TvC",
   "ota_bundle_url": "https://github.com/solotreason/TvC/releases/latest/download/ota_bundle.zip",
   "apk_url": "https://github.com/solotreason/TvC/releases/latest/download/Timecard-Tracker.apk",
-  "apk_build": 2026121501,
-  "ota_sha256": "e4a94c4f24405317bb358c17a5ef521c14361f5bad1c3830f0e99ac03b535af9",
-  "apk_sha256": "d86f0427293c838e11d67b9d8abf225d0f00e7b6b3d5fd344eb721d7a39e040a"
+  "apk_build": 2026121502,
+  "ota_sha256": "ed59613118ec16ab12c70ff6b05819da261b699a5e95a0db0dbe1cf8681aacbd",
+  "apk_sha256": "568500648b883e6cf14798b32ff605e5dec0e3cf8ad4174fd913faee90db0d6d"
 }

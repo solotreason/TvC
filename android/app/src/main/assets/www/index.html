@@ -517,6 +517,15 @@
           </div>
         </div>
 
+        <!-- Inline Paycheck Sync Status Feedback -->
+        <div id="paycheckSyncStatus" class="hidden rounded border border-[#99f6e4] bg-[#f0fdfa] px-3 py-2 text-xs text-[#115e59] flex items-center justify-between gap-2">
+          <div class="flex items-center gap-2">
+            <i id="paycheckSyncStatusIcon" class="fa-solid fa-circle-notch fa-spin text-[#0f766e]"></i>
+            <span id="paycheckSyncStatusText" class="font-semibold">Connecting to Dayforce...</span>
+          </div>
+          <span id="paycheckSyncPercent" class="font-mono font-bold text-[11px]">0%</span>
+        </div>
+
         <!-- Paychecks KPI Summary Bar -->
         <div class="grid grid-cols-3 gap-2 sm:gap-3">
           <div class="bg-[#f8f9fa] border border-[#e9ecef] rounded p-2.5 sm:p-3">
@@ -597,15 +606,15 @@
         <div class="bg-[#f8f9fa] rounded-lg p-3 border border-[#dee2e6] space-y-1.5">
           <div class="flex justify-between">
             <span class="text-[#6c757d]">Installed Version:</span>
-            <span class="font-bold text-[#1e293b]" id="otaModalVersion">v2.6.0</span>
+            <span class="font-bold text-[#1e293b]" id="otaModalVersion">v2.6.1</span>
           </div>
           <div class="flex justify-between">
             <span class="text-[#6c757d]">Web Bundle Build:</span>
-            <span class="font-mono text-[#1e293b]" id="otaModalBuild">2026121501</span>
+            <span class="font-mono text-[#1e293b]" id="otaModalBuild">2026121502</span>
           </div>
           <div class="flex justify-between">
             <span class="text-[#6c757d]">Native APK Build:</span>
-            <span class="font-mono text-[#1e293b]" id="otaModalApkBuild">2026121501</span>
+            <span class="font-mono text-[#1e293b]" id="otaModalApkBuild">2026121502</span>
           </div>
           <div class="flex justify-between">
             <span class="text-[#6c757d]">GitHub Repository:</span>

@@ -1154,11 +1154,26 @@
         return '[]';
       }
     },
-    ingestPaycheckDetailHtml: function (rawHtml, stmtId, payDate, checkType) {
+    ingestPaycheckDetailHtml: function (rawHtml, stmtId, payDate, checkType, statementImage) {
       try {
         const parsed = parseDayforceStatementDetailHtml(rawHtml, stmtId || null, payDate || null, checkType || 'Normal');
+        const hasImg = typeof statementImage === 'string' && statementImage.startsWith('data:image/');
         if (parsed) {
+          if (hasImg) {
+            if (!parsed.details || typeof parsed.details !== 'object') parsed.details = {};
+            parsed.details.statement_image = statementImage;
+          }
           upsertPaychecks([parsed]);
+          syncStoreMtimeFromNative();
+          return 'OK';
+        }
+        if (hasImg && stmtId) {
+          upsertPaychecks([{
+            statement_id: String(stmtId),
+            pay_date: normalizeDayforceDate(payDate || ''),
+            check_type: checkType || 'Normal',
+            details: { statement_image: statementImage }
+          }]);
           syncStoreMtimeFromNative();
           return 'OK';
         }
@@ -1239,14 +1254,16 @@
         const db = loadDatabase();
         const vault = loadPermanentArchiveVault();
         const merged = mergePaycheckLists(vault.paychecks || [], db.paychecks || []);
-        const hasDetailIds = new Set(
-          merged.filter(p => p && Number(p.gross_pay) > 0.005).map(p => String(p.statement_id))
+        const completeIds = new Set(
+          merged
+            .filter(p => p && Number(p.gross_pay) > 0.005 && p.details && p.details.statement_image)
+            .map(p => String(p.statement_id))
         );
         const limit = Number(maxDetails) || 12;
         const needed = [];
         for (let i = 0; i < incoming.length && i < limit; i++) {
           const item = incoming[i];
-          if (item && item.statement_id && !hasDetailIds.has(String(item.statement_id))) {
+          if (item && item.statement_id && !completeIds.has(String(item.statement_id))) {
             needed.push(item);
           }
         }

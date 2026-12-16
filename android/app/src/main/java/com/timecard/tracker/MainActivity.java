@@ -69,8 +69,8 @@ public class MainActivity extends Activity {
     private static final String OTA_VERSION_FILENAME = "ota_version.json";
     private static final String PREFS_NAME = "tvc_prefs";
     private static final String PREF_KEY_GITHUB_REPO = "github_repo";
-    private static final long APP_BASE_BUILD = 2026121508L;
-    private static final String APP_BASE_VERSION = "2.7.2";
+    private static final long APP_BASE_BUILD = 2026121510L;
+    private static final String APP_BASE_VERSION = "2.8.0";
 
     private static final int MAX_ZIP_ENTRIES = 256;
     private static final long MAX_ZIP_TOTAL_BYTES = 50L * 1024L * 1024L;
@@ -1703,9 +1703,64 @@ public class MainActivity extends Activity {
                 fetchDayforceStatementDetail(statements, idx + 1, maxDetails, detailsFetched, generation);
                 return;
             }
-            mainHandler.postDelayed(() -> {
+            captureDayforceStatementCanvasThenSummary(statements, idx, maxDetails, detailsFetched, stmtId, payDate, checkType, 0, generation);
+        });
+    }
+
+    private void captureDayforceStatementCanvasThenSummary(
+            final JSONArray statements,
+            final int idx,
+            final int maxDetails,
+            final int detailsFetched,
+            final String stmtId,
+            final String payDate,
+            final String checkType,
+            final int waitPass,
+            final int generation
+    ) {
+        mainHandler.postDelayed(() -> {
+            if (!isSyncRunning || generation != syncGeneration) return;
+            String captureCanvasJs = "(function(){" +
+                    "try {" +
+                    "  var canvases = Array.from(document.querySelectorAll('#SlideOutPanel_2 .pdf-canvas-container canvas, .slideOutPanel .pdf-canvas-container canvas, .slideOutPanel canvas')).filter(function(c){ return c.width > 120 && c.height > 120; });" +
+                    "  if (!canvases || canvases.length === 0) return 'WAIT';" +
+                    "  var maxW = 920;" +
+                    "  var totalH = 0;" +
+                    "  var drawList = [];" +
+                    "  for (var i = 0; i < Math.min(canvases.length, 3); i++) {" +
+                    "    var c = canvases[i];" +
+                    "    var scale = c.width > maxW ? (maxW / c.width) : 1;" +
+                    "    var w = Math.round(c.width * scale);" +
+                    "    var h = Math.round(c.height * scale);" +
+                    "    drawList.push({ c: c, w: w, h: h });" +
+                    "    totalH += h;" +
+                    "  }" +
+                    "  if (totalH <= 0) return 'WAIT';" +
+                    "  var outW = drawList.reduce(function(m, item){ return Math.max(m, item.w); }, 0);" +
+                    "  var out = document.createElement('canvas');" +
+                    "  out.width = outW;" +
+                    "  out.height = totalH;" +
+                    "  var ctx = out.getContext('2d');" +
+                    "  ctx.fillStyle = '#ffffff';" +
+                    "  ctx.fillRect(0, 0, outW, totalH);" +
+                    "  var y = 0;" +
+                    "  for (var j = 0; j < drawList.length; j++) {" +
+                    "    ctx.drawImage(drawList[j].c, 0, y, drawList[j].w, drawList[j].h);" +
+                    "    y += drawList[j].h;" +
+                    "  }" +
+                    "  return out.toDataURL('image/jpeg', 0.72);" +
+                    "} catch(e) { return ''; }" +
+                    "})();";
+
+            scraperWebView.evaluateJavascript(captureCanvasJs, imgVal -> {
                 if (!isSyncRunning || generation != syncGeneration) return;
-                // Dayforce opens SlideOutPanel on the PDF 'Statement' tab by default; switch to 'Summary' tab for structured HTML breakdown
+                String capturedImg = unquoteJsString(imgVal);
+                if ("WAIT".equals(capturedImg) && waitPass < 5) {
+                    captureDayforceStatementCanvasThenSummary(statements, idx, maxDetails, detailsFetched, stmtId, payDate, checkType, waitPass + 1, generation);
+                    return;
+                }
+                final String finalImg = (capturedImg != null && capturedImg.startsWith("data:image/")) ? capturedImg : "";
+                // Now switch to 'Summary' tab for structured HTML breakdown
                 String clickSummaryTabJs = "(function(){" +
                         "var tabs = Array.from(document.querySelectorAll('.slideOutPanel .dijitTab, .slideOutPanel [role=\"tab\"]'));" +
                         "for (var i = 0; i < tabs.length; i++) {" +
@@ -1721,7 +1776,7 @@ public class MainActivity extends Activity {
                             if (!isSyncRunning || generation != syncGeneration) return;
                             String rawHtml = unquoteJsString(htmlJson);
                             String bridgeJs = "(function(){try{return (window.TimecardBridge && window.TimecardBridge.ingestPaycheckDetailHtml) ? window.TimecardBridge.ingestPaycheckDetailHtml("
-                                    + quoteForJs(rawHtml) + "," + quoteForJs(stmtId) + "," + quoteForJs(payDate) + "," + quoteForJs(checkType)
+                                    + quoteForJs(rawHtml) + "," + quoteForJs(stmtId) + "," + quoteForJs(payDate) + "," + quoteForJs(checkType) + "," + quoteForJs(finalImg)
                                     + ") : 'ERR';}catch(e){return 'ERR';}})()";
                             dashboardWebView.evaluateJavascript(bridgeJs, ingRes -> {
                                 if (!isSyncRunning || generation != syncGeneration) return;
@@ -1729,10 +1784,10 @@ public class MainActivity extends Activity {
                                 fetchDayforceStatementDetail(statements, idx + 1, maxDetails, detailsFetched + (ok ? 1 : 0), generation);
                             });
                         });
-                    }, 900);
+                    }, 850);
                 });
-            }, 700);
-        });
+            });
+        }, waitPass == 0 ? 750 : 450);
     }
 
     private String unquoteJsString(String raw) {

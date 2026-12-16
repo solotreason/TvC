@@ -404,15 +404,39 @@
                 <th>Punch Field</th>
                 <th>Original</th>
                 <th>Modified</th>
+                <th>Modified By</th>
                 <th class="text-right">Difference</th>
               </tr>
             </thead>
             <tbody id="auditTableBody" class="divide-y divide-[#dee2e6]">
               <tr>
-                <td colspan="6" class="p-6 text-center text-[#6c757d]">No punch modifications detected yet.</td>
+                <td colspan="7" class="p-6 text-center text-[#6c757d]">No punch modifications detected yet.</td>
               </tr>
             </tbody>
           </table>
+        </div>
+
+        <!-- Official Portal Corrections Log (Shows who edited the timecard & reason code) -->
+        <div id="portalCorrectionsBlock" class="hidden pt-2 space-y-2">
+          <h4 class="text-xs font-bold text-[#1e293b] flex items-center gap-1.5">
+            <i class="fa-solid fa-user-pen text-[#6f42c1]"></i>
+            <span>Portal Corrections Log (Who Modified)</span>
+          </h4>
+          <div class="overflow-x-auto border border-[#dee2e6] rounded">
+            <table class="w-full text-left text-xs table-bordered">
+              <thead>
+                <tr>
+                  <th>Timestamp</th>
+                  <th>Action / Item</th>
+                  <th>Original → New</th>
+                  <th>Modified By</th>
+                  <th>Reason</th>
+                </tr>
+              </thead>
+              <tbody id="correctionsTableBody" class="divide-y divide-[#dee2e6]">
+              </tbody>
+            </table>
+          </div>
         </div>
       </div>
     </section>
@@ -432,7 +456,18 @@
           </div>
 
           <div class="flex flex-wrap items-center gap-2">
-            <label for="archiveMonthSelect" class="text-xs font-bold text-[#495057] whitespace-nowrap">Select Month:</label>
+            <label for="archiveYearSelect" class="text-xs font-bold text-[#495057] whitespace-nowrap">Year:</label>
+            <div class="relative">
+              <select id="archiveYearSelect"
+                class="bg-white text-[#212529] text-xs font-semibold rounded border border-[#ced4da] px-2.5 py-1.5 pr-7 focus:border-[#f59e0b] focus:ring-1 focus:ring-[#f59e0b] focus:outline-none appearance-none cursor-pointer">
+                <option value="">All Years</option>
+              </select>
+              <div class="pointer-events-none absolute inset-y-0 right-0 flex items-center px-2 text-[#6c757d]">
+                <i class="fa-solid fa-chevron-down text-[10px]"></i>
+              </div>
+            </div>
+
+            <label for="archiveMonthSelect" class="text-xs font-bold text-[#495057] whitespace-nowrap">Month:</label>
             <div class="relative">
               <select id="archiveMonthSelect"
                 class="bg-white text-[#212529] text-xs font-semibold rounded border border-[#ced4da] px-3 py-1.5 pr-8 focus:border-[#f59e0b] focus:ring-1 focus:ring-[#f59e0b] focus:outline-none appearance-none cursor-pointer">
@@ -532,15 +567,15 @@
         <div class="bg-[#f8f9fa] rounded-lg p-3 border border-[#dee2e6] space-y-1.5">
           <div class="flex justify-between">
             <span class="text-[#6c757d]">Installed Version:</span>
-            <span class="font-bold text-[#1e293b]" id="otaModalVersion">v2.7.3</span>
+            <span class="font-bold text-[#1e293b]" id="otaModalVersion">v2.8.0</span>
           </div>
           <div class="flex justify-between">
             <span class="text-[#6c757d]">Web Bundle Build:</span>
-            <span class="font-mono text-[#1e293b]" id="otaModalBuild">2026121509</span>
+            <span class="font-mono text-[#1e293b]" id="otaModalBuild">2026121510</span>
           </div>
           <div class="flex justify-between">
             <span class="text-[#6c757d]">Native APK Build:</span>
-            <span class="font-mono text-[#1e293b]" id="otaModalApkBuild">2026121508</span>
+            <span class="font-mono text-[#1e293b]" id="otaModalApkBuild">2026121510</span>
           </div>
           <div class="flex justify-between">
             <span class="text-[#6c757d]">GitHub Repository:</span>

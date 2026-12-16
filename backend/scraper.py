@@ -753,8 +753,47 @@ def run_paycheck_sync(
                     """, stmt["statement_id"])
                     if not clicked_row:
                         continue
-                    time.sleep(0.7)
-                    # Dayforce opens SlideOutPanel on the PDF 'Statement' tab by default; click 'Summary' tab for structured HTML breakdown
+                    # Wait briefly for PDF Statement canvas to render, capture compressed JPEG data URL
+                    statement_img = ""
+                    for _ in range(6):
+                        time.sleep(0.5)
+                        img_res = page.evaluate("""
+                            () => {
+                                try {
+                                    const canvases = Array.from(document.querySelectorAll('#SlideOutPanel_2 .pdf-canvas-container canvas, .slideOutPanel .pdf-canvas-container canvas, .slideOutPanel canvas')).filter(c => c.width > 120 && c.height > 120);
+                                    if (!canvases.length) return '';
+                                    const maxW = 920;
+                                    let totalH = 0;
+                                    const drawList = [];
+                                    for (const c of canvases.slice(0, 3)) {
+                                        const scale = c.width > maxW ? (maxW / c.width) : 1;
+                                        const w = Math.round(c.width * scale);
+                                        const h = Math.round(c.height * scale);
+                                        drawList.push({ c, w, h });
+                                        totalH += h;
+                                    }
+                                    if (totalH <= 0) return '';
+                                    const outW = Math.max(...drawList.map(i => i.w));
+                                    const out = document.createElement('canvas');
+                                    out.width = outW;
+                                    out.height = totalH;
+                                    const ctx = out.getContext('2d');
+                                    ctx.fillStyle = '#ffffff';
+                                    ctx.fillRect(0, 0, outW, totalH);
+                                    let y = 0;
+                                    for (const item of drawList) {
+                                        ctx.drawImage(item.c, 0, y, item.w, item.h);
+                                        y += item.h;
+                                    }
+                                    return out.toDataURL('image/jpeg', 0.72);
+                                } catch (e) { return ''; }
+                            }
+                        """)
+                        if isinstance(img_res, str) and img_res.startswith("data:image/"):
+                            statement_img = img_res
+                            break
+
+                    # Switch to 'Summary' tab for structured HTML breakdown
                     page.evaluate("""
                         () => {
                             const tabs = Array.from(document.querySelectorAll('.slideOutPanel .dijitTab, .slideOutPanel [role="tab"]'));
@@ -779,6 +818,8 @@ def run_paycheck_sync(
                         fallback_check_type=stmt["check_type"],
                     )
                     if detail_parsed:
+                        if statement_img:
+                            detail_parsed.setdefault("details", {})["statement_image"] = statement_img
                         upsert_paychecks([detail_parsed])
                         details_fetched += 1
                 except Exception as det_ex:

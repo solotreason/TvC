@@ -4,6 +4,7 @@ let currentWeekData = null;
 let archivedWeeksList = [];
 let activeWeeksList = [];
 let allAuditLogs = [];
+let allCorrectionsList = [];
 let allPaychecksList = [];
 let latestNotifiedTarget = null;
 let pollStatusInterval = null;
@@ -356,9 +357,10 @@ function buildUnifiedArchiveEntries() {
   return entries;
 }
 
-// Render Unified Monthly Historical Archive (Timecard Weeks + Dayforce Paychecks)
-function renderArchiveSection(preferredMonth = null) {
+// Render Unified Monthly Historical Archive (Timecard Weeks + Dayforce Paychecks) separated by Year -> Month
+function renderArchiveSection(preferredMonth = null, preferredYear = null) {
   const badge = document.getElementById('archiveBadge');
+  const yearSelect = document.getElementById('archiveYearSelect');
   const monthSelect = document.getElementById('archiveMonthSelect');
   const tbody = document.getElementById('archiveTableBody');
   const monthLabelEl = document.getElementById('archiveMonthLabel');
@@ -382,6 +384,7 @@ function renderArchiveSection(preferredMonth = null) {
   if (!monthSelect || !tbody) return;
 
   if (allEntries.length === 0) {
+    if (yearSelect) yearSelect.innerHTML = '<option value="">No years</option>';
     monthSelect.innerHTML = '<option value="">No archived months</option>';
     if (monthLabelEl) monthLabelEl.textContent = 'No archived weeks or paychecks yet';
     if (countEl) countEl.textContent = '0';
@@ -392,9 +395,36 @@ function renderArchiveSection(preferredMonth = null) {
     return;
   }
 
-  // Extract unique YYYY-MM months in descending chronological order
-  const monthsMap = new Map();
+  // Extract unique YYYY years in descending chronological order
+  const yearsMap = new Map();
   allEntries.forEach(entry => {
+    const yr = entry.sortDate.slice(0, 4);
+    if (!yr) return;
+    if (!yearsMap.has(yr)) yearsMap.set(yr, []);
+    yearsMap.get(yr).push(entry);
+  });
+
+  const sortedYears = Array.from(yearsMap.keys()).sort((a, b) => b.localeCompare(a));
+  const selectedYear = preferredYear && yearsMap.has(preferredYear)
+    ? preferredYear
+    : (preferredMonth && yearsMap.has(preferredMonth.slice(0, 4))
+      ? preferredMonth.slice(0, 4)
+      : (yearSelect && yearsMap.has(yearSelect.value) ? yearSelect.value : sortedYears[0]));
+
+  if (yearSelect) {
+    yearSelect.innerHTML = '';
+    sortedYears.forEach(yr => {
+      const opt = document.createElement('option');
+      opt.value = yr;
+      opt.textContent = `${yr} (${yearsMap.get(yr).length})`;
+      yearSelect.appendChild(opt);
+    });
+    yearSelect.value = selectedYear;
+  }
+
+  const entriesInYear = yearsMap.get(selectedYear) || [];
+  const monthsMap = new Map();
+  entriesInYear.forEach(entry => {
     const ym = entry.monthKey;
     if (!ym) return;
     if (!monthsMap.has(ym)) monthsMap.set(ym, []);
@@ -402,11 +432,17 @@ function renderArchiveSection(preferredMonth = null) {
   });
 
   const sortedMonths = Array.from(monthsMap.keys()).sort((a, b) => b.localeCompare(a));
-  const currentSelected = preferredMonth && monthsMap.has(preferredMonth)
+  const allYearVal = `ALL_${selectedYear}`;
+  const currentSelected = preferredMonth && (monthsMap.has(preferredMonth) || preferredMonth === allYearVal)
     ? preferredMonth
-    : (monthsMap.has(monthSelect.value) ? monthSelect.value : sortedMonths[0]);
+    : ((monthsMap.has(monthSelect.value) || monthSelect.value === allYearVal) ? monthSelect.value : sortedMonths[0]);
 
   monthSelect.innerHTML = '';
+  const allOpt = document.createElement('option');
+  allOpt.value = allYearVal;
+  allOpt.textContent = `All ${selectedYear} (${entriesInYear.length} ${entriesInYear.length === 1 ? 'entry' : 'entries'})`;
+  monthSelect.appendChild(allOpt);
+
   sortedMonths.forEach(ym => {
     const opt = document.createElement('option');
     opt.value = ym;
@@ -419,7 +455,7 @@ function renderArchiveSection(preferredMonth = null) {
   renderArchivedWeeksForMonth(currentSelected);
 }
 
-function renderArchivedWeeksForMonth(yyyyMm) {
+function renderArchivedWeeksForMonth(yyyyMmOrAllYear) {
   const tbody = document.getElementById('archiveTableBody');
   const monthLabelEl = document.getElementById('archiveMonthLabel');
   const countEl = document.getElementById('archiveMonthWeeksCount');
@@ -428,9 +464,13 @@ function renderArchivedWeeksForMonth(yyyyMm) {
   const netEl = document.getElementById('archiveMonthNetPay');
   if (!tbody) return;
 
-  const entriesInMonth = buildUnifiedArchiveEntries().filter(e => e.monthKey === yyyyMm);
+  const isAllYear = String(yyyyMmOrAllYear || '').startsWith('ALL_');
+  const targetYear = isAllYear ? String(yyyyMmOrAllYear).slice(4) : '';
+  const entriesInMonth = buildUnifiedArchiveEntries().filter(e =>
+    isAllYear ? e.sortDate.startsWith(targetYear) : e.monthKey === yyyyMmOrAllYear
+  );
   if (entriesInMonth.length === 0) {
-    tbody.innerHTML = '<tr><td colspan="5" class="p-6 text-center text-[#6c757d]">No archived records for this month.</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="5" class="p-6 text-center text-[#6c757d]">No archived records for this period.</td></tr>';
     return;
   }
 
@@ -446,7 +486,11 @@ function renderArchivedWeeksForMonth(yyyyMm) {
   }, 0);
   const totalNet = entriesInMonth.reduce((sum, e) => sum + Number((e.paycheck && e.paycheck.net_pay) || 0), 0);
 
-  if (monthLabelEl) monthLabelEl.textContent = `${formatArchiveMonthLabel(yyyyMm)} Archive`;
+  if (monthLabelEl) {
+    monthLabelEl.textContent = isAllYear
+      ? `${targetYear} Full Year Archive`
+      : `${formatArchiveMonthLabel(yyyyMmOrAllYear)} Archive`;
+  }
   if (countEl) countEl.textContent = String(entriesInMonth.length);
   if (hoursEl) hoursEl.textContent = formatDecimal(totalHours);
   if (payEl) payEl.textContent = formatCurrency(totalGross);
@@ -547,7 +591,23 @@ function openPaycheckModal(p, linkedWeek = null) {
 
   const hasDetail = (Number(p.gross_pay) || 0) > 0.005;
   const det = (p.details && typeof p.details === 'object') ? p.details : {};
+  const statementImg = (typeof det.statement_image === 'string' && det.statement_image.startsWith('data:image/'))
+    ? det.statement_image
+    : '';
   const lines = Array.isArray(det.earning_lines) ? det.earning_lines : [];
+
+  const statementImgHtml = statementImg
+    ? `<div class="space-y-2">
+         <div class="flex items-center justify-between text-[11px] font-bold text-[#1e293b]">
+           <span><i class="fa-solid fa-file-pdf text-[#dc3545] mr-1"></i>Official Paycheck Statement</span>
+           <span class="text-[10px] font-normal text-[#6c757d]">Pinch or tap image to zoom</span>
+         </div>
+         <div class="border border-[#dee2e6] rounded-lg overflow-auto max-h-[52vh] bg-white p-1 shadow-inner">
+           <img id="paycheckStatementImg" src="${statementImg}" alt="Official Paycheck Statement"
+             class="w-full h-auto rounded cursor-zoom-in transition-transform origin-top-left" />
+         </div>
+       </div>`
+    : '';
 
   const linesHtml = lines.length > 0
     ? `<div class="pt-2.5 border-t border-[#dee2e6]">
@@ -575,6 +635,7 @@ function openPaycheckModal(p, linkedWeek = null) {
     : '';
 
   bodyEl.innerHTML = `
+    ${statementImgHtml}
     <div class="bg-[#f8f9fa] rounded-lg p-3 border border-[#e9ecef] grid grid-cols-2 gap-2 text-[11px]">
       <div><span class="text-[#6c757d] block text-[10px]">Pay Date</span><b class="text-[#1e293b]">${escapePaycheckHtml(formatPaycheckDate(p.pay_date))}</b></div>
       <div><span class="text-[#6c757d] block text-[10px]">Check Type</span><b class="text-[#1e293b]">${escapePaycheckHtml(p.check_type || 'Normal')}</b></div>
@@ -620,6 +681,17 @@ function openPaycheckModal(p, linkedWeek = null) {
     ${linesHtml}
     ${reconcileHtml}
   `;
+
+  const stmtImgEl = bodyEl.querySelector('#paycheckStatementImg');
+  if (stmtImgEl) {
+    stmtImgEl.addEventListener('click', () => {
+      const zoomed = stmtImgEl.dataset.zoomed === '1';
+      stmtImgEl.dataset.zoomed = zoomed ? '0' : '1';
+      stmtImgEl.style.width = zoomed ? '100%' : '185%';
+      stmtImgEl.classList.toggle('cursor-zoom-in', zoomed);
+      stmtImgEl.classList.toggle('cursor-zoom-out', !zoomed);
+    });
+  }
 
   const jumpBtn = bodyEl.querySelector('#modalJumpWeekBtn');
   if (jumpBtn && linkedWeek) {
@@ -1362,12 +1434,21 @@ async function loadTimeOff() {
   }
 }
 
-// Load Punch Change Audits (Strictly Start Time, End Time, Meal/Unpaid) scoped to the selected week
+// Load Punch Change Audits + Official Portal Corrections (Who Modified) scoped to the selected week
 async function loadAuditHistory(suppressNotify = false) {
   try {
-    const res = await fetch('/api/audit-history');
-    const data = await res.json();
+    const [auditRes, corrRes] = await Promise.all([
+      fetch('/api/audit-history'),
+      fetch('/api/corrections').catch(() => null)
+    ]);
+    const data = await auditRes.json();
     allAuditLogs = data.audit_logs || [];
+    if (corrRes && corrRes.ok) {
+      const corrData = await corrRes.json();
+      allCorrectionsList = Array.isArray(corrData.corrections) ? corrData.corrections : [];
+    } else {
+      allCorrectionsList = [];
+    }
     if (suppressNotify) {
       allAuditLogs.forEach(a => {
         if (a && a.date && a.field_name) {
@@ -1380,6 +1461,32 @@ async function loadAuditHistory(suppressNotify = false) {
   } catch (err) {
     console.error('Failed to load audit history:', err);
   }
+}
+
+function findModifierForAuditLog(auditLog) {
+  if (!auditLog || !allCorrectionsList.length) return null;
+  const fieldLower = String(auditLog.field_name || '').toLowerCase();
+  const dateParts = String(auditLog.date || '').split('-');
+  const usDate = dateParts.length === 3 ? `${dateParts[1]}/${dateParts[2]}/${dateParts[0]}` : '';
+  const usDateShort = dateParts.length === 3 ? `${parseInt(dateParts[1], 10)}/${parseInt(dateParts[2], 10)}/${dateParts[0]}` : '';
+
+  const match = allCorrectionsList.find(c => {
+    if (!c || !c.edited_by) return false;
+    const itemLower = String(c.item || '').toLowerCase();
+    const ts = String(c.timestamp || '');
+    const fieldMatches =
+      (fieldLower.includes('start') && (itemLower.includes('start') || itemLower.includes('in'))) ||
+      (fieldLower.includes('end') && (itemLower.includes('end') || itemLower.includes('out'))) ||
+      (fieldLower.includes('meal') && (itemLower.includes('meal') || itemLower.includes('unpaid') || itemLower.includes('lunch')));
+    const dateMatches = (usDate && ts.includes(usDate)) || (usDateShort && ts.includes(usDateShort)) || (auditLog.date && ts.includes(auditLog.date));
+    return fieldMatches && dateMatches;
+  }) || allCorrectionsList.find(c => {
+    if (!c || !c.edited_by) return false;
+    const ts = String(c.timestamp || '');
+    return (usDate && ts.includes(usDate)) || (usDateShort && ts.includes(usDateShort));
+  });
+
+  return match || null;
 }
 
 function renderAuditHistoryForCurrentWeek() {
@@ -1420,36 +1527,66 @@ function renderAuditHistoryForCurrentWeek() {
     const msg = activeWeekEnd
       ? `No punch modifications detected for week ending ${activeWeekEnd}.`
       : 'No punch modifications detected yet.';
-    tbody.innerHTML = `<tr><td colspan="6" class="p-6 text-center text-[#6c757d]">${msg}</td></tr>`;
-    return;
+    tbody.innerHTML = `<tr><td colspan="7" class="p-6 text-center text-[#6c757d]">${msg}</td></tr>`;
+  } else {
+    logs.forEach(l => {
+      const tr = document.createElement('tr');
+      tr.className = 'hover:bg-[#f8f9fa]';
+
+      const diffText = formatDiffMinutes(l.diff_num, l.field_name);
+      const isNegative = l.diff_num < 0;
+      const diffBadgeClass = l.diff_num !== 0
+        ? (isNegative ? 'bg-[#f8d7da] text-[#721c24] border-[#f5c6cb]' : 'bg-[#d1e7dd] text-[#0f5132] border-[#badbcc]')
+        : 'text-[#6c757d]';
+
+      const corr = findModifierForAuditLog(l);
+      const modifierHtml = corr && corr.edited_by
+        ? `<div class="font-semibold text-[#1e293b]">${escapePaycheckHtml(corr.edited_by)}</div>${corr.reason_code ? `<div class="text-[10px] text-[#6c757d]">${escapePaycheckHtml(corr.reason_code)}</div>` : ''}`
+        : '<span class="text-[#6c757d] text-[11px]">Portal Edit</span>';
+
+      tr.innerHTML = `
+        <td class="font-mono text-xs text-[#6c757d] whitespace-nowrap">${escapePaycheckHtml(l.detected_at || '-')}</td>
+        <td class="font-bold text-[#212529] whitespace-nowrap">${escapePaycheckHtml(l.date)}</td>
+        <td class="font-bold text-[#1e293b] whitespace-nowrap">
+          <span class="px-2 py-0.5 rounded bg-[#f8f9fa] border border-[#dee2e6]">${escapePaycheckHtml(l.field_name)}</span>
+        </td>
+        <td class="font-mono text-xs line-through text-[#dc3545]">${escapePaycheckHtml(l.old_value || '-')}</td>
+        <td class="font-mono text-xs font-bold text-[#198754]">${escapePaycheckHtml(l.new_value || '-')}</td>
+        <td class="text-xs whitespace-nowrap">${modifierHtml}</td>
+        <td class="text-right">
+          <span class="font-mono text-xs font-bold px-2 py-0.5 rounded border ${diffBadgeClass}">
+            ${diffText}
+          </span>
+        </td>
+      `;
+      tbody.appendChild(tr);
+    });
   }
 
-  logs.forEach(l => {
-    const tr = document.createElement('tr');
-    tr.className = 'hover:bg-[#f8f9fa]';
-
-    const diffText = formatDiffMinutes(l.diff_num, l.field_name);
-    const isNegative = l.diff_num < 0;
-    const diffBadgeClass = l.diff_num !== 0
-      ? (isNegative ? 'bg-[#f8d7da] text-[#721c24] border-[#f5c6cb]' : 'bg-[#d1e7dd] text-[#0f5132] border-[#badbcc]')
-      : 'text-[#6c757d]';
-
-    tr.innerHTML = `
-      <td class="font-mono text-xs text-[#6c757d] whitespace-nowrap">${l.detected_at || '-'}</td>
-      <td class="font-bold text-[#212529] whitespace-nowrap">${l.date}</td>
-      <td class="font-bold text-[#1e293b] whitespace-nowrap">
-        <span class="px-2 py-0.5 rounded bg-[#f8f9fa] border border-[#dee2e6]">${l.field_name}</span>
-      </td>
-      <td class="font-mono text-xs line-through text-[#dc3545]">${l.old_value || '-'}</td>
-      <td class="font-mono text-xs font-bold text-[#198754]">${l.new_value || '-'}</td>
-      <td class="text-right">
-        <span class="font-mono text-xs font-bold px-2 py-0.5 rounded border ${diffBadgeClass}">
-          ${diffText}
-        </span>
-      </td>
-    `;
-    tbody.appendChild(tr);
-  });
+  // Render Official Portal Corrections Log (shows who modified timecards & reason codes)
+  const corrBlock = document.getElementById('portalCorrectionsBlock');
+  const corrTbody = document.getElementById('correctionsTableBody');
+  if (corrBlock && corrTbody) {
+    if (allCorrectionsList.length === 0) {
+      corrBlock.classList.add('hidden');
+      corrTbody.innerHTML = '';
+    } else {
+      corrBlock.classList.remove('hidden');
+      corrTbody.innerHTML = allCorrectionsList.slice(0, 50).map(c => `
+        <tr class="hover:bg-[#f8f9fa]">
+          <td class="font-mono text-[11px] text-[#6c757d] whitespace-nowrap">${escapePaycheckHtml(c.timestamp || '—')}</td>
+          <td class="font-semibold text-[#1e293b]">${escapePaycheckHtml(c.action || '')} ${escapePaycheckHtml(c.item || '')}</td>
+          <td class="font-mono text-[11px]">
+            <span class="line-through text-[#dc3545]">${escapePaycheckHtml(c.old_val || '—')}</span>
+            <span class="mx-1 text-[#6c757d]">→</span>
+            <span class="font-bold text-[#198754]">${escapePaycheckHtml(c.new_val || '—')}</span>
+          </td>
+          <td class="font-bold text-[#6f42c1] whitespace-nowrap">${escapePaycheckHtml(c.edited_by || 'Unknown')}</td>
+          <td class="text-[#495057]">${escapePaycheckHtml(c.reason_code || '—')}</td>
+        </tr>
+      `).join('');
+    }
+  }
 }
 
 let isUserLoggedIn = false;
@@ -1924,6 +2061,13 @@ document.addEventListener('DOMContentLoaded', async () => {
       if (latestNotifiedTarget) {
         window.focusShiftFromNotification(latestNotifiedTarget.weekEndDate, latestNotifiedTarget.shiftDate);
       }
+    });
+  }
+
+  const archiveYearSelect = document.getElementById('archiveYearSelect');
+  if (archiveYearSelect) {
+    archiveYearSelect.addEventListener('change', (e) => {
+      renderArchiveSection(null, e.target.value);
     });
   }
 

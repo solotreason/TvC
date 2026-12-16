@@ -699,16 +699,25 @@ def get_active_and_archived_weeks(limit: int = ACTIVE_WEEK_LIMIT) -> Dict[str, L
     }
 
 
+_ARCHIVE_VAULT_CACHE: Dict[str, Any] = {"key": None, "data": None}
+
+
 def load_archive_vault() -> Dict[str, Any]:
     """
-    Reads the permanent archive vault file. If not present or running on a new machine,
-    checks MongoDB cloud vault to restore history automatically.
+    Reads the permanent archive vault file (cached in memory by path + mtime_ns + size).
+    If not present or running on a new machine, checks MongoDB cloud vault to restore history automatically.
     """
     if os.path.exists(ARCHIVE_FILE):
         try:
+            st = os.stat(ARCHIVE_FILE)
+            cache_key = (ARCHIVE_FILE, st.st_mtime_ns, st.st_size)
+            if _ARCHIVE_VAULT_CACHE["key"] == cache_key and isinstance(_ARCHIVE_VAULT_CACHE["data"], dict):
+                return _ARCHIVE_VAULT_CACHE["data"]
             with open(ARCHIVE_FILE, "r", encoding="utf-8") as f:
                 data = json.load(f)
                 if isinstance(data, dict):
+                    _ARCHIVE_VAULT_CACHE["key"] = cache_key
+                    _ARCHIVE_VAULT_CACHE["data"] = data
                     return data
         except Exception:
             pass

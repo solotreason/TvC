@@ -251,16 +251,21 @@ final class PortalHelper {
         return isTimecardOrTimeoffViewerUrl(url);
     }
 
-    /** Returns true when a URL is a sign-in / SSO / welcome page (any non-viewer HTTP URL outside mysignins). */
-    static boolean isExternalSsoLoginUrl(Context context, String url) {
-        if (url == null || url.trim().isEmpty() || isTimecardOrTimeoffViewerUrl(url)) {
-            return false;
+    /** Safely quotes a Java string for inline WebView JavaScript evaluation. */
+    static String quoteForJs(String s) {
+        String quoted = JSONObject.quote(s != null ? s : "");
+        return quoted.replace("\u2028", "\\u2028").replace("\u2029", "\\u2029");
+    }
+
+    /** Unquotes a JSON-encoded string returned by WebView.evaluateJavascript. */
+    static String unquoteJsString(String raw) {
+        if (raw == null || "null".equals(raw)) return "";
+        try {
+            Object v = new org.json.JSONTokener(raw).nextValue();
+            return v instanceof String ? (String) v : String.valueOf(v);
+        } catch (Exception e) {
+            return raw;
         }
-        String lower = url.trim().toLowerCase();
-        if (lower.contains("mysignins.microsoft.com")) {
-            return false;
-        }
-        return lower.startsWith("http://") || lower.startsWith("https://");
     }
 
     /** Persists or clears the local authentication marker flag cleanly. */

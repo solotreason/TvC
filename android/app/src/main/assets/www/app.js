@@ -452,10 +452,10 @@ function renderArchiveSection(preferredMonth = null, preferredYear = null) {
   });
 
   monthSelect.value = currentSelected;
-  renderArchivedWeeksForMonth(currentSelected);
+  renderArchivedWeeksForMonth(currentSelected, allEntries);
 }
 
-function renderArchivedWeeksForMonth(yyyyMmOrAllYear) {
+function renderArchivedWeeksForMonth(yyyyMmOrAllYear, prebuiltEntries = null) {
   const tbody = document.getElementById('archiveTableBody');
   const monthLabelEl = document.getElementById('archiveMonthLabel');
   const countEl = document.getElementById('archiveMonthWeeksCount');
@@ -466,7 +466,8 @@ function renderArchivedWeeksForMonth(yyyyMmOrAllYear) {
 
   const isAllYear = String(yyyyMmOrAllYear || '').startsWith('ALL_');
   const targetYear = isAllYear ? String(yyyyMmOrAllYear).slice(4) : '';
-  const entriesInMonth = buildUnifiedArchiveEntries().filter(e =>
+  const sourceEntries = Array.isArray(prebuiltEntries) ? prebuiltEntries : buildUnifiedArchiveEntries();
+  const entriesInMonth = sourceEntries.filter(e =>
     isAllYear ? e.sortDate.startsWith(targetYear) : e.monthKey === yyyyMmOrAllYear
   );
   if (entriesInMonth.length === 0) {
@@ -1858,14 +1859,6 @@ async function checkSyncStatus() {
         syncDetails.textContent = `${pct}% complete`;
       }
 
-      const pcStatus = document.getElementById('paycheckSyncStatus');
-      const pcStatusText = document.getElementById('paycheckSyncStatusText');
-      const pcStatusPct = document.getElementById('paycheckSyncPercent');
-      if (pcStatus && !pcStatus.classList.contains('hidden')) {
-        if (pcStatusText) pcStatusText.textContent = data.message || data.stage || 'Syncing paychecks...';
-        if (pcStatusPct) pcStatusPct.textContent = `${pct}%`;
-      }
-
       if (data.requires_login) {
         if (loginFallbackBtn) loginFallbackBtn.classList.remove('hidden');
         syncDetails.textContent = 'Session authentication required';
@@ -1884,28 +1877,6 @@ async function checkSyncStatus() {
       syncBtn.disabled = false;
       syncIcon.classList.remove('fa-spin');
       if (syncPing) syncPing.classList.add('hidden');
-
-      const pcBtn = document.getElementById('syncPaychecksBtn');
-      const pcIcon = document.getElementById('syncPaychecksIcon');
-      const pcStatus = document.getElementById('paycheckSyncStatus');
-      const pcStatusIcon = document.getElementById('paycheckSyncStatusIcon');
-      const pcStatusText = document.getElementById('paycheckSyncStatusText');
-      const pcStatusPct = document.getElementById('paycheckSyncPercent');
-      if (pcBtn) pcBtn.disabled = false;
-      if (pcIcon) pcIcon.classList.remove('fa-spin');
-      if (pcStatus && !pcStatus.classList.contains('hidden')) {
-        const ok = data.latest_log && data.latest_log.status === 'SUCCESS';
-        if (pcStatusIcon) {
-          pcStatusIcon.className = ok
-            ? 'fa-solid fa-circle-check text-[#198754]'
-            : 'fa-solid fa-triangle-exclamation text-[#dc3545]';
-        }
-        if (pcStatusText) pcStatusText.textContent = (data.latest_log && data.latest_log.message) || data.message || 'Paycheck sync finished.';
-        if (pcStatusPct) pcStatusPct.textContent = ok ? '100%' : '';
-        if (ok) {
-          setTimeout(() => pcStatus.classList.add('hidden'), 6000);
-        }
-      }
 
       if (!wasSilent) {
         if (data.latest_log && data.latest_log.status === 'SUCCESS') {

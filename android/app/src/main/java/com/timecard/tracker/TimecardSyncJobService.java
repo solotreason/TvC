@@ -470,7 +470,8 @@ public class TimecardSyncJobService extends JobService {
         String grabJs = "(function(){" +
                 "  var sel = document.querySelector('.timecard-date-dropdown select');" +
                 "  var wed = sel && sel.value ? sel.value.trim() : '';" +
-                "  return JSON.stringify({weekEnd: wed, html: document.documentElement.outerHTML});" +
+                "  var wrap = document.querySelector('.timecard-wrapper');" +
+                "  return JSON.stringify({weekEnd: wed, html: wrap ? wrap.outerHTML : document.documentElement.outerHTML});" +
                 "})();";
 
         headlessWebView.evaluateJavascript(grabJs, raw -> {
@@ -542,7 +543,7 @@ public class TimecardSyncJobService extends JobService {
                 "    for (var i = 0; i < rows.length; i++) {" +
                 "      sigs.push((rows[i].getAttribute('data-timeoff-type') || '') + ':' + (rows[i].innerText || '').replace(/\\s+/g, ' ').trim());" +
                 "    }" +
-                "    return JSON.stringify({ready: true, sig: sigs.join(';'), html: document.documentElement.outerHTML});" +
+                "    return JSON.stringify({ready: true, sig: sigs.join(';'), html: w ? w.outerHTML : document.documentElement.outerHTML});" +
                 "  } catch(e) { return JSON.stringify({ready: false}); }" +
                 "})();";
 
@@ -1489,18 +1490,11 @@ public class TimecardSyncJobService extends JobService {
     }
 
     private static String quoteForJs(String s) {
-        String quoted = JSONObject.quote(s != null ? s : "");
-        return quoted.replace("\u2028", "\\u2028").replace("\u2029", "\\u2029");
+        return PortalHelper.quoteForJs(s);
     }
 
     private String unquoteJsString(String raw) {
-        if (raw == null || "null".equals(raw)) return "";
-        try {
-            Object v = new JSONTokener(raw).nextValue();
-            return v instanceof String ? (String) v : String.valueOf(v);
-        } catch (Exception e) {
-            return raw;
-        }
+        return PortalHelper.unquoteJsString(raw);
     }
 
     private void cancelWatchdog() {

@@ -70,8 +70,8 @@ public class MainActivity extends Activity {
     private static final String PREFS_NAME = "tvc_prefs";
     private static final String PREF_KEY_GITHUB_REPO = "github_repo";
     private static final String PREF_LEGACY_PAYCHECKS_SYNCED = "legacy_paychecks_synced_v1";
-    private static final long APP_BASE_BUILD = 2026121601L;
-    private static final String APP_BASE_VERSION = "2.9.2";
+    private static final long APP_BASE_BUILD = 2026121602L;
+    private static final String APP_BASE_VERSION = "2.10.0";
 
     private static final int MAX_ZIP_ENTRIES = 256;
     private static final long MAX_ZIP_TOTAL_BYTES = 50L * 1024L * 1024L;
@@ -108,15 +108,7 @@ public class MainActivity extends Activity {
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
 
     private static byte[] readFileFully(File file) throws IOException {
-        try (FileInputStream fis = new FileInputStream(file);
-             ByteArrayOutputStream baos = new ByteArrayOutputStream((int) Math.min(file.length(), 65536))) {
-            byte[] buf = new byte[8192];
-            int len;
-            while ((len = fis.read(buf)) > 0) {
-                baos.write(buf, 0, len);
-            }
-            return baos.toByteArray();
-        }
+        return PortalHelper.readFileFully(file);
     }
 
     private String getTimecardPortalUrl() {
@@ -267,8 +259,7 @@ public class MainActivity extends Activity {
     }
 
     private static String quoteForJs(String s) {
-        String quoted = JSONObject.quote(s != null ? s : "");
-        return quoted.replace("\u2028", "\\u2028").replace("\u2029", "\\u2029");
+        return PortalHelper.quoteForJs(s);
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -1230,16 +1221,18 @@ public class MainActivity extends Activity {
                     if (isSyncRunning && generation == syncGeneration) {
                         extractInitialWeekAndQueueDropdown(generation);
                     }
-                }, 400);
+                }, 120);
             } else if ("PORTAL_LOADING".equals(status)) {
                 // Only reached when .timecard-wrapper genuinely exists in the DOM!
+                if (wrapperLoadedPolls == 0) {
+                    isInteractiveLoginMode = false;
+                    setAuthenticatedFlag(true);
+                    CookieManager.getInstance().flush();
+                    hidePortalOverlayImmediately(scraperWebView);
+                    sendProgressToDashboard(20, "Authenticated", "Signed in! Loading your timecards in background...", false);
+                }
                 wrapperLoadedPolls++;
-                isInteractiveLoginMode = false;
-                setAuthenticatedFlag(true);
-                CookieManager.getInstance().flush();
-                hidePortalOverlayImmediately(scraperWebView);
-                sendProgressToDashboard(20, "Authenticated", "Signed in! Loading your timecards in background...", false);
-                mainHandler.postDelayed(() -> pollForTimecardWrapper(attempt + 1, generation), 400);
+                mainHandler.postDelayed(() -> pollForTimecardWrapper(attempt + 1, generation), 350);
             } else if ("FORCE_REDIRECT_PORTAL".equals(status)) {
                 hidePortalOverlayImmediately(scraperWebView);
                 scraperWebView.loadUrl(getTimecardPortalUrl());
@@ -1348,7 +1341,7 @@ public class MainActivity extends Activity {
                         });
                     });
                 });
-            }, 400);
+            }, 220);
         });
     }
 
@@ -1448,10 +1441,10 @@ public class MainActivity extends Activity {
                                 processNextWeekInQueue(currentWeekIndex + 1, generation);
                             }
                         });
-                    }, 300);
+                    }, 200);
                 });
             });
-        }, waitAttempt == 0 ? 450 : 300);
+        }, waitAttempt == 0 ? 320 : 220);
     }
 
     private void syncTimeOffBank(final int generation) {
@@ -1818,24 +1811,49 @@ public class MainActivity extends Activity {
                         "return 'NO_TAB';" +
                         "})();";
                 scraperWebView.evaluateJavascript(clickSummaryTabJs, tabRes -> {
-                    mainHandler.postDelayed(() -> {
-                        if (!isSyncRunning || generation != syncGeneration) return;
-                        scraperWebView.evaluateJavascript("(function(){var p = document.querySelector('#SlideOutPanel_2, .slideOutPanel'); return p ? p.outerHTML : (document.documentElement ? document.documentElement.outerHTML : '');})()", htmlJson -> {
-                            if (!isSyncRunning || generation != syncGeneration) return;
-                            String rawHtml = unquoteJsString(htmlJson);
-                            String bridgeJs = "(function(){try{return (window.TimecardBridge && window.TimecardBridge.ingestPaycheckDetailHtml) ? window.TimecardBridge.ingestPaycheckDetailHtml("
-                                    + quoteForJs(rawHtml) + "," + quoteForJs(stmtId) + "," + quoteForJs(payDate) + "," + quoteForJs(checkType) + "," + quoteForJs(finalImg)
-                                    + ") : 'ERR';}catch(e){return 'ERR';}})()";
-                            dashboardWebView.evaluateJavascript(bridgeJs, ingRes -> {
-                                if (!isSyncRunning || generation != syncGeneration) return;
-                                boolean ok = ingRes != null && ingRes.contains("OK");
-                                fetchDayforceStatementDetail(statements, idx + 1, maxDetails, detailsFetched + (ok ? 1 : 0), generation);
-                            });
-                        });
-                    }, 850);
+                    pollDayforceSummaryReadyAndIngest(statements, idx, maxDetails, detailsFetched, stmtId, payDate, checkType, finalImg, 0, generation);
                 });
             });
-        }, waitPass == 0 ? 750 : 450);
+        }, waitPass == 0 ? 500 : 350);
+    }
+
+    private void pollDayforceSummaryReadyAndIngest(
+            final JSONArray statements,
+            final int idx,
+            final int maxDetails,
+            final int detailsFetched,
+            final String stmtId,
+            final String payDate,
+            final String checkType,
+            final String finalImg,
+            final int summaryPass,
+            final int generation
+    ) {
+        mainHandler.postDelayed(() -> {
+            if (!isSyncRunning || generation != syncGeneration) return;
+            String grabSummaryJs = "(function(){" +
+                    "var p = document.querySelector('#SlideOutPanel_2, .slideOutPanel');" +
+                    "var hasTbl = !!(p && p.querySelector('table.breakdown'));" +
+                    "if (!hasTbl && " + (summaryPass < 6 ? "true" : "false") + ") return 'WAIT';" +
+                    "return p ? p.outerHTML : (document.documentElement ? document.documentElement.outerHTML : '');" +
+                    "})();";
+            scraperWebView.evaluateJavascript(grabSummaryJs, htmlJson -> {
+                if (!isSyncRunning || generation != syncGeneration) return;
+                String rawHtml = unquoteJsString(htmlJson);
+                if ("WAIT".equals(rawHtml)) {
+                    pollDayforceSummaryReadyAndIngest(statements, idx, maxDetails, detailsFetched, stmtId, payDate, checkType, finalImg, summaryPass + 1, generation);
+                    return;
+                }
+                String bridgeJs = "(function(){try{return (window.TimecardBridge && window.TimecardBridge.ingestPaycheckDetailHtml) ? window.TimecardBridge.ingestPaycheckDetailHtml("
+                        + quoteForJs(rawHtml) + "," + quoteForJs(stmtId) + "," + quoteForJs(payDate) + "," + quoteForJs(checkType) + "," + quoteForJs(finalImg)
+                        + ") : 'ERR';}catch(e){return 'ERR';}})()";
+                dashboardWebView.evaluateJavascript(bridgeJs, ingRes -> {
+                    if (!isSyncRunning || generation != syncGeneration) return;
+                    boolean ok = ingRes != null && ingRes.contains("OK");
+                    fetchDayforceStatementDetail(statements, idx + 1, maxDetails, detailsFetched + (ok ? 1 : 0), generation);
+                });
+            });
+        }, summaryPass == 0 ? 220 : 180);
     }
 
     private void pollForLegacyPaychecksList(final int attempt, final int generation) {
@@ -2076,12 +2094,7 @@ public class MainActivity extends Activity {
     }
 
     private String unquoteJsString(String raw) {
-        if (raw == null || "null".equals(raw)) return "";
-        try {
-            return (String) new org.json.JSONTokener(raw).nextValue();
-        } catch (Exception e) {
-            return raw;
-        }
+        return PortalHelper.unquoteJsString(raw);
     }
 
     private void downloadAndInstallApk(final String customApkUrl) {
@@ -2510,18 +2523,6 @@ public class MainActivity extends Activity {
                     dashboardWebView.reload();
                 }
             });
-        }
-
-        @JavascriptInterface
-        public void setGitHubRepo(String repo) {
-            if (isValidGitHubRepoSlug(repo)) {
-                final String cleanRepo = repo.trim();
-                getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
-                        .edit()
-                        .putString(PREF_KEY_GITHUB_REPO, cleanRepo)
-                        .apply();
-                mainHandler.post(() -> Toast.makeText(MainActivity.this, "GitHub repository set to " + cleanRepo, Toast.LENGTH_SHORT).show());
-            }
         }
     }
 }

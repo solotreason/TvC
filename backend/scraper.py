@@ -539,11 +539,28 @@ def run_timecard_sync(
                 except Exception as ex:
                     print(f"Warning: Failed to sync Time Off Viewer: {_scrub_portal_url(ex)}")
 
-            notify(100, "Complete", f"Successfully synced {weeks_synced} week(s) & leave bank in the background!")
             msg = f"Successfully synced {weeks_synced} week(s) & Time Off entitlements."
-            log_sync_complete(sync_id, "SUCCESS", msg, weeks_synced)
+            context.close()
 
-            # Automatically persist all synced weeks, punch audits, and corrections to MongoDB Atlas Cloud Vault
+            # On full sync (max_weeks == 0: initial login or Sync button), also sync full-year Dayforce paychecks
+            # and run the one-time 2020-2025 legacy paycheck archive sync if not yet completed.
+            if max_weeks == 0:
+                try:
+                    notify(92, "Syncing Paychecks", "Fetching full-year paychecks from Dayforce...")
+                    run_paycheck_sync(headless=True, max_details=12, progress_callback=None, sync_vault=False)
+                except Exception as pc_ex:
+                    print(f"[Paychecks] Background chain notice: {_scrub_portal_url(pc_ex)}")
+                if not _has_legacy_paychecks_synced():
+                    try:
+                        notify(96, "One-Time Legacy Archive", "Syncing 2020-2025 historical paychecks (one-time)...")
+                        leg_res = run_legacy_paycheck_sync(headless=True, batch_size=25, progress_callback=None, sync_vault=False)
+                        if isinstance(leg_res, dict) and leg_res.get("success"):
+                            _mark_legacy_paychecks_synced()
+                    except Exception as leg_ex:
+                        print(f"[Legacy Paychecks] Background chain notice: {_scrub_portal_url(leg_ex)}")
+                msg = f"Successfully synced {weeks_synced} week(s), leave bank & paychecks!"
+
+            # Single consolidated local + MongoDB Atlas Cloud Vault sync after all steps finish
             try:
                 vault_res = trigger_full_vault_sync()
                 if vault_res.get("cloud_synced"):
@@ -551,26 +568,8 @@ def run_timecard_sync(
             except Exception as v_ex:
                 print(f"[MongoDB] Notice: Could not sync to cloud vault: {v_ex}")
 
-            context.close()
-
-            # On full sync (max_weeks == 0: initial login or Sync button), also sync full-year Dayforce paychecks
-            # and run the one-time 2020-2025 legacy paycheck archive sync if not yet completed.
-            if max_weeks == 0:
-                try:
-                    notify(93, "Syncing Paychecks", "Fetching full-year paychecks from Dayforce...")
-                    run_paycheck_sync(headless=True, max_details=12, progress_callback=None)
-                except Exception as pc_ex:
-                    print(f"[Paychecks] Background chain notice: {_scrub_portal_url(pc_ex)}")
-                if not _has_legacy_paychecks_synced():
-                    try:
-                        notify(96, "One-Time Legacy Archive", "Syncing 2020-2025 historical paychecks (one-time)...")
-                        leg_res = run_legacy_paycheck_sync(headless=True, batch_size=25, progress_callback=None)
-                        if isinstance(leg_res, dict) and leg_res.get("success"):
-                            _mark_legacy_paychecks_synced()
-                    except Exception as leg_ex:
-                        print(f"[Legacy Paychecks] Background chain notice: {_scrub_portal_url(leg_ex)}")
-
-            notify(100, "Complete", f"Successfully synced {weeks_synced} week(s), leave bank & paychecks!")
+            log_sync_complete(sync_id, "SUCCESS", msg, weeks_synced)
+            notify(100, "Complete", msg)
             return {
                 "success": True,
                 "weeks_synced": weeks_synced,
@@ -597,6 +596,7 @@ def run_paycheck_sync(
     headless: bool = True,
     max_details: int = 6,
     progress_callback: Optional[Callable[[int, str, str, bool], None]] = None,
+    sync_vault: bool = True,
 ) -> Dict[str, Any]:
     """
     Navigates through the portal SSO entry URL to Dayforce Earnings, expands all 12 months
@@ -849,7 +849,6 @@ def run_paycheck_sync(
                             return false;
                         }
                     """)
-                    time.sleep(0.9)
                     try:
                         page.wait_for_selector("table.breakdown", timeout=6000)
                     except Exception:
@@ -868,10 +867,11 @@ def run_paycheck_sync(
                 except Exception as det_ex:
                     print(f"[Paychecks] Warning fetching detail for {stmt.get('statement_id')}: {det_ex}")
 
-            try:
-                trigger_full_vault_sync()
-            except Exception as v_ex:
-                print(f"[Paychecks] Vault sync warning: {v_ex}")
+            if sync_vault:
+                try:
+                    trigger_full_vault_sync()
+                except Exception as v_ex:
+                    print(f"[Paychecks] Vault sync warning: {v_ex}")
 
             msg = f"Synced {len(statements)} paychecks ({details_fetched} full breakdowns)!"
             notify(100, "Complete", msg)
@@ -898,6 +898,7 @@ def run_legacy_paycheck_sync(
     headless: bool = True,
     batch_size: int = 25,
     progress_callback: Optional[Callable[[int, str, str, bool], None]] = None,
+    sync_vault: bool = True,
 ) -> Dict[str, Any]:
     """
     Syncs historical paychecks (2020-2025) from the legacy paycheck archive portal in fast batches
@@ -1040,10 +1041,11 @@ def run_legacy_paycheck_sync(
                 except Exception as batch_ex:
                     print(f"[Legacy Paychecks] Batch {start + 1}-{end} warning: {_scrub_portal_url(batch_ex)}")
 
-            try:
-                trigger_full_vault_sync()
-            except Exception as v_ex:
-                print(f"[Legacy Paychecks] Vault sync warning: {v_ex}")
+            if sync_vault:
+                try:
+                    trigger_full_vault_sync()
+                except Exception as v_ex:
+                    print(f"[Legacy Paychecks] Vault sync warning: {v_ex}")
 
             msg = f"Synced {synced_total} legacy paycheck(s) into Archive ({total_found} total available)!"
             notify(100, "Complete", msg)

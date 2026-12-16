@@ -120,7 +120,10 @@
     }
   }
 
+  let cachedArchiveVault = null;
+
   function loadPermanentArchiveVault() {
+    if (cachedArchiveVault) return cachedArchiveVault;
     try {
       let raw = null;
       if (typeof window.AndroidNative !== 'undefined' && window.AndroidNative.loadArchiveJson) {
@@ -132,11 +135,24 @@
       if (raw) {
         const parsed = JSON.parse(raw);
         if (parsed && Array.isArray(parsed.archived_weeks)) {
+          cachedArchiveVault = parsed;
           return parsed;
         }
       }
     } catch (e) { }
     return { archived_weeks: [], week_details: {}, audit_logs: [], corrections: [], paychecks: [] };
+  }
+
+  function persistPermanentArchiveVault(archivePayload) {
+    cachedArchiveVault = archivePayload;
+    const serialized = JSON.stringify(archivePayload);
+    if (typeof window.AndroidNative !== 'undefined' && window.AndroidNative.saveArchiveJson) {
+      window.AndroidNative.saveArchiveJson(serialized);
+    }
+    try {
+      localStorage.setItem('timecard_archive_vault_permanent', serialized);
+    } catch (e) { }
+    return serialized;
   }
 
   function parseFloatClean(val, def = 0.0) {
@@ -703,21 +719,18 @@
           corrections: Array.from(corrMap.values()),
           paychecks: mergePaycheckLists(vault.paychecks || [], db.paychecks || [])
         };
-        const serializedArchive = JSON.stringify(archivePayload);
-        // Save to native Android vault file AND localStorage archive key for Apple / Web PWA persistence
-        if (typeof window.AndroidNative !== 'undefined' && window.AndroidNative.saveArchiveJson) {
-          window.AndroidNative.saveArchiveJson(serializedArchive);
-        }
-        localStorage.setItem('timecard_archive_vault_permanent', serializedArchive);
+        const serializedArchive = persistPermanentArchiveVault(archivePayload);
 
-        // Auto-sync with MongoDB cloud vault endpoint
-        try {
-          fetch('/api/archive/sync', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: serializedArchive
-          }).catch(() => { });
-        } catch (e) { }
+        // On non-Android Web/PWA, also sync with server MongoDB cloud vault endpoint
+        if (!isStandaloneAndroid()) {
+          try {
+            fetch('/api/archive/sync', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: serializedArchive
+            }).catch(() => { });
+          } catch (e) { }
+        }
       } catch (e) { }
     }
 
@@ -1113,11 +1126,7 @@
         corrections: vault.corrections || [],
         paychecks: mergedPaychecks
       };
-      const serialized = JSON.stringify(archivePayload);
-      if (typeof window.AndroidNative !== 'undefined' && window.AndroidNative.saveArchiveJson) {
-        window.AndroidNative.saveArchiveJson(serialized);
-      }
-      localStorage.setItem('timecard_archive_vault_permanent', serialized);
+      persistPermanentArchiveVault(archivePayload);
     } catch (e) { }
     return db.paychecks.length;
   }
@@ -1305,10 +1314,10 @@
           upsertPaychecks(parsedList);
           syncStoreMtimeFromNative();
         }
-        return String(parsedList.length);
+        return JSON.stringify({ ok: true, count: parsedList.length });
       } catch (e) {
         console.error('Failed ingesting legacy paychecks HTML:', e);
-        return '0';
+        return JSON.stringify({ ok: false, count: 0 });
       }
     },
     filterMissingLegacyPaycheckDtosJson: function (dtosJson) {
@@ -1324,15 +1333,6 @@
         return JSON.stringify(missing);
       } catch (e) {
         return dtosJson || '[]';
-      }
-    },
-    getPaychecksCount: function () {
-      try {
-        const db = loadDatabase();
-        const vault = loadPermanentArchiveVault();
-        return mergePaycheckLists(vault.paychecks || [], db.paychecks || []).length;
-      } catch (e) {
-        return 0;
       }
     },
     getSyncedFinalWeekDatesJson: function () {
@@ -1581,11 +1581,7 @@
         paychecks: mergePaycheckLists(vault.paychecks || [], body.paychecks || [])
       };
 
-      const serialized = JSON.stringify(updatedVault);
-      localStorage.setItem('timecard_archive_vault_permanent', serialized);
-      if (typeof window.AndroidNative !== 'undefined' && window.AndroidNative.saveArchiveJson) {
-        window.AndroidNative.saveArchiveJson(serialized);
-      }
+      persistPermanentArchiveVault(updatedVault);
 
       return makeJsonResponse({
         success: true,

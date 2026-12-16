@@ -1,12 +1,12 @@
 {
-  "version": "2.9.2",
-  "build": 2026121601,
+  "version": "2.10.0",
+  "build": 2026121602,
   "min_apk_version": 1,
-  "release_notes": "Merge one-time 2020-2025 legacy paycheck sync into Sync Now, then automatically revert to fast standard sync",
+  "release_notes": "Faster all-around syncing, archive vault caching, dead-code removal, and legacy count fix",
   "github_repo": "solotreason/TvC",
   "ota_bundle_url": "https://github.com/solotreason/TvC/releases/latest/download/ota_bundle.zip",
   "apk_url": "https://github.com/solotreason/TvC/releases/latest/download/Timecard-Tracker.apk",
-  "apk_build": 2026121601,
-  "ota_sha256": "e15434fe1b620e9d54f53313443c3cb8c6ade255870061e6d24aa4b1d12829d3",
-  "apk_sha256": "a76af36cf7a06def2882aa6599495e41d8eb53d63d402e35bb88cdffe27a859d"
+  "apk_build": 2026121602,
+  "ota_sha256": "12f53ca16b27ae30d224c6bdff8cfa3e5d6bd5ec71e26b404171c7b7cd825a6d",
+  "apk_sha256": "7a009be70015187fb47e47d40201c9716e4aadd1d55851af35f03d6aa10bd934"
 }

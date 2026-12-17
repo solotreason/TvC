@@ -7,6 +7,7 @@ import sqlite3
 import json
 import os
 import re
+import threading
 from datetime import datetime
 from typing import Dict, Any, List, Optional
 
@@ -700,6 +701,22 @@ def get_active_and_archived_weeks(limit: int = ACTIVE_WEEK_LIMIT) -> Dict[str, L
 
 
 _ARCHIVE_VAULT_CACHE: Dict[str, Any] = {"key": None, "data": None}
+_ARCHIVE_FILE_LOCK = threading.Lock()
+
+
+def _write_archive_vault_atomic(payload: Dict[str, Any]) -> None:
+    with _ARCHIVE_FILE_LOCK:
+        os.makedirs(os.path.dirname(ARCHIVE_FILE), exist_ok=True)
+        tmp_path = f"{ARCHIVE_FILE}.tmp"
+        with open(tmp_path, "w", encoding="utf-8") as f:
+            json.dump(payload, f, indent=2)
+        os.replace(tmp_path, ARCHIVE_FILE)
+        try:
+            os.chmod(ARCHIVE_FILE, 0o600)
+        except Exception:
+            pass
+        _ARCHIVE_VAULT_CACHE["key"] = None
+        _ARCHIVE_VAULT_CACHE["data"] = None
 
 
 def load_archive_vault() -> Dict[str, Any]:
@@ -730,9 +747,7 @@ def load_archive_vault() -> Dict[str, Any]:
             if emp_id:
                 cloud_doc = fetch_cloud_archive(emp_id)
                 if cloud_doc and cloud_doc.get("archived_weeks"):
-                    os.makedirs(os.path.dirname(ARCHIVE_FILE), exist_ok=True)
-                    with open(ARCHIVE_FILE, "w", encoding="utf-8") as f:
-                        json.dump(cloud_doc, f, indent=2)
+                    _write_archive_vault_atomic(cloud_doc)
                     return cloud_doc
         except Exception:
             pass
@@ -825,11 +840,9 @@ def trigger_full_vault_sync(emp_id: Optional[str] = None) -> Dict[str, Any]:
         "paychecks": all_merged_paychecks,
     }
     try:
-        os.makedirs(os.path.dirname(ARCHIVE_FILE), exist_ok=True)
-        with open(ARCHIVE_FILE, "w", encoding="utf-8") as f:
-            json.dump(archive_payload, f, indent=2)
+        _write_archive_vault_atomic(archive_payload)
     except Exception as ex:
-        print(f"[Archive] Warning writing local vault: {ex}")
+        print(f"[Archive] Warning writing local vault: {type(ex).__name__}")
 
     # Synchronize with MongoDB Atlas Cloud Vault
     cloud_result = {"success": False}

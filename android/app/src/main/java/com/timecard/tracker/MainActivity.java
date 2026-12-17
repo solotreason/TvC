@@ -71,8 +71,8 @@ public class MainActivity extends Activity {
     private static final String PREF_KEY_GITHUB_REPO = "github_repo";
     private static final String PREF_LEGACY_PAYCHECKS_SYNCED = "legacy_paychecks_synced_v1";
     private static final String PREF_DAYFORCE_HISTORY_SYNCED = "dayforce_history_synced_v1";
-    private static final long APP_BASE_BUILD = 2026121606L;
-    private static final String APP_BASE_VERSION = "2.11.1";
+    private static final long APP_BASE_BUILD = 2026121608L;
+    private static final String APP_BASE_VERSION = "2.12.0";
 
     private static final int MAX_ZIP_ENTRIES = 256;
     private static final long MAX_ZIP_TOTAL_BYTES = 50L * 1024L * 1024L;
@@ -286,6 +286,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        WebView.setWebContentsDebuggingEnabled(false);
 
         Window window = getWindow();
         window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
@@ -331,7 +332,7 @@ public class MainActivity extends Activity {
                         downloadAndInstallApk(urlStr);
                         return true;
                     }
-                    if ("https".equals(scheme) || "http".equals(scheme)) {
+                    if ("https".equals(scheme)) {
                         try {
                             Intent browserIntent = new Intent(Intent.ACTION_VIEW, uri);
                             startActivity(browserIntent);
@@ -422,8 +423,14 @@ public class MainActivity extends Activity {
 
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                Uri uri = request != null ? request.getUrl() : null;
+                String targetUrl = uri != null ? uri.toString() : "";
+                String scheme = (uri != null && uri.getScheme() != null) ? uri.getScheme().toLowerCase(Locale.US) : "";
+                // Block non-HTTPS / dangerous URI schemes (file://, content://, intent://, etc.)
+                if (!targetUrl.isEmpty() && !"https".equals(scheme) && !"about".equals(scheme)) {
+                    return true;
+                }
                 if (request == null || request.isForMainFrame()) {
-                    String targetUrl = (request != null && request.getUrl() != null) ? request.getUrl().toString() : "";
                     updateOverlayVisibilityForUrl(view, targetUrl);
                 }
                 return false;

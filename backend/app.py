@@ -96,7 +96,7 @@ def _load_version_metadata() -> dict:
 def _sanitize_emp_id(raw_emp_id: Optional[str]) -> Optional[str]:
     if not raw_emp_id or not isinstance(raw_emp_id, str):
         return None
-    cleaned = re.sub(r"[\x00-\x1f\x7f]", "", raw_emp_id).strip()
+    cleaned = re.sub(r"[^A-Za-z0-9_.-]", "", raw_emp_id.strip())
     return cleaned[:128] if cleaned else None
 
 

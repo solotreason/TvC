@@ -12,6 +12,8 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.PowerManager;
 import android.provider.Settings;
+import android.security.keystore.KeyGenParameterSpec;
+import android.security.keystore.KeyProperties;
 import android.util.Base64;
 import android.webkit.CookieManager;
 import android.webkit.WebResourceResponse;
@@ -29,6 +31,7 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.security.KeyStore;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
@@ -37,6 +40,11 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+
+import javax.crypto.Cipher;
+import javax.crypto.KeyGenerator;
+import javax.crypto.SecretKey;
+import javax.crypto.spec.GCMParameterSpec;
 
 /**
  * Shared portal URL resolution, synchronized atomic disk storage, WebView asset/auth helpers,
@@ -82,8 +90,79 @@ final class PortalHelper {
 
     private static final Object FILE_LOCK = new Object();
     private static final Object NOTIF_LOCK = new Object();
+    private static final String KEYSTORE_PROVIDER = "AndroidKeyStore";
+    private static final String VAULT_KEY_ALIAS = "tvc_vault_aes256_gcm_v1";
+    private static final String ENC_PREFIX = "TVC_ENC_V1:";
+    private static final int GCM_IV_BYTES = 12;
+    private static final int GCM_TAG_BITS = 128;
 
     private PortalHelper() {}
+
+    private static boolean isSensitiveEncryptedFile(String filename) {
+        return STORE_FILENAME.equals(filename) || ARCHIVE_FILENAME.equals(filename);
+    }
+
+    private static SecretKey getOrCreateVaultKey() throws Exception {
+        KeyStore ks = KeyStore.getInstance(KEYSTORE_PROVIDER);
+        ks.load(null);
+        if (ks.containsAlias(VAULT_KEY_ALIAS)) {
+            KeyStore.Entry entry = ks.getEntry(VAULT_KEY_ALIAS, null);
+            if (entry instanceof KeyStore.SecretKeyEntry) {
+                return ((KeyStore.SecretKeyEntry) entry).getSecretKey();
+            }
+        }
+        KeyGenerator keyGen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE_PROVIDER);
+        KeyGenParameterSpec spec = new KeyGenParameterSpec.Builder(
+                VAULT_KEY_ALIAS,
+                KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT
+        )
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setKeySize(256)
+                .build();
+        keyGen.init(spec);
+        return keyGen.generateKey();
+    }
+
+    private static String encryptSensitiveContent(String filename, String plaintext) {
+        if (plaintext == null || plaintext.isEmpty() || !isSensitiveEncryptedFile(filename)) {
+            return plaintext;
+        }
+        try {
+            Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+            cipher.init(Cipher.ENCRYPT_MODE, getOrCreateVaultKey());
+            byte[] iv = cipher.getIV();
+            byte[] ct = cipher.doFinal(plaintext.getBytes(StandardCharsets.UTF_8));
+            byte[] combined = new byte[iv.length + ct.length];
+            System.arraycopy(iv, 0, combined, 0, iv.length);
+            System.arraycopy(ct, 0, combined, iv.length, ct.length);
+            return ENC_PREFIX + Base64.encodeToString(combined, Base64.NO_WRAP);
+        } catch (Exception ignored) {
+            // Fallback gracefully on unsupported emulators without losing user data
+            return plaintext;
+        }
+    }
+
+    private static String decryptIfEncrypted(String raw) {
+        if (raw == null || !raw.startsWith(ENC_PREFIX)) {
+            return raw != null ? raw : "";
+        }
+        try {
+            byte[] combined = Base64.decode(raw.substring(ENC_PREFIX.length()), Base64.NO_WRAP);
+            if (combined.length <= GCM_IV_BYTES) {
+                return "";
+            }
+            byte[] iv = new byte[GCM_IV_BYTES];
+            byte[] ct = new byte[combined.length - GCM_IV_BYTES];
+            System.arraycopy(combined, 0, iv, 0, GCM_IV_BYTES);
+            System.arraycopy(combined, GCM_IV_BYTES, ct, 0, ct.length);
+            Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+            cipher.init(Cipher.DECRYPT_MODE, getOrCreateVaultKey(), new GCMParameterSpec(GCM_TAG_BITS, iv));
+            return new String(cipher.doFinal(ct), StandardCharsets.UTF_8);
+        } catch (Exception ignored) {
+            return "";
+        }
+    }
 
     /** Resolves the configured portal base URL from portal_config.json or encoded default. */
     static String getPortalBaseUrl(Context context) {
@@ -155,25 +234,27 @@ final class PortalHelper {
         }
     }
 
-    /** Reads a UTF-8 file inside app filesDir under the shared file lock, or empty string if absent. */
+    /** Reads a UTF-8 file inside app filesDir under the shared file lock, transparently decrypting AES-256-GCM vaults. */
     static String readFileString(Context context, String filename) {
         synchronized (FILE_LOCK) {
             try {
                 File f = new File(context.getFilesDir(), filename);
                 if (!f.exists() || f.length() == 0) return "";
-                return new String(readFileFully(f), StandardCharsets.UTF_8);
+                String raw = new String(readFileFully(f), StandardCharsets.UTF_8);
+                return decryptIfEncrypted(raw);
             } catch (Exception ignored) {}
             return "";
         }
     }
 
-    /** Atomically writes UTF-8 text to a file in app filesDir to prevent torn JSON reads. */
+    /** Atomically writes UTF-8 text to a file in app filesDir, encrypting sensitive store/archive JSON with Android Keystore AES-256-GCM. */
     static void writeTextFileAtomic(Context context, String filename, String content) {
         if (content == null) return;
         synchronized (FILE_LOCK) {
             File target = new File(context.getFilesDir(), filename);
             File tmp = new File(context.getFilesDir(), filename + ".tmp");
-            byte[] bytes = content.getBytes(StandardCharsets.UTF_8);
+            String payload = encryptSensitiveContent(filename, content);
+            byte[] bytes = payload.getBytes(StandardCharsets.UTF_8);
             try (FileOutputStream fos = new FileOutputStream(tmp, false)) {
                 fos.write(bytes);
                 fos.flush();
@@ -628,13 +709,13 @@ final class PortalHelper {
                     return;
                 }
 
-                byte[] existingBytes = readFileFully(f);
-                if (existingBytes.length == 0) {
+                String existingStr = readFileString(context, ARCHIVE_FILENAME);
+                if (existingStr.isEmpty()) {
                     writeTextFileAtomic(context, ARCHIVE_FILENAME, jsonInput);
                     return;
                 }
 
-                JSONObject existing = new JSONObject(new String(existingBytes, StandardCharsets.UTF_8));
+                JSONObject existing = new JSONObject(existingStr);
                 JSONObject combined = new JSONObject();
 
                 String empId = incoming.optString("emp_id", "");

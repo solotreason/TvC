@@ -110,10 +110,13 @@
     cachedDb = dbObj;
     try {
       const serialized = JSON.stringify(dbObj);
-      localStorage.setItem(STORAGE_KEY, serialized);
       if (typeof window.AndroidNative !== 'undefined' && window.AndroidNative.saveStateJson) {
+        // Standalone Android: persist ONLY to hardware-encrypted native keystore file, never unencrypted WebView localStorage
         window.AndroidNative.saveStateJson(serialized);
         syncStoreMtimeFromNative();
+        try { localStorage.removeItem(STORAGE_KEY); } catch (e2) { }
+      } else {
+        localStorage.setItem(STORAGE_KEY, serialized);
       }
     } catch (e) {
       console.error('Failed to save on-device store:', e);
@@ -126,11 +129,17 @@
     if (cachedArchiveVault) return cachedArchiveVault;
     try {
       let raw = null;
-      if (typeof window.AndroidNative !== 'undefined' && window.AndroidNative.loadArchiveJson) {
+      const hasNative = (typeof window.AndroidNative !== 'undefined' && window.AndroidNative.loadArchiveJson);
+      if (hasNative) {
         raw = window.AndroidNative.loadArchiveJson();
       }
       if (!raw) {
         raw = localStorage.getItem('timecard_archive_vault_permanent');
+        if (raw && hasNative && window.AndroidNative.saveArchiveJson) {
+          // One-time migration from legacy WebView localStorage into encrypted native vault
+          window.AndroidNative.saveArchiveJson(raw);
+          try { localStorage.removeItem('timecard_archive_vault_permanent'); } catch (e2) { }
+        }
       }
       if (raw) {
         const parsed = JSON.parse(raw);
@@ -147,11 +156,14 @@
     cachedArchiveVault = archivePayload;
     const serialized = JSON.stringify(archivePayload);
     if (typeof window.AndroidNative !== 'undefined' && window.AndroidNative.saveArchiveJson) {
+      // Standalone Android: persist ONLY to hardware-encrypted native keystore file, never unencrypted WebView localStorage
       window.AndroidNative.saveArchiveJson(serialized);
+      try { localStorage.removeItem('timecard_archive_vault_permanent'); } catch (e2) { }
+    } else {
+      try {
+        localStorage.setItem('timecard_archive_vault_permanent', serialized);
+      } catch (e) { }
     }
-    try {
-      localStorage.setItem('timecard_archive_vault_permanent', serialized);
-    } catch (e) { }
     return serialized;
   }
 
@@ -324,8 +336,10 @@
       };
 
       const accKey = rawDateAttr || dateStr;
-      const accTr = (accKey ? (doc.querySelector(`tr.acc${CSS.escape(accKey)}`) || doc.querySelector(`tr[class*="acc${accKey}"]`)) : null)
-        || (dateStr && dateStr !== accKey ? (doc.querySelector(`tr.acc${CSS.escape(dateStr)}`) || doc.querySelector(`tr[class*="acc${dateStr}"]`)) : null);
+      const safeAccKey = accKey ? CSS.escape(accKey) : '';
+      const safeDateStr = dateStr ? CSS.escape(dateStr) : '';
+      const accTr = (safeAccKey ? (doc.querySelector(`tr.acc${safeAccKey}`) || doc.querySelector(`tr[class*="acc${safeAccKey}"]`)) : null)
+        || (safeDateStr && dateStr !== accKey ? (doc.querySelector(`tr.acc${safeDateStr}`) || doc.querySelector(`tr[class*="acc${safeDateStr}"]`)) : null);
       if (accTr) {
         const detailTbody = accTr.querySelector('tbody');
         if (detailTbody) {

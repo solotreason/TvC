@@ -1,12 +1,12 @@
 {
-  "version": "2.11.0",
-  "build": 2026121605,
+  "version": "2.11.1",
+  "build": 2026121606,
   "min_apk_version": 1,
-  "release_notes": "Security hardening: DOM XSS escaping, Android HTTPS-only + no backup + OTA host/redirect allowlist, WebView lockdown, CSRF & CSP headers",
+  "release_notes": "Skip past/legacy paychecks once synced and only check newest Dayforce month on new pay weeks",
   "github_repo": "solotreason/TvC",
   "ota_bundle_url": "https://github.com/solotreason/TvC/releases/latest/download/ota_bundle.zip",
   "apk_url": "https://github.com/solotreason/TvC/releases/latest/download/Timecard-Tracker.apk",
-  "apk_build": 2026121605,
-  "ota_sha256": "246b4229aea488a0e008b688bf07e71a26fe043fd0c165cf515dab273ca194e8",
-  "apk_sha256": "dbab91ef638241e6da4604c45b59821369936c4348e3ff70ea775498dbee81aa"
+  "apk_build": 2026121606,
+  "ota_sha256": "9629f0722f02c42abbee24940b4d55ae91c085bd5baf1ee21f9fad06aaf6f72d",
+  "apk_sha256": "9008b7760b6be57d8257a0aa3a4f088424e22211b844b1e167ae93521403d9e7"
 }

@@ -70,8 +70,9 @@ public class MainActivity extends Activity {
     private static final String PREFS_NAME = "tvc_prefs";
     private static final String PREF_KEY_GITHUB_REPO = "github_repo";
     private static final String PREF_LEGACY_PAYCHECKS_SYNCED = "legacy_paychecks_synced_v1";
-    private static final long APP_BASE_BUILD = 2026121605L;
-    private static final String APP_BASE_VERSION = "2.11.0";
+    private static final String PREF_DAYFORCE_HISTORY_SYNCED = "dayforce_history_synced_v1";
+    private static final long APP_BASE_BUILD = 2026121606L;
+    private static final String APP_BASE_VERSION = "2.11.1";
 
     private static final int MAX_ZIP_ENTRIES = 256;
     private static final long MAX_ZIP_TOTAL_BYTES = 50L * 1024L * 1024L;
@@ -145,11 +146,30 @@ public class MainActivity extends Activity {
         } catch (Exception ignored) {}
     }
 
+    private boolean isDayforceHistorySynced() {
+        try {
+            return getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+                    .getBoolean(PREF_DAYFORCE_HISTORY_SYNCED, false);
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    private void markDayforceHistorySynced() {
+        try {
+            getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+                    .edit()
+                    .putBoolean(PREF_DAYFORCE_HISTORY_SYNCED, true)
+                    .apply();
+        } catch (Exception ignored) {}
+    }
+
     /**
      * Completes Dayforce sync — or, if this is a full Sync and the one-time 2020-2025 legacy
      * paycheck archive has not been synced yet, seamlessly runs it once before finishing.
      */
     private void finishDayforceOrChainLegacy(String doneMsg, int syncCount, int generation) {
+        markDayforceHistorySynced();
         CookieManager.getInstance().flush();
         if (weeksSyncedCount > 0 && requestedMaxWeeks == 0 && !isLegacyPaychecksSynced()) {
             chainedFullSyncDoneMsg = doneMsg;
@@ -1520,6 +1540,35 @@ public class MainActivity extends Activity {
 
     private void startChainedDayforcePaycheckSync(final int generation) {
         if (!isSyncRunning || generation != syncGeneration) return;
+        // Once historical Dayforce + Legacy paychecks have been synced, skip Dayforce completely
+        // if this week's paycheck (<= 5 days old) is already saved in the Archive vault.
+        if (isDayforceHistorySynced() && isLegacyPaychecksSynced() && dashboardWebView != null) {
+            String ageJs = "(function(){try{return (window.TimecardBridge && window.TimecardBridge.getLatestDayforcePaycheckAgeDays) ? window.TimecardBridge.getLatestDayforcePaycheckAgeDays() : 9999;}catch(e){return 9999;}})()";
+            dashboardWebView.evaluateJavascript(ageJs, ageVal -> {
+                if (!isSyncRunning || generation != syncGeneration) return;
+                int ageDays = 9999;
+                try {
+                    ageDays = Integer.parseInt(ageVal != null ? ageVal.replace("\"", "").trim() : "9999");
+                } catch (Exception ignored) {}
+                if (ageDays <= 5) {
+                    CookieManager.getInstance().flush();
+                    sendFinishToDashboard(
+                            true,
+                            "Synced " + weeksSyncedCount + " week(s) & Time Off (paychecks up to date)!",
+                            weeksSyncedCount,
+                            false
+                    );
+                    return;
+                }
+                launchChainedDayforceSyncNow(generation);
+            });
+            return;
+        }
+        launchChainedDayforceSyncNow(generation);
+    }
+
+    private void launchChainedDayforceSyncNow(final int generation) {
+        if (!isSyncRunning || generation != syncGeneration) return;
         lastDayforceDiag = "";
         armSyncWatchdog(generation, 110_000L);
         if (scraperWebView != null) {
@@ -1527,7 +1576,10 @@ public class MainActivity extends Activity {
             scraperWebView.getSettings().setUserAgentString(USER_AGENT_DESKTOP);
         }
         hideOverlayKeepLayoutBehindDashboard();
-        sendProgressToDashboard(92, "Syncing Paychecks", "Fetching full-year paychecks from Dayforce...", false);
+        String msg = isDayforceHistorySynced()
+                ? "Checking Dayforce for this week's new paycheck..."
+                : "Fetching full-year paychecks from Dayforce (first-time archive)...";
+        sendProgressToDashboard(92, "Syncing Paychecks", msg, false);
         scraperWebView.loadUrl(getPaycheckPortalUrl());
         mainHandler.postDelayed(() -> pollForDayforceEarnings(0, generation, false), 900);
     }
@@ -1616,8 +1668,13 @@ public class MainActivity extends Activity {
                 lastDayforceDiag = state + " @ " + parts[1];
             }
             if ("GRID_READY".equals(state)) {
-                sendProgressToDashboard(45, "Expanding Months", "Expanding all 12 months of pay statements...", false);
-                expandDayforceMonthsAndIngest(0, generation);
+                if (isDayforceHistorySynced()) {
+                    sendProgressToDashboard(93, "Checking Latest Paycheck", "Scanning newest month on Dayforce...", false);
+                    ingestDayforceGridAndDetails(generation);
+                } else {
+                    sendProgressToDashboard(45, "Expanding Months", "Expanding all 12 months of pay statements (first-time)...", false);
+                    expandDayforceMonthsAndIngest(0, generation);
+                }
             } else if ("ON_DAYFORCE".equals(state)) {
                 hideOverlayKeepLayoutBehindDashboard();
                 boolean isHubReady = lastDayforceDiag.contains("[hub-ready]");
@@ -1683,36 +1740,42 @@ public class MainActivity extends Activity {
                 mainHandler.postDelayed(() -> expandDayforceMonthsAndIngest(expandPass + 1, generation), 550);
                 return;
             }
-            // All months expanded -> ingest statement list from #dgrid_0 subtree only (85% smaller payload)
-            scraperWebView.evaluateJavascript("(function(){var g = document.querySelector('#dgrid_0'); return g ? g.outerHTML : (document.documentElement ? document.documentElement.outerHTML : '');})()", htmlJson -> {
+            ingestDayforceGridAndDetails(generation);
+        });
+    }
+
+    private void ingestDayforceGridAndDetails(final int generation) {
+        if (!isSyncRunning || generation != syncGeneration) return;
+        // Ingest statement list from #dgrid_0 subtree only (85% smaller payload)
+        scraperWebView.evaluateJavascript("(function(){var g = document.querySelector('#dgrid_0'); return g ? g.outerHTML : (document.documentElement ? document.documentElement.outerHTML : '');})()", htmlJson -> {
+            if (!isSyncRunning || generation != syncGeneration) return;
+            String rawHtml = unquoteJsString(htmlJson);
+            String bridgeJs = "(function(){try{return (window.TimecardBridge && window.TimecardBridge.ingestPaychecksHtml) ? window.TimecardBridge.ingestPaychecksHtml("
+                    + quoteForJs(rawHtml) + ") : '[]';}catch(e){return '[]';}})()";
+            dashboardWebView.evaluateJavascript(bridgeJs, stmtsJson -> {
                 if (!isSyncRunning || generation != syncGeneration) return;
-                String rawHtml = unquoteJsString(htmlJson);
-                String bridgeJs = "(function(){try{return (window.TimecardBridge && window.TimecardBridge.ingestPaychecksHtml) ? window.TimecardBridge.ingestPaychecksHtml("
-                        + quoteForJs(rawHtml) + ") : '[]';}catch(e){return '[]';}})()";
-                dashboardWebView.evaluateJavascript(bridgeJs, stmtsJson -> {
+                final String cleanAll = unquoteJsString(stmtsJson);
+                int maxDetails = isDayforceHistorySynced() ? 2 : 12;
+                String filterJs = "(function(){try{return (window.TimecardBridge && window.TimecardBridge.filterMissingPaycheckDetailIdsJson) ? window.TimecardBridge.filterMissingPaycheckDetailIdsJson("
+                        + quoteForJs(cleanAll) + ", " + maxDetails + ") : " + quoteForJs(cleanAll) + ";}catch(e){return '[]';}})()";
+                dashboardWebView.evaluateJavascript(filterJs, missingJson -> {
                     if (!isSyncRunning || generation != syncGeneration) return;
-                    final String cleanAll = unquoteJsString(stmtsJson);
-                    String filterJs = "(function(){try{return (window.TimecardBridge && window.TimecardBridge.filterMissingPaycheckDetailIdsJson) ? window.TimecardBridge.filterMissingPaycheckDetailIdsJson("
-                            + quoteForJs(cleanAll) + ", 12) : " + quoteForJs(cleanAll) + ";}catch(e){return '[]';}})()";
-                    dashboardWebView.evaluateJavascript(filterJs, missingJson -> {
-                        if (!isSyncRunning || generation != syncGeneration) return;
-                        try {
-                            JSONArray allArr = new JSONArray(cleanAll);
-                            JSONArray neededArr = new JSONArray(unquoteJsString(missingJson));
-                            if (neededArr.length() == 0) {
-                                String doneMsg = weeksSyncedCount > 0
-                                        ? "Synced " + weeksSyncedCount + " week(s), Time Off & " + allArr.length() + " paychecks (up to date)!"
-                                        : "All " + allArr.length() + " paychecks up to date!";
-                                finishDayforceOrChainLegacy(doneMsg, Math.max(weeksSyncedCount, allArr.length()), generation);
-                                return;
-                            }
-                            sendProgressToDashboard(94, "Statements Loaded", "Fetching " + neededArr.length() + " new paycheck breakdown(s)...", false);
-                            fetchDayforceStatementDetail(neededArr, 0, neededArr.length(), 0, generation);
-                        } catch (Exception e) {
-                            CookieManager.getInstance().flush();
-                            sendFinishToDashboard(true, "Paychecks synced!", 0, false);
+                    try {
+                        JSONArray allArr = new JSONArray(cleanAll);
+                        JSONArray neededArr = new JSONArray(unquoteJsString(missingJson));
+                        if (neededArr.length() == 0) {
+                            String doneMsg = weeksSyncedCount > 0
+                                    ? "Synced " + weeksSyncedCount + " week(s), Time Off & paychecks (up to date)!"
+                                    : "All " + allArr.length() + " paychecks up to date!";
+                            finishDayforceOrChainLegacy(doneMsg, Math.max(weeksSyncedCount, allArr.length()), generation);
+                            return;
                         }
-                    });
+                        sendProgressToDashboard(94, "Statements Loaded", "Fetching " + neededArr.length() + " new paycheck breakdown(s)...", false);
+                        fetchDayforceStatementDetail(neededArr, 0, neededArr.length(), 0, generation);
+                    } catch (Exception e) {
+                        CookieManager.getInstance().flush();
+                        sendFinishToDashboard(true, "Paychecks synced!", 0, false);
+                    }
                 });
             });
         });

@@ -1383,6 +1383,25 @@
         return statementsJson || '[]';
       }
     },
+    getLatestDayforcePaycheckAgeDays: function () {
+      try {
+        const db = loadDatabase();
+        const vault = loadPermanentArchiveVault();
+        const merged = mergePaycheckLists(vault.paychecks || [], db.paychecks || []);
+        let newestMs = 0;
+        merged.forEach(p => {
+          if (!p || !p.pay_date) return;
+          if (p.details && p.details.source === 'legacy_vpaychk') return;
+          if (Number(p.gross_pay) <= 0.005) return;
+          const ms = parseIsoDateMs(p.pay_date);
+          if (ms !== null && ms > newestMs) newestMs = ms;
+        });
+        if (!newestMs) return 9999;
+        return Math.max(0, Math.floor((Date.now() - newestMs) / 86400000));
+      } catch (e) {
+        return 9999;
+      }
+    },
     getStoreSnapshot: function () {
       return loadDatabase();
     },

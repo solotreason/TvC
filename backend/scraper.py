@@ -54,6 +54,48 @@ PROJECT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SESSION_DIR = os.path.join(PROJECT_DIR, ".portal_session")
 AUTH_MARKER_FILE = os.path.join(SESSION_DIR, ".authenticated")
 LEGACY_SYNCED_MARKER_FILE = os.path.join(SESSION_DIR, ".legacy_paychecks_synced")
+DAYFORCE_HISTORY_MARKER_FILE = os.path.join(SESSION_DIR, ".dayforce_history_synced")
+
+
+def _has_dayforce_history_synced() -> bool:
+    return os.path.isfile(DAYFORCE_HISTORY_MARKER_FILE)
+
+
+def _mark_dayforce_history_synced():
+    try:
+        os.makedirs(SESSION_DIR, exist_ok=True)
+        with open(DAYFORCE_HISTORY_MARKER_FILE, "w", encoding="utf-8") as f:
+            f.write(str(int(time.time())))
+    except Exception:
+        pass
+
+
+def _latest_dayforce_paycheck_age_days() -> int:
+    try:
+        from datetime import datetime, timezone
+        from .database import get_all_paychecks
+        newest_dt = None
+        for p in get_all_paychecks(include_vault=True):
+            if not isinstance(p, dict):
+                continue
+            det = p.get("details")
+            if isinstance(det, dict) and det.get("source") == "legacy_vpaychk":
+                continue
+            if float(p.get("gross_pay") or 0.0) <= 0.005:
+                continue
+            pd = str(p.get("pay_date") or "").strip()
+            if len(pd) == 10:
+                try:
+                    dt = datetime.strptime(pd, "%Y-%m-%d").replace(tzinfo=timezone.utc)
+                    if newest_dt is None or dt > newest_dt:
+                        newest_dt = dt
+                except Exception:
+                    pass
+        if newest_dt is None:
+            return 9999
+        return max(0, (datetime.now(timezone.utc) - newest_dt).days)
+    except Exception:
+        return 9999
 
 
 def _has_legacy_paychecks_synced() -> bool:
@@ -542,14 +584,30 @@ def run_timecard_sync(
             msg = f"Successfully synced {weeks_synced} week(s) & Time Off entitlements."
             context.close()
 
-            # On full sync (max_weeks == 0: initial login or Sync button), also sync full-year Dayforce paychecks
+            # On full sync (max_weeks == 0: initial login or Sync button), sync Dayforce paychecks
+            # only if history isn't synced yet OR a new pay week has arrived (> 5 days since latest paycheck),
             # and run the one-time 2020-2025 legacy paycheck archive sync if not yet completed.
             if max_weeks == 0:
-                try:
-                    notify(92, "Syncing Paychecks", "Fetching full-year paychecks from Dayforce...")
-                    run_paycheck_sync(headless=True, max_details=12, progress_callback=None, sync_vault=False)
-                except Exception as pc_ex:
-                    print(f"[Paychecks] Background chain notice: {_scrub_portal_url(pc_ex)}")
+                history_done = _has_dayforce_history_synced()
+                need_dayforce = (not history_done) or (_latest_dayforce_paycheck_age_days() > 5)
+                if need_dayforce:
+                    try:
+                        notify(
+                            92,
+                            "Syncing Paychecks",
+                            "Checking Dayforce for this week's new paycheck..." if history_done else "Fetching full-year paychecks from Dayforce...",
+                        )
+                        df_res = run_paycheck_sync(
+                            headless=True,
+                            max_details=2 if history_done else 12,
+                            progress_callback=None,
+                            sync_vault=False,
+                            expand_all_months=not history_done,
+                        )
+                        if isinstance(df_res, dict) and df_res.get("success"):
+                            _mark_dayforce_history_synced()
+                    except Exception as pc_ex:
+                        print(f"[Paychecks] Background chain notice: {_scrub_portal_url(pc_ex)}")
                 if not _has_legacy_paychecks_synced():
                     try:
                         notify(96, "One-Time Legacy Archive", "Syncing 2020-2025 historical paychecks (one-time)...")
@@ -597,6 +655,7 @@ def run_paycheck_sync(
     max_details: int = 6,
     progress_callback: Optional[Callable[[int, str, str, bool], None]] = None,
     sync_vault: bool = True,
+    expand_all_months: bool = True,
 ) -> Dict[str, Any]:
     """
     Navigates through the portal SSO entry URL to Dayforce Earnings, expands all 12 months
@@ -740,29 +799,31 @@ def run_paycheck_sync(
                     context.close()
                     return {"success": False, "error": msg}
 
-            time.sleep(0.8)
-            notify(45, "Expanding Months", "Expanding all 12 months of pay statements...")
-
-            # Expand every collapsed month group row (.ui-icon-triangle-1-e)
-            for _ in range(16):
-                clicked = page.evaluate("""
-                    () => {
-                        const rows = document.querySelectorAll('#dgrid_0 .dgrid-row.dgrid-collapsableRow');
-                        let count = 0;
-                        for (const row of rows) {
-                            const collapsed = row.querySelector('.dgrid-expando-icon.ui-icon-triangle-1-e');
-                            const btn = row.querySelector('button.dgrid-cell-tree-button');
-                            if (collapsed && btn) {
-                                btn.click();
-                                count++;
+            time.sleep(0.5)
+            if expand_all_months:
+                notify(45, "Expanding Months", "Expanding all 12 months of pay statements...")
+                # Expand every collapsed month group row (.ui-icon-triangle-1-e)
+                for _ in range(16):
+                    clicked = page.evaluate("""
+                        () => {
+                            const rows = document.querySelectorAll('#dgrid_0 .dgrid-row.dgrid-collapsableRow');
+                            let count = 0;
+                            for (const row of rows) {
+                                const collapsed = row.querySelector('.dgrid-expando-icon.ui-icon-triangle-1-e');
+                                const btn = row.querySelector('button.dgrid-cell-tree-button');
+                                if (collapsed && btn) {
+                                    btn.click();
+                                    count++;
+                                }
                             }
+                            return count;
                         }
-                        return count;
-                    }
-                """)
-                if not clicked:
-                    break
-                time.sleep(0.6)
+                    """)
+                    if not clicked:
+                        break
+                    time.sleep(0.5)
+            else:
+                notify(50, "Checking Latest Paycheck", "Scanning newest month on Dayforce...")
 
             grid_html = page.content()
             statements = parse_dayforce_earnings_html(grid_html)

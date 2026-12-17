@@ -71,8 +71,8 @@ public class MainActivity extends Activity {
     private static final String PREF_KEY_GITHUB_REPO = "github_repo";
     private static final String PREF_LEGACY_PAYCHECKS_SYNCED = "legacy_paychecks_synced_v1";
     private static final String PREF_DAYFORCE_HISTORY_SYNCED = "dayforce_history_synced_v1";
-    private static final long APP_BASE_BUILD = 2026121608L;
-    private static final String APP_BASE_VERSION = "2.12.0";
+    private static final long APP_BASE_BUILD = 2026121609L;
+    private static final String APP_BASE_VERSION = "2.13.0";
 
     private static final int MAX_ZIP_ENTRIES = 256;
     private static final long MAX_ZIP_TOTAL_BYTES = 50L * 1024L * 1024L;
@@ -2594,8 +2594,9 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
-        public void downloadAndInstallApk(String customUrl) {
-            mainHandler.post(() -> MainActivity.this.downloadAndInstallApk(customUrl));
+        public void downloadAndInstallApk(String ignoredCustomUrl) {
+            // Always resolve APK URL from the verified pinned GitHub Releases manifest, never from JS arguments
+            mainHandler.post(() -> MainActivity.this.downloadAndInstallApk(null));
         }
 
         @JavascriptInterface

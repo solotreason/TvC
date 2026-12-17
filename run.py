@@ -291,10 +291,10 @@ def build_android_apk(update_version_metadata: bool = False, version: str = None
         print("Error: Could not locate Gradle executable.")
         sys.exit(1)
 
-    print(f"Building standalone Android APK using {gradle_cmd}...")
-    subprocess.run([gradle_cmd, "assembleDebug", "--console=plain"], cwd=android_dir, check=True)
+    print(f"Building standalone Android release APK (debuggable=false) using {gradle_cmd}...")
+    subprocess.run([gradle_cmd, "assembleRelease", "--console=plain"], cwd=android_dir, check=True)
 
-    built_apk = os.path.join(android_dir, "app", "build", "outputs", "apk", "debug", "app-debug.apk")
+    built_apk = os.path.join(android_dir, "app", "build", "outputs", "apk", "release", "app-release.apk")
     dest_apk = os.path.join(root_dir, "Timecard-Tracker.apk")
     if not os.path.exists(built_apk):
         raise FileNotFoundError(f"Expected built APK not found at {built_apk}")
@@ -533,7 +533,7 @@ def main():
     parser.add_argument("--ver", type=str, default=None, help="Set version string for OTA package (e.g. 2.5.4)")
     parser.add_argument("--notes", type=str, default=None, help="Set release notes description for OTA package")
     parser.add_argument("--port", type=int, default=8000, help="Web server port (default: 8000)")
-    parser.add_argument("--host", type=str, default="0.0.0.0", help="Host binding (default: 0.0.0.0 for LAN access)")
+    parser.add_argument("--host", type=str, default="127.0.0.1", help="Host binding (default: 127.0.0.1 localhost-only; pass 0.0.0.0 explicitly for LAN)")
 
     args = parser.parse_args()
 
@@ -581,8 +581,8 @@ def main():
     print(f"\n=======================================================")
     print(f"  TvC - Timecard Viewer is running!")
     print(f"  PC / Mac:      http://localhost:{args.port}")
-    if local_ip != "127.0.0.1":
-        print(f"  iPhone / iPad: http://{local_ip}:{args.port}")
+    if args.host == "0.0.0.0" and local_ip != "127.0.0.1":
+        print(f"  LAN (Warning: unauthenticated): http://{local_ip}:{args.port}")
     print(f"=======================================================\n")
     uvicorn.run("backend.app:app", host=args.host, port=args.port, reload=False)
 

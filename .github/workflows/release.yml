@@ -267,9 +267,9 @@ jobs:
 
           chmod +x android/gradlew
           export TVC_KEYSTORE_FILE="$HOME/.android/debug.keystore"
-          (cd android && ./gradlew assembleDebug --no-daemon --console=plain)
+          (cd android && ./gradlew assembleRelease --no-daemon --console=plain)
 
-          BUILT_APK="android/app/build/outputs/apk/debug/app-debug.apk"
+          BUILT_APK="android/app/build/outputs/apk/release/app-release.apk"
           if [ ! -f "$BUILT_APK" ]; then
             echo "ERROR: Expected compiled APK not found at $BUILT_APK" >&2
             exit 1

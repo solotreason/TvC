@@ -138,8 +138,8 @@ final class PortalHelper {
             System.arraycopy(ct, 0, combined, iv.length, ct.length);
             return ENC_PREFIX + Base64.encodeToString(combined, Base64.NO_WRAP);
         } catch (Exception ignored) {
-            // Fallback gracefully on unsupported emulators without losing user data
-            return plaintext;
+            // Fail closed: never silently write sensitive payroll/timecard JSON in plaintext
+            return null;
         }
     }
 
@@ -254,6 +254,7 @@ final class PortalHelper {
             File target = new File(context.getFilesDir(), filename);
             File tmp = new File(context.getFilesDir(), filename + ".tmp");
             String payload = encryptSensitiveContent(filename, content);
+            if (payload == null) return;
             byte[] bytes = payload.getBytes(StandardCharsets.UTF_8);
             try (FileOutputStream fos = new FileOutputStream(tmp, false)) {
                 fos.write(bytes);
@@ -397,20 +398,27 @@ final class PortalHelper {
         }
     }
 
-    /** Strictly validates that an OTA/APK URL uses HTTPS on an official GitHub / jsDelivr release host. */
+    private static final String PINNED_REPO_SLUG = "solotreason/tvc";
+
+    /** Strictly validates that an OTA/APK URL uses HTTPS on an official GitHub / jsDelivr release host pinned to this repo. */
     static boolean isAllowedOtaUrl(String rawUrl) {
         if (rawUrl == null || rawUrl.trim().isEmpty()) return false;
         try {
             Uri uri = Uri.parse(rawUrl.trim());
             String scheme = uri.getScheme() != null ? uri.getScheme().toLowerCase(Locale.US) : "";
             String host = uri.getHost() != null ? uri.getHost().toLowerCase(Locale.US) : "";
+            String path = uri.getPath() != null ? uri.getPath().toLowerCase(Locale.US) : "";
             if (!"https".equals(scheme) || host.isEmpty()) return false;
-            return "github.com".equals(host)
-                    || "objects.githubusercontent.com".equals(host)
+            if ("github.com".equals(host) || "raw.githubusercontent.com".equals(host)) {
+                return path.startsWith("/" + PINNED_REPO_SLUG + "/");
+            }
+            if ("cdn.jsdelivr.net".equals(host)) {
+                return path.startsWith("/gh/" + PINNED_REPO_SLUG + "@");
+            }
+            // GitHub Releases signed redirect asset CDN hosts
+            return "objects.githubusercontent.com".equals(host)
                     || "release-assets.githubusercontent.com".equals(host)
-                    || "github-releases.githubusercontent.com".equals(host)
-                    || "raw.githubusercontent.com".equals(host)
-                    || "cdn.jsdelivr.net".equals(host);
+                    || "github-releases.githubusercontent.com".equals(host);
         } catch (Exception ignored) {
             return false;
         }
@@ -454,6 +462,25 @@ final class PortalHelper {
         );
     }
 
+    private static WebResourceResponse buildHardenedAssetResponse(String mimeType, InputStream is) {
+        java.util.Map<String, String> headers = new LinkedHashMap<>();
+        headers.put("X-Content-Type-Options", "nosniff");
+        headers.put("Referrer-Policy", "no-referrer");
+        if ("text/html".equals(mimeType)) {
+            headers.put("Content-Security-Policy",
+                    "default-src 'self'; "
+                            + "script-src 'self' 'unsafe-eval'; "
+                            + "style-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com; "
+                            + "font-src 'self' https://cdnjs.cloudflare.com; "
+                            + "img-src 'self' data:; "
+                            + "connect-src 'self'; "
+                            + "object-src 'none'; "
+                            + "base-uri 'self'; "
+                            + "frame-ancestors 'none'");
+        }
+        return new WebResourceResponse(mimeType, "UTF-8", 200, "OK", headers, is);
+    }
+
     /** Resolves an app asset from OTA local directory first, falling back to APK assets/www/. */
     static WebResourceResponse loadAppAssetResponse(Context context, String rawPath) {
         String path = rawPath;
@@ -476,7 +503,7 @@ final class PortalHelper {
             String canonicalTarget = otaFile.getCanonicalPath();
             if (canonicalTarget.startsWith(canonicalBase)
                     && otaFile.exists() && otaFile.isFile() && otaFile.length() > 0) {
-                return new WebResourceResponse(getMimeType(relPath), "UTF-8", new FileInputStream(otaFile));
+                return buildHardenedAssetResponse(getMimeType(relPath), new FileInputStream(otaFile));
             }
         } catch (Exception ignored) {}
 
@@ -484,7 +511,7 @@ final class PortalHelper {
         String assetPath = "www/" + relPath;
         try {
             InputStream is = context.getAssets().open(assetPath);
-            return new WebResourceResponse(getMimeType(assetPath), "UTF-8", is);
+            return buildHardenedAssetResponse(getMimeType(assetPath), is);
         } catch (Exception e) {
             return null;
         }
@@ -503,9 +530,18 @@ final class PortalHelper {
         return "text/plain";
     }
 
-    /** Auto-clicks KMSI / "Ask later" / security interstitial bypass prompts in SSO flows. */
+    /** Auto-clicks KMSI / "Ask later" prompts strictly on Microsoft SSO login hosts only. */
     static void injectMicrosoftSecurityBypass(Context context, WebView view) {
         if (view == null) return;
+        String currentUrl = view.getUrl();
+        if (currentUrl == null) return;
+        String lowerUrl = currentUrl.toLowerCase(Locale.US);
+        if (!lowerUrl.contains("login.microsoftonline.com")
+                && !lowerUrl.contains("login.live.com")
+                && !lowerUrl.contains("mysignins.microsoft.com")
+                && !lowerUrl.contains("login.windows.net")) {
+            return;
+        }
         String targetPortalUrl = JSONObject.quote(getTimecardPortalUrl(context));
         String bypassJs = "(function(){" +
                 "  try {" +
@@ -681,6 +717,14 @@ final class PortalHelper {
             int flags = PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE;
             PendingIntent pendingIntent = PendingIntent.getActivity(context, notifId, intent, flags);
 
+            Notification.Builder publicBuilder = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                    ? new Notification.Builder(context, NOTIFICATION_CHANNEL_ID)
+                    : new Notification.Builder(context);
+            publicBuilder.setSmallIcon(R.drawable.ic_stat_tvc)
+                    .setColor(0xFFF59E0B)
+                    .setContentTitle("TvC Timecard")
+                    .setContentText("New timecard activity available. Unlock to view.");
+
             Notification.Builder builder = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
                     ? new Notification.Builder(context, NOTIFICATION_CHANNEL_ID)
                     : new Notification.Builder(context);
@@ -690,6 +734,8 @@ final class PortalHelper {
                     .setContentTitle(safeTitle)
                     .setContentText(safeBody)
                     .setStyle(new Notification.BigTextStyle().bigText(safeBody))
+                    .setVisibility(Notification.VISIBILITY_PRIVATE)
+                    .setPublicVersion(publicBuilder.build())
                     .setAutoCancel(true)
                     .setContentIntent(pendingIntent);
 

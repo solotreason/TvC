@@ -125,9 +125,17 @@ def _scrub_portal_url(text: Any) -> str:
     return str(text).replace(_DEFAULT_PORTAL_BASE, "[portal]").replace(_LEGACY_PAYCHECK_BASE.rstrip("/"), "[legacy-portal]")
 
 
+def _ensure_session_dir():
+    os.makedirs(SESSION_DIR, mode=0o700, exist_ok=True)
+    try:
+        os.chmod(SESSION_DIR, 0o700)
+    except Exception:
+        pass
+
+
 def _mark_authenticated():
     try:
-        os.makedirs(SESSION_DIR, exist_ok=True)
+        _ensure_session_dir()
         with open(AUTH_MARKER_FILE, "w", encoding="utf-8") as f:
             f.write(str(int(time.time())))
     except Exception:

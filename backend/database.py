@@ -689,8 +689,7 @@ def get_active_and_archived_weeks(limit: int = ACTIVE_WEEK_LIMIT) -> Dict[str, L
                 "archived_weeks": sorted_archived,
                 "week_details": saved_details
             }
-            with open(ARCHIVE_FILE, "w", encoding="utf-8") as f:
-                json.dump(archive_payload, f, indent=2)
+            _write_archive_vault_atomic(archive_payload)
         except Exception:
             pass
 
@@ -706,10 +705,18 @@ _ARCHIVE_FILE_LOCK = threading.Lock()
 
 def _write_archive_vault_atomic(payload: Dict[str, Any]) -> None:
     with _ARCHIVE_FILE_LOCK:
-        os.makedirs(os.path.dirname(ARCHIVE_FILE), exist_ok=True)
+        os.makedirs(os.path.dirname(ARCHIVE_FILE), mode=0o700, exist_ok=True)
         tmp_path = f"{ARCHIVE_FILE}.tmp"
-        with open(tmp_path, "w", encoding="utf-8") as f:
-            json.dump(payload, f, indent=2)
+        fd = os.open(tmp_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(payload, f, indent=2)
+        except Exception:
+            try:
+                os.unlink(tmp_path)
+            except Exception:
+                pass
+            raise
         os.replace(tmp_path, ARCHIVE_FILE)
         try:
             os.chmod(ARCHIVE_FILE, 0o600)
@@ -844,9 +851,9 @@ def trigger_full_vault_sync(emp_id: Optional[str] = None) -> Dict[str, Any]:
     except Exception as ex:
         print(f"[Archive] Warning writing local vault: {type(ex).__name__}")
 
-    # Synchronize with MongoDB Atlas Cloud Vault
+    # Synchronize with MongoDB Atlas Cloud Vault (only when a real emp_id is present)
     cloud_result = {"success": False}
-    if "test_timecard.db" not in DB_FILE:
+    if "test_timecard.db" not in DB_FILE and emp_id and emp_id != "default_user":
         try:
             from .mongo_vault import sync_cloud_archive
             cloud_result = sync_cloud_archive(

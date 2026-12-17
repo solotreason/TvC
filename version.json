@@ -1,12 +1,12 @@
 {
-  "version": "2.12.0",
-  "build": 2026121608,
+  "version": "2.13.0",
+  "build": 2026121609,
   "min_apk_version": 1,
-  "release_notes": "Hardware-backed Android Keystore AES-256-GCM vault encryption, WebView scheme & DevTools lockdown, CDN SRI, and atomic 0600 archive writes",
+  "release_notes": "Release build (debuggable=false), fail-closed AES-256-GCM vault, zero plaintext localStorage, WebView CSP, repo-pinned OTA, lock-screen private notifications, localhost-only default",
   "github_repo": "solotreason/TvC",
   "ota_bundle_url": "https://github.com/solotreason/TvC/releases/latest/download/ota_bundle.zip",
   "apk_url": "https://github.com/solotreason/TvC/releases/latest/download/Timecard-Tracker.apk",
-  "apk_build": 2026121608,
-  "ota_sha256": "c0e5d552a0774247d32636f173802894c1044f7bbfed2d22e18a0c59b72f5809",
-  "apk_sha256": "5c117c49b96af42ab45ddddc60c2b893629742e9747dbccd65556a7e40c812f6"
+  "apk_build": 2026121609,
+  "ota_sha256": "a5240c88d133758f17a59a141632e7d7d5b458ef7165e307747ff16419d47f20",
+  "apk_sha256": "d78f641d12c7287956103567e211f81b7beab30a23b151226ee1fd142ba3f20a"
 }

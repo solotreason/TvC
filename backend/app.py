@@ -20,6 +20,7 @@ from pydantic import BaseModel, Field
 from .database import (
     ARCHIVE_FILE,
     _merge_paycheck_records,
+    _write_archive_vault_atomic,
     clear_all_data,
     get_active_and_archived_weeks,
     get_all_audit_logs,
@@ -272,17 +273,14 @@ def sync_archive_vault(payload: ArchiveSyncPayload, background_tasks: Background
     }
 
     try:
-        with _ARCHIVE_WRITE_LOCK:
-            os.makedirs(os.path.dirname(ARCHIVE_FILE), exist_ok=True)
-            tmp_archive = f"{ARCHIVE_FILE}.tmp"
-            with open(tmp_archive, "w", encoding="utf-8") as f:
-                json.dump(archive_data, f, indent=2)
-            os.replace(tmp_archive, ARCHIVE_FILE)
+        _write_archive_vault_atomic(archive_data)
     except Exception:
         pass
 
-    # Non-blocking cloud synchronization
-    if blocking:
+    # Non-blocking cloud synchronization (only when a real emp_id is present, never shared default_user)
+    if not emp_id or emp_id == "default_user":
+        cloud_synced = False
+    elif blocking:
         cloud_result = sync_cloud_archive(
             emp_id=emp_id,
             local_archived_weeks=sorted_weeks,
@@ -634,14 +632,26 @@ def get_ota_status():
     return _load_version_metadata()
 
 
+_ORIG_URLOPEN = urllib.request.urlopen
+
+
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+_NO_REDIRECT_OPENER = urllib.request.build_opener(_NoRedirectHandler)
+
+
 def _fetch_remote_ota_json(url: str, headers: dict, timeout: float = 4.0) -> Optional[dict]:
     current_url = url
+    open_fn = _NO_REDIRECT_OPENER.open if urllib.request.urlopen is _ORIG_URLOPEN else urllib.request.urlopen
     for _ in range(5):
         if not _is_allowed_ota_url(current_url):
             return None
         req = urllib.request.Request(current_url, headers=headers)
         try:
-            with urllib.request.urlopen(req, timeout=timeout) as resp:
+            with open_fn(req, timeout=timeout) as resp:
                 final_url_getter = getattr(resp, "geturl", None)
                 if callable(final_url_getter):
                     final_url = final_url_getter()

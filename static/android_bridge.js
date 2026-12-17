@@ -69,7 +69,6 @@
               if (diskParsed && Array.isArray(diskParsed.weeks)) {
                 cachedDb = diskParsed;
                 lastLoadedStoreMtime = diskMtime;
-                try { localStorage.setItem(STORAGE_KEY, diskRaw); } catch (e2) { }
               }
             }
           }
@@ -1305,7 +1304,6 @@
         const parsed = JSON.parse(raw);
         if (parsed && typeof parsed === 'object') {
           cachedDb = parsed;
-          try { localStorage.setItem(STORAGE_KEY, raw); } catch (e) { }
           if (diskMtime > 0) lastLoadedStoreMtime = diskMtime;
           return true;
         }

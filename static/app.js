@@ -1758,6 +1758,12 @@ async function logoutUser() {
       if (banner) banner.classList.add('hidden');
       const toast = document.getElementById('newTimecardToast');
       if (toast) toast.classList.add('hidden');
+      try {
+        if ('caches' in window && caches.keys) {
+          const cacheNames = await caches.keys();
+          await Promise.all(cacheNames.map(k => caches.delete(k)));
+        }
+      } catch (e) { }
       await checkAuthStatus();
       await Promise.all([
         loadWeeks(),

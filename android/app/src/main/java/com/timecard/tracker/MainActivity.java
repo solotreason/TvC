@@ -71,8 +71,10 @@ public class MainActivity extends Activity {
     private static final String PREF_KEY_GITHUB_REPO = "github_repo";
     private static final String PREF_LEGACY_PAYCHECKS_SYNCED = "legacy_paychecks_synced_v1";
     private static final String PREF_DAYFORCE_HISTORY_SYNCED = "dayforce_history_synced_v1";
-    private static final long APP_BASE_BUILD = 2026121609L;
-    private static final String APP_BASE_VERSION = "2.13.0";
+    private static final String PREF_LAST_DAYFORCE_CHECK_MS = "last_dayforce_check_ms_v1";
+    private static final long DAYFORCE_RECHECK_COOLDOWN_MS = 12L * 60L * 60L * 1000L;
+    private static final long APP_BASE_BUILD = 2026121610L;
+    private static final String APP_BASE_VERSION = "2.13.1";
 
     private static final int MAX_ZIP_ENTRIES = 256;
     private static final long MAX_ZIP_TOTAL_BYTES = 50L * 1024L * 1024L;
@@ -160,8 +162,19 @@ public class MainActivity extends Activity {
             getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
                     .edit()
                     .putBoolean(PREF_DAYFORCE_HISTORY_SYNCED, true)
+                    .putLong(PREF_LAST_DAYFORCE_CHECK_MS, System.currentTimeMillis())
                     .apply();
         } catch (Exception ignored) {}
+    }
+
+    private boolean isWithinDayforceCooldown() {
+        try {
+            long lastMs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+                    .getLong(PREF_LAST_DAYFORCE_CHECK_MS, 0L);
+            return lastMs > 0L && (System.currentTimeMillis() - lastMs) < DAYFORCE_RECHECK_COOLDOWN_MS;
+        } catch (Exception ignored) {
+            return false;
+        }
     }
 
     /**
@@ -1547,29 +1560,30 @@ public class MainActivity extends Activity {
 
     private void startChainedDayforcePaycheckSync(final int generation) {
         if (!isSyncRunning || generation != syncGeneration) return;
-        // Once historical Dayforce + Legacy paychecks have been synced, skip Dayforce completely
-        // if this week's paycheck (<= 5 days old) is already saved in the Archive vault.
-        if (isDayforceHistorySynced() && isLegacyPaychecksSynced() && dashboardWebView != null) {
-            String ageJs = "(function(){try{return (window.TimecardBridge && window.TimecardBridge.getLatestDayforcePaycheckAgeDays) ? window.TimecardBridge.getLatestDayforcePaycheckAgeDays() : 9999;}catch(e){return 9999;}})()";
-            dashboardWebView.evaluateJavascript(ageJs, ageVal -> {
-                if (!isSyncRunning || generation != syncGeneration) return;
-                int ageDays = 9999;
-                try {
-                    ageDays = Integer.parseInt(ageVal != null ? ageVal.replace("\"", "").trim() : "9999");
-                } catch (Exception ignored) {}
-                if (ageDays <= 5) {
-                    CookieManager.getInstance().flush();
-                    sendFinishToDashboard(
-                            true,
-                            "Synced " + weeksSyncedCount + " week(s) & Time Off (paychecks up to date)!",
-                            weeksSyncedCount,
-                            false
-                    );
-                    return;
-                }
-                launchChainedDayforceSyncNow(generation);
-            });
-            return;
+        // Once historical Dayforce paychecks have been synced, skip Dayforce completely if
+        // we already checked within the last 12 hours OR already have a paycheck <= 6 days old.
+        if (isDayforceHistorySynced()) {
+            final String skipMsg = "Synced " + weeksSyncedCount + " week(s) & Time Off (paychecks up to date)!";
+            if (isWithinDayforceCooldown()) {
+                finishDayforceOrChainLegacy(skipMsg, weeksSyncedCount, generation);
+                return;
+            }
+            if (dashboardWebView != null) {
+                String ageJs = "(function(){try{return (window.TimecardBridge && window.TimecardBridge.getLatestDayforcePaycheckAgeDays) ? window.TimecardBridge.getLatestDayforcePaycheckAgeDays() : 9999;}catch(e){return 9999;}})()";
+                dashboardWebView.evaluateJavascript(ageJs, ageVal -> {
+                    if (!isSyncRunning || generation != syncGeneration) return;
+                    int ageDays = 9999;
+                    try {
+                        ageDays = Integer.parseInt(ageVal != null ? ageVal.replace("\"", "").trim() : "9999");
+                    } catch (Exception ignored) {}
+                    if (ageDays <= 6) {
+                        finishDayforceOrChainLegacy(skipMsg, weeksSyncedCount, generation);
+                        return;
+                    }
+                    launchChainedDayforceSyncNow(generation);
+                });
+                return;
+            }
         }
         launchChainedDayforceSyncNow(generation);
     }

@@ -57,6 +57,16 @@ LEGACY_SYNCED_MARKER_FILE = os.path.join(SESSION_DIR, ".legacy_paychecks_synced"
 DAYFORCE_HISTORY_MARKER_FILE = os.path.join(SESSION_DIR, ".dayforce_history_synced")
 
 
+def _is_within_dayforce_cooldown() -> bool:
+    try:
+        if not os.path.isfile(DAYFORCE_HISTORY_MARKER_FILE):
+            return False
+        age_sec = time.time() - os.path.getmtime(DAYFORCE_HISTORY_MARKER_FILE)
+        return 0 <= age_sec < (12 * 3600)
+    except Exception:
+        return False
+
+
 def _has_dayforce_history_synced() -> bool:
     return os.path.isfile(DAYFORCE_HISTORY_MARKER_FILE)
 
@@ -597,7 +607,7 @@ def run_timecard_sync(
             # and run the one-time 2020-2025 legacy paycheck archive sync if not yet completed.
             if max_weeks == 0:
                 history_done = _has_dayforce_history_synced()
-                need_dayforce = (not history_done) or (_latest_dayforce_paycheck_age_days() > 5)
+                need_dayforce = (not history_done) or (not _is_within_dayforce_cooldown() and _latest_dayforce_paycheck_age_days() > 6)
                 if need_dayforce:
                     try:
                         notify(

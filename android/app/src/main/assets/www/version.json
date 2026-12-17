@@ -1,12 +1,12 @@
 {
-  "version": "2.13.0",
-  "build": 2026121609,
+  "version": "2.13.1",
+  "build": 2026121610,
   "min_apk_version": 1,
-  "release_notes": "Release build (debuggable=false), fail-closed AES-256-GCM vault, zero plaintext localStorage, WebView CSP, repo-pinned OTA, lock-screen private notifications, localhost-only default",
+  "release_notes": "Fix Dayforce re-syncing after initial sync with 12h cooldown and 6-day paycheck window",
   "github_repo": "solotreason/TvC",
   "ota_bundle_url": "https://github.com/solotreason/TvC/releases/latest/download/ota_bundle.zip",
   "apk_url": "https://github.com/solotreason/TvC/releases/latest/download/Timecard-Tracker.apk",
-  "apk_build": 2026121609,
-  "ota_sha256": "a5240c88d133758f17a59a141632e7d7d5b458ef7165e307747ff16419d47f20",
-  "apk_sha256": "d78f641d12c7287956103567e211f81b7beab30a23b151226ee1fd142ba3f20a"
+  "apk_build": 2026121610,
+  "ota_sha256": "f9f89a5471ee89519825908acca9f6540fdd4f3d6c7ec8088800eb477d897375",
+  "apk_sha256": "50c59e1bd7a8ead22a44f9c0692196d9b3abcd20d92a008bafabed66446f479c"
 }

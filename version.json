@@ -1,12 +1,12 @@
 {
   "version": "2.11.0",
-  "build": 2026121604,
+  "build": 2026121605,
   "min_apk_version": 1,
   "release_notes": "Security hardening: DOM XSS escaping, Android HTTPS-only + no backup + OTA host/redirect allowlist, WebView lockdown, CSRF & CSP headers",
   "github_repo": "solotreason/TvC",
   "ota_bundle_url": "https://github.com/solotreason/TvC/releases/latest/download/ota_bundle.zip",
   "apk_url": "https://github.com/solotreason/TvC/releases/latest/download/Timecard-Tracker.apk",
-  "apk_build": 2026121604,
-  "ota_sha256": "04d57adb050c6fe8a5140d976b9619729b054b2382373c77a695310bd436149d",
-  "apk_sha256": "ba856e50499dd849c89396c4af7e711fabad7b9581d8481a018bc769d89a077b"
+  "apk_build": 2026121605,
+  "ota_sha256": "246b4229aea488a0e008b688bf07e71a26fe043fd0c165cf515dab273ca194e8",
+  "apk_sha256": "dbab91ef638241e6da4604c45b59821369936c4348e3ff70ea775498dbee81aa"
 }

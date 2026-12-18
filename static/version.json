@@ -1,12 +1,12 @@
 {
-  "version": "2.14.1",
-  "build": 2026121706,
+  "version": "2.14.2",
+  "build": 2026121707,
   "min_apk_version": 1,
-  "release_notes": "Eliminate Sign-In page flash on app reopen, label Dayforce snapshot button View Snapshot, and surface Dayforce timeout diagnostics",
+  "release_notes": "Target canvas.pdf-page-canvas directly, scroll paycheck buttons into view, and report exact snapshot capture count in Sync completion",
   "github_repo": "solotreason/TvC",
   "ota_bundle_url": "https://github.com/solotreason/TvC/releases/latest/download/ota_bundle.zip",
   "apk_url": "https://github.com/solotreason/TvC/releases/latest/download/Timecard-Tracker.apk",
-  "apk_build": 2026121706,
-  "ota_sha256": "9913789d8adebafb14783b592174ff3ec09795907be3822a95bd9c2e869625c2",
-  "apk_sha256": "dfc4745b641166fd6f5119916f7136ac818915acddf95f4db269e07487e30a13"
+  "apk_build": 2026121707,
+  "ota_sha256": "6ce9ac495153462c69da7f6d3c3bfe533de402fa2599f020d16bdfb4b1e995c5",
+  "apk_sha256": "e52a689e8c257d0fbdd60f54ce04b8b0931b350ebcb2fb865d054291e00b583f"
 }

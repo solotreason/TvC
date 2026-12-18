@@ -73,8 +73,8 @@ public class MainActivity extends Activity {
     private static final String PREF_DAYFORCE_HISTORY_SYNCED = "dayforce_history_synced_v4";
     private static final String PREF_LAST_DAYFORCE_CHECK_MS = "last_dayforce_check_ms_v4";
     private static final long DAYFORCE_RECHECK_COOLDOWN_MS = 12L * 60L * 60L * 1000L;
-    private static final long APP_BASE_BUILD = 2026121706L;
-    private static final String APP_BASE_VERSION = "2.14.1";
+    private static final long APP_BASE_BUILD = 2026121707L;
+    private static final String APP_BASE_VERSION = "2.14.2";
 
     private static final int MAX_ZIP_ENTRIES = 256;
     private static final long MAX_ZIP_TOTAL_BYTES = 50L * 1024L * 1024L;
@@ -105,6 +105,7 @@ public class MainActivity extends Activity {
     private String lastPostedNotifSignature = null;
     private long lastPostedNotifAtMs = 0L;
     private String lastDayforceDiag = "";
+    private String lastSnapDiag = "";
     private String chainedFullSyncDoneMsg = null;
     private int chainedFullSyncCount = 0;
     private static final String USER_AGENT_DESKTOP =
@@ -1827,7 +1828,8 @@ public class MainActivity extends Activity {
                             return;
                         }
                         sendProgressToDashboard(94, "Statements Loaded", "Fetching " + neededArr.length() + " paycheck snapshot(s) & breakdown(s)...", false);
-                        fetchDayforceStatementDetail(neededArr, 0, neededArr.length(), 0, generation);
+                        lastSnapDiag = "";
+                        fetchDayforceStatementDetail(neededArr, 0, neededArr.length(), 0, 0, generation);
                     } catch (Exception e) {
                         CookieManager.getInstance().flush();
                         sendFinishToDashboard(true, "Paychecks synced!", 0, false);
@@ -1842,20 +1844,23 @@ public class MainActivity extends Activity {
             final int idx,
             final int maxDetails,
             final int detailsFetched,
+            final int snapshotsCaptured,
             final int generation
     ) {
         if (!isSyncRunning || generation != syncGeneration) return;
         if (idx >= maxDetails) {
+            String snapInfo = snapshotsCaptured + "/" + maxDetails + " snapshots"
+                    + (snapshotsCaptured == 0 && !lastSnapDiag.isEmpty() ? " [" + lastSnapDiag + "]" : "");
             String doneMsg = weeksSyncedCount > 0
-                    ? "Synced " + weeksSyncedCount + " week(s), Time Off & " + statements.length() + " paychecks!"
-                    : "Synced " + statements.length() + " paychecks (" + detailsFetched + " full breakdowns)!";
-            finishDayforceOrChainLegacy(doneMsg, Math.max(weeksSyncedCount, statements.length()), generation);
+                    ? "Synced " + weeksSyncedCount + " week(s), Time Off & " + statements.length() + " paychecks (" + snapInfo + ")!"
+                    : "Synced " + statements.length() + " paychecks (" + snapInfo + ")!";
+            finishDayforceOrChainLegacy(doneMsg, Math.max(weeksSyncedCount, statements.length()), generation, detailsFetched > 0 || snapshotsCaptured > 0);
             return;
         }
 
         JSONObject stmt = statements.optJSONObject(idx);
         if (stmt == null) {
-            fetchDayforceStatementDetail(statements, idx + 1, maxDetails, detailsFetched, generation);
+            fetchDayforceStatementDetail(statements, idx + 1, maxDetails, detailsFetched, snapshotsCaptured, generation);
             return;
         }
         final String stmtId = stmt.optString("statement_id", "");
@@ -1938,7 +1943,10 @@ public class MainActivity extends Activity {
                 "} catch(e) {}" +
                 "var btns = document.querySelectorAll('#dgrid_0 button.linkButtonClass');" +
                 "for (var i = 0; i < btns.length; i++) {" +
-                "  if ((btns[i].textContent || '').indexOf(id) !== -1) { btns[i].click(); return 'CLICKED'; }" +
+                "  if ((btns[i].textContent || '').indexOf(id) !== -1) {" +
+                "    try { btns[i].scrollIntoView({block:'center'}); } catch(eS) {}" +
+                "    btns[i].click(); return 'CLICKED';" +
+                "  }" +
                 "}" +
                 "return 'NOT_FOUND';" +
                 "})(" + quoteForJs(stmtId) + ");";
@@ -1947,10 +1955,11 @@ public class MainActivity extends Activity {
             if (!isSyncRunning || generation != syncGeneration) return;
             String resStr = clickRes != null ? clickRes.replace("\"", "") : "";
             if (!"CLICKED".equals(resStr)) {
-                fetchDayforceStatementDetail(statements, idx + 1, maxDetails, detailsFetched, generation);
+                lastSnapDiag = "BTN_NOT_FOUND:" + stmtId;
+                fetchDayforceStatementDetail(statements, idx + 1, maxDetails, detailsFetched, snapshotsCaptured, generation);
                 return;
             }
-            captureDayforceStatementCanvasThenSummary(statements, idx, maxDetails, detailsFetched, stmtId, payDate, checkType, 0, generation);
+            captureDayforceStatementCanvasThenSummary(statements, idx, maxDetails, detailsFetched, snapshotsCaptured, stmtId, payDate, checkType, 0, generation);
         });
     }
 
@@ -1959,6 +1968,7 @@ public class MainActivity extends Activity {
             final int idx,
             final int maxDetails,
             final int detailsFetched,
+            final int snapshotsCaptured,
             final String stmtId,
             final String payDate,
             final String checkType,
@@ -1983,7 +1993,7 @@ public class MainActivity extends Activity {
                     "      break;" +
                     "    }" +
                     "  }" +
-                    "  var canvases = Array.from(document.querySelectorAll('.pdf-canvas-container canvas, .EarningStatement canvas, #SlideOutPanel_2 canvas, .slideOutPanel canvas')).filter(function(c){ return c.width > 120 && c.height > 120; });" +
+                    "  var canvases = Array.from(document.querySelectorAll('canvas.pdf-page-canvas, .pdf-canvas-container canvas, .EarningStatement canvas, #SlideOutPanel_2 canvas, .slideOutPanel canvas')).filter(function(c){ return c.width > 120 && c.height > 120; });" +
                     "  if (!canvases || canvases.length === 0) {" +
                     "    var iframes = document.querySelectorAll('#SlideOutPanel_2 iframe, .slideOutPanel iframe');" +
                     "    for (var f = 0; f < iframes.length; f++) {" +
@@ -2037,20 +2047,28 @@ public class MainActivity extends Activity {
                 if (!isSyncRunning || generation != syncGeneration) return;
                 String capturedImg = unquoteJsString(imgVal);
                 if (("WAIT".equals(capturedImg) || "SWITCHED_TO_STATEMENT".equals(capturedImg)) && waitPass < 14) {
-                    captureDayforceStatementCanvasThenSummary(statements, idx, maxDetails, detailsFetched, stmtId, payDate, checkType, waitPass + 1, generation);
+                    captureDayforceStatementCanvasThenSummary(statements, idx, maxDetails, detailsFetched, snapshotsCaptured, stmtId, payDate, checkType, waitPass + 1, generation);
                     return;
                 }
                 String resolvedImg = "";
                 if (capturedImg != null && capturedImg.startsWith("PDF:")) {
                     resolvedImg = renderPdfBase64ToJpegDataUrl(capturedImg.substring(4));
+                    if (!resolvedImg.isEmpty()) lastSnapDiag = "PDF";
                 } else if (capturedImg != null && capturedImg.startsWith("data:image/")) {
                     resolvedImg = capturedImg;
+                    lastSnapDiag = "CANVAS";
                 }
                 if (resolvedImg.isEmpty()) {
                     // Fallback: capture native Android Bitmap of scraperWebView cropped to the Statement viewer panel
                     resolvedImg = captureScraperWebViewStatementBitmap();
+                    if (!resolvedImg.isEmpty()) {
+                        lastSnapDiag = "BMP";
+                    } else {
+                        lastSnapDiag = "EMPTY(" + (capturedImg != null ? capturedImg.substring(0, Math.min(20, capturedImg.length())) : "null") + ")";
+                    }
                 }
                 final String finalImg = resolvedImg;
+                final int nextSnaps = snapshotsCaptured + (!finalImg.isEmpty() ? 1 : 0);
                 // Now switch to 'Summary' tab for structured HTML breakdown
                 String clickSummaryTabJs = "(function(){" +
                         "var tabs = Array.from(document.querySelectorAll('.slideOutPanel .dijitTab, .slideOutPanel [role=\"tab\"], .EarningStatement .dijitTab'));" +
@@ -2061,7 +2079,7 @@ public class MainActivity extends Activity {
                         "return 'NO_TAB';" +
                         "})();";
                 scraperWebView.evaluateJavascript(clickSummaryTabJs, tabRes -> {
-                    pollDayforceSummaryReadyAndIngest(statements, idx, maxDetails, detailsFetched, stmtId, payDate, checkType, finalImg, 0, generation);
+                    pollDayforceSummaryReadyAndIngest(statements, idx, maxDetails, detailsFetched, nextSnaps, stmtId, payDate, checkType, finalImg, 0, generation);
                 });
             });
         }, waitPass == 0 ? 650 : 450);
@@ -2187,6 +2205,7 @@ public class MainActivity extends Activity {
             final int idx,
             final int maxDetails,
             final int detailsFetched,
+            final int snapshotsCaptured,
             final String stmtId,
             final String payDate,
             final String checkType,
@@ -2206,7 +2225,7 @@ public class MainActivity extends Activity {
                 if (!isSyncRunning || generation != syncGeneration) return;
                 String rawHtml = unquoteJsString(htmlJson);
                 if ("WAIT".equals(rawHtml)) {
-                    pollDayforceSummaryReadyAndIngest(statements, idx, maxDetails, detailsFetched, stmtId, payDate, checkType, finalImg, summaryPass + 1, generation);
+                    pollDayforceSummaryReadyAndIngest(statements, idx, maxDetails, detailsFetched, snapshotsCaptured, stmtId, payDate, checkType, finalImg, summaryPass + 1, generation);
                     return;
                 }
                 String bridgeJs = "(function(){try{return (window.TimecardBridge && window.TimecardBridge.ingestPaycheckDetailHtml) ? window.TimecardBridge.ingestPaycheckDetailHtml("
@@ -2215,7 +2234,7 @@ public class MainActivity extends Activity {
                 dashboardWebView.evaluateJavascript(bridgeJs, ingRes -> {
                     if (!isSyncRunning || generation != syncGeneration) return;
                     boolean ok = ingRes != null && ingRes.contains("OK");
-                    fetchDayforceStatementDetail(statements, idx + 1, maxDetails, detailsFetched + (ok ? 1 : 0), generation);
+                    fetchDayforceStatementDetail(statements, idx + 1, maxDetails, detailsFetched + (ok ? 1 : 0), snapshotsCaptured, generation);
                 });
             });
         }, summaryPass == 0 ? 220 : 180);

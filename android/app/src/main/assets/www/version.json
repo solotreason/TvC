@@ -1,12 +1,12 @@
 {
-  "version": "2.13.2",
-  "build": 2026121701,
+  "version": "2.13.3",
+  "build": 2026121702,
   "min_apk_version": 1,
-  "release_notes": "Fix missing 2026 Dayforce paychecks and PDF snapshots by switching back to Statement tab, checking non-blank canvas ink, and verifying vaulted snapshot counts",
+  "release_notes": "Fix 2026 Dayforce PDF snapshots not rendering by keeping scraperWebView View.VISIBLE behind opaque dashboard and unblocking Dayforce fonts/images",
   "github_repo": "solotreason/TvC",
   "ota_bundle_url": "https://github.com/solotreason/TvC/releases/latest/download/ota_bundle.zip",
   "apk_url": "https://github.com/solotreason/TvC/releases/latest/download/Timecard-Tracker.apk",
-  "apk_build": 2026121701,
-  "ota_sha256": "aaf821ce968cb1b6080c0822afb12bd7a8248dbf9074d2751debd31d5bf666e3",
-  "apk_sha256": "a95d925c4ae0efa3ef6bec29a82bd36c1dbaa7947e04f2123269c0619d4ed987"
+  "apk_build": 2026121702,
+  "ota_sha256": "f7c03751585791e379483a5db94f63517a676853f672767d0a944de27ab16049",
+  "apk_sha256": "b0d7b5f8a9a7e2aebddf5ab454547dd7a9b30455d9f2f408a9ac9fee214e1444"
 }

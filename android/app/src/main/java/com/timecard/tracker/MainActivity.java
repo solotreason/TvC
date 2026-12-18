@@ -73,8 +73,8 @@ public class MainActivity extends Activity {
     private static final String PREF_DAYFORCE_HISTORY_SYNCED = "dayforce_history_synced_v2";
     private static final String PREF_LAST_DAYFORCE_CHECK_MS = "last_dayforce_check_ms_v2";
     private static final long DAYFORCE_RECHECK_COOLDOWN_MS = 12L * 60L * 60L * 1000L;
-    private static final long APP_BASE_BUILD = 2026121701L;
-    private static final String APP_BASE_VERSION = "2.13.2";
+    private static final long APP_BASE_BUILD = 2026121702L;
+    private static final String APP_BASE_VERSION = "2.13.3";
 
     private static final int MAX_ZIP_ENTRIES = 256;
     private static final long MAX_ZIP_TOTAL_BYTES = 50L * 1024L * 1024L;
@@ -238,14 +238,15 @@ public class MainActivity extends Activity {
     }
 
     /**
-     * Keeps scraperWebView 100% hidden behind dashboardWebView while preserving real
-     * layout dimensions (View.INVISIBLE) so virtualized SPA grids like Dayforce #dgrid_0 render rows.
+     * Keeps scraperWebView 100% covered behind the opaque dashboardWebView while keeping
+     * View.VISIBLE so Chromium WebView runs requestAnimationFrame and PDF.js renders canvases.
      */
     private void hideOverlayKeepLayoutBehindDashboard() {
         if (loginOverlayContainer != null) {
-            loginOverlayContainer.setVisibility(View.INVISIBLE);
+            loginOverlayContainer.setVisibility(View.VISIBLE);
         }
         if (dashboardWebView != null) {
+            dashboardWebView.setBackgroundColor(Color.parseColor("#F8F9FA"));
             dashboardWebView.bringToFront();
         }
     }
@@ -319,6 +320,7 @@ public class MainActivity extends Activity {
 
         // 1. Primary Dashboard WebView
         dashboardWebView = new WebView(this);
+        dashboardWebView.setBackgroundColor(Color.parseColor("#F8F9FA"));
         setupWebViewDefaults(dashboardWebView);
         dashboardWebView.setOverScrollMode(View.OVER_SCROLL_NEVER);
         dashboardWebView.getSettings().setCacheMode(WebSettings.LOAD_NO_CACHE);
@@ -428,11 +430,14 @@ public class MainActivity extends Activity {
         scraperWebView.setWebViewClient(new WebViewClient() {
             @Override
             public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
-                // Block heavy images/fonts/trackers when overlay is hidden OR on timecard/timeoff viewer pages
+                // Block heavy images/fonts/trackers when overlay is hidden OR on timecard/timeoff viewer pages,
+                // but NEVER block assets on dayforcehcm.com so PDF.js fonts and statement canvases render properly.
                 if (request != null && request.getUrl() != null) {
                     String reqUrl = request.getUrl().toString();
+                    boolean isDayforceAsset = reqUrl.toLowerCase(Locale.US).contains("dayforcehcm.com");
                     boolean onViewerPage = isTimecardOrTimeoffViewerUrl(reqUrl);
-                    if ((loginOverlayContainer.getVisibility() != View.VISIBLE || onViewerPage)
+                    if (!isDayforceAsset
+                            && (loginOverlayContainer.getVisibility() != View.VISIBLE || onViewerPage)
                             && PortalHelper.isBlockedBackgroundAsset(reqUrl)) {
                         return PortalHelper.emptyAssetResponse();
                     }
@@ -1889,11 +1894,23 @@ public class MainActivity extends Activity {
                     "    var tt = (tabs[t].innerText || '').trim().toLowerCase();" +
                     "    if (tt.indexOf('statement') !== -1 || tt.indexOf('earnings') !== -1) {" +
                     "      var isSel = tabs[t].getAttribute('aria-selected') === 'true' || tabs[t].classList.contains('dijitTabChecked');" +
-                    "      if (!isSel) { tabs[t].click(); return 'SWITCHED_TO_STATEMENT'; }" +
+                    "      if (!isSel) { var lbl = tabs[t].querySelector('.tabLabel'); if (lbl) lbl.click(); tabs[t].click(); return 'SWITCHED_TO_STATEMENT'; }" +
                     "      break;" +
                     "    }" +
                     "  }" +
                     "  var canvases = Array.from(document.querySelectorAll('#SlideOutPanel_2 .pdf-canvas-container canvas, .slideOutPanel .pdf-canvas-container canvas, .slideOutPanel canvas')).filter(function(c){ return c.width > 120 && c.height > 120; });" +
+                    "  if (!canvases || canvases.length === 0) {" +
+                    "    var iframes = document.querySelectorAll('#SlideOutPanel_2 iframe, .slideOutPanel iframe');" +
+                    "    for (var f = 0; f < iframes.length; f++) {" +
+                    "      try {" +
+                    "        var doc = iframes[f].contentDocument;" +
+                    "        if (doc) {" +
+                    "          var fc = Array.from(doc.querySelectorAll('canvas')).filter(function(c){ return c.width > 120 && c.height > 120; });" +
+                    "          if (fc.length > 0) { canvases = fc; break; }" +
+                    "        }" +
+                    "      } catch(e3) {}" +
+                    "    }" +
+                    "  }" +
                     "  if (!canvases || canvases.length === 0) return 'WAIT';" +
                     "  var maxW = 920;" +
                     "  var totalH = 0;" +
@@ -1934,7 +1951,7 @@ public class MainActivity extends Activity {
             scraperWebView.evaluateJavascript(captureCanvasJs, imgVal -> {
                 if (!isSyncRunning || generation != syncGeneration) return;
                 String capturedImg = unquoteJsString(imgVal);
-                if (("WAIT".equals(capturedImg) || "SWITCHED_TO_STATEMENT".equals(capturedImg)) && waitPass < 9) {
+                if (("WAIT".equals(capturedImg) || "SWITCHED_TO_STATEMENT".equals(capturedImg)) && waitPass < 14) {
                     captureDayforceStatementCanvasThenSummary(statements, idx, maxDetails, detailsFetched, stmtId, payDate, checkType, waitPass + 1, generation);
                     return;
                 }
@@ -1952,7 +1969,7 @@ public class MainActivity extends Activity {
                     pollDayforceSummaryReadyAndIngest(statements, idx, maxDetails, detailsFetched, stmtId, payDate, checkType, finalImg, 0, generation);
                 });
             });
-        }, waitPass == 0 ? 500 : 350);
+        }, waitPass == 0 ? 650 : 450);
     }
 
     private void pollDayforceSummaryReadyAndIngest(
@@ -2407,7 +2424,7 @@ public class MainActivity extends Activity {
 
     @Override
     public void onBackPressed() {
-        if (loginOverlayContainer != null && loginOverlayContainer.getVisibility() == View.VISIBLE) {
+        if (isInteractiveLoginMode && loginOverlayContainer != null && loginOverlayContainer.getVisibility() == View.VISIBLE) {
             isInteractiveLoginMode = false;
             if (scraperWebView != null) scraperWebView.setAlpha(1f);
             loginOverlayContainer.setVisibility(View.GONE);

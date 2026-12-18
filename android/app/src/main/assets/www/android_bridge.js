@@ -1259,14 +1259,28 @@
         return '[]';
       }
     },
-    ingestPaycheckDetailHtml: function (rawHtml, stmtId, payDate, checkType, statementImage) {
+    ingestPaycheckDetailHtml: function (rawHtml, stmtId, payDate, checkType, statementImage, snapDiag) {
       try {
+        let resolvedImage = typeof statementImage === 'string' ? statementImage : '';
+        if ((!resolvedImage || !resolvedImage.startsWith('data:image/'))
+          && typeof window.AndroidNative !== 'undefined'
+          && typeof window.AndroidNative.consumePendingSnapshot === 'function') {
+          try {
+            const nativeImg = window.AndroidNative.consumePendingSnapshot();
+            if (typeof nativeImg === 'string' && nativeImg.startsWith('data:image/')) {
+              resolvedImage = nativeImg;
+            }
+          } catch (eSnap) { }
+        }
         const parsed = parseDayforceStatementDetailHtml(rawHtml, stmtId || null, payDate || null, checkType || 'Normal');
-        const hasImg = typeof statementImage === 'string' && statementImage.startsWith('data:image/');
+        const hasImg = typeof resolvedImage === 'string' && resolvedImage.startsWith('data:image/');
         if (parsed) {
+          if (!parsed.details || typeof parsed.details !== 'object') parsed.details = {};
           if (hasImg) {
-            if (!parsed.details || typeof parsed.details !== 'object') parsed.details = {};
-            parsed.details.statement_image = statementImage;
+            parsed.details.statement_image = resolvedImage;
+            parsed.details.snapshot_diag = '';
+          } else if (snapDiag) {
+            parsed.details.snapshot_diag = String(snapDiag);
           }
           upsertPaychecks([parsed]);
           syncStoreMtimeFromNative();
@@ -1277,7 +1291,7 @@
             statement_id: String(stmtId),
             pay_date: normalizeDayforceDate(payDate || ''),
             check_type: checkType || 'Normal',
-            details: { statement_image: statementImage }
+            details: { statement_image: resolvedImage, snapshot_diag: '' }
           }]);
           syncStoreMtimeFromNative();
           return 'OK';

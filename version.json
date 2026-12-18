@@ -1,12 +1,12 @@
 {
-  "version": "2.14.2",
-  "build": 2026121707,
+  "version": "2.14.3",
+  "build": 2026121708,
   "min_apk_version": 1,
-  "release_notes": "Target canvas.pdf-page-canvas directly, scroll paycheck buttons into view, and report exact snapshot capture count in Sync completion",
+  "release_notes": "Fix Dayforce PDF statement snapshot capture: prioritize live pdf-page-canvas capture, pass snapshots natively without evaluateJavascript IPC overflow, track page swaps between checks, cap batch to 8 checks per sync, and show live snapshot progress & modal status.",
   "github_repo": "solotreason/TvC",
   "ota_bundle_url": "https://github.com/solotreason/TvC/releases/latest/download/ota_bundle.zip",
   "apk_url": "https://github.com/solotreason/TvC/releases/latest/download/Timecard-Tracker.apk",
-  "apk_build": 2026121707,
-  "ota_sha256": "6ce9ac495153462c69da7f6d3c3bfe533de402fa2599f020d16bdfb4b1e995c5",
-  "apk_sha256": "e52a689e8c257d0fbdd60f54ce04b8b0931b350ebcb2fb865d054291e00b583f"
+  "apk_build": 2026121708,
+  "ota_sha256": "b2f054f9fe3a75c9b02dbab13f461c1ea64a14678aaea986699285055eeb4714",
+  "apk_sha256": "e68631b152c58a95c8beb88fc6cdf536a835623a10f9d497d9b2d5f908936495"
 }

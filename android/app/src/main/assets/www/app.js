@@ -601,6 +601,8 @@ function openPaycheckModal(p, linkedWeek = null) {
     : '';
   const lines = Array.isArray(det.earning_lines) ? det.earning_lines : [];
 
+  const isDayforceYear = String(p.pay_date || '').slice(0, 4) >= '2026';
+  const snapDiagNote = det.snapshot_diag ? ` (${escapePaycheckHtml(det.snapshot_diag)})` : '';
   const statementImgHtml = statementImg
     ? `<div class="space-y-2">
          <div class="flex items-center justify-between text-[11px] font-bold text-[#1e293b]">
@@ -612,7 +614,12 @@ function openPaycheckModal(p, linkedWeek = null) {
              class="w-full h-auto rounded cursor-zoom-in transition-transform origin-top-left" />
          </div>
        </div>`
-    : '';
+    : (!statementText && isDayforceYear
+      ? `<div class="bg-[#fffbeb] border border-[#fde68a] rounded-lg px-3 py-2 text-[11px] text-[#92400e] flex items-center gap-2">
+           <i class="fa-solid fa-circle-info shrink-0"></i>
+           <span>Official PDF statement snapshot not yet synced for this check — tap <b>Sync</b> to capture it.${snapDiagNote}</span>
+         </div>`
+      : '');
 
   const statementTextHtml = statementText
     ? `<div class="space-y-1.5 pt-2.5 border-t border-[#dee2e6]">

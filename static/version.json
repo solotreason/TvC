@@ -1,12 +1,12 @@
 {
-  "version": "2.16.0",
-  "build": 2026121712,
+  "version": "2.16.1",
+  "build": 2026121713,
   "min_apk_version": 1,
-  "release_notes": "Add Zero-Knowledge End-to-End Encrypted MongoDB Cloud Vault sync for Android & Desktop: encrypts all archived weeks, paychecks, and per-check PDF snapshots locally with PBKDF2 + AES-256-GCM before delta-syncing to MongoDB via private Bearer-authenticated API, with automatic background backup after Sync and 1-tap Restore.",
+  "release_notes": "Keep local-only hardware-encrypted per-check snapshot storage; remove experimental remote cloud vault UI and server deploy config.",
   "github_repo": "solotreason/TvC",
   "ota_bundle_url": "https://github.com/solotreason/TvC/releases/latest/download/ota_bundle.zip",
   "apk_url": "https://github.com/solotreason/TvC/releases/latest/download/Timecard-Tracker.apk",
-  "apk_build": 2026121712,
-  "ota_sha256": "909b90829185ac48c69d6f38b8c1edc21a9952b6ecdda73c39b0d7e4766931eb",
-  "apk_sha256": "b2f5e1aafeb3e34d628b5e9abb304b3464e6349255ecd51032f3339f413513d8"
+  "apk_build": 2026121713,
+  "ota_sha256": "992bb1a8e1da6ccabed6246b070d4852b0bf7f0408aea550a30dbe19e819bfc4",
+  "apk_sha256": "37343d8efd9395f232b0a36dc2d0c77b861b75c187762ca27e3a0e3396cacfc4"
 }

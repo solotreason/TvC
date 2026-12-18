@@ -2,7 +2,6 @@
 FastAPI application for Timecard Tracker & Time Off Auditor.
 Provides REST endpoints and serves the modern dashboard frontend.
 """
-import hmac
 import json
 import os
 import re
@@ -13,7 +12,7 @@ import urllib.parse
 import urllib.request
 from contextlib import asynccontextmanager
 from typing import Optional
-from fastapi import BackgroundTasks, FastAPI, Header, HTTPException
+from fastapi import BackgroundTasks, FastAPI, HTTPException
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -35,14 +34,7 @@ from .database import (
     load_archive_vault,
     reconcile_paychecks_with_weeks,
 )
-from .mongo_vault import (
-    fetch_e2e_snapshot_blob,
-    fetch_e2e_vault_blob,
-    get_e2e_vault_status,
-    sync_cloud_archive,
-    upsert_e2e_snapshot_blob,
-    upsert_e2e_vault_blob,
-)
+from .mongo_vault import sync_cloud_archive
 from .scraper import check_auth_status, launch_login_flow, logout_portal_session, run_timecard_sync
 
 ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -50,9 +42,6 @@ STATIC_DIR = os.path.join(ROOT_DIR, "static")
 os.makedirs(STATIC_DIR, exist_ok=True)
 
 _DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
-_SAFE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
-_MAX_E2E_VAULT_CHARS = 12_000_000
-_MAX_E2E_SNAPSHOT_CHARS = 1_500_000
 _GITHUB_REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 _DEFAULT_REPO = "solotreason/TvC"
 _ALLOWED_OTA_HOSTS = frozenset({
@@ -421,111 +410,6 @@ def list_corrections():
 class PaycheckSyncRequest(BaseModel):
     headless: bool = True
     max_details: int = Field(default=6, ge=0, le=52)
-
-
-class E2EBlobPayload(BaseModel):
-    vault_id: str = Field(default="primary", max_length=64)
-    ciphertext: str = Field(default="")
-
-
-def _verify_cloud_vault_token(authorization: Optional[str]) -> None:
-    expected = os.environ.get("VAULT_SYNC_TOKEN", "").strip()
-    if not expected:
-        raise HTTPException(
-            status_code=503,
-            detail="Cloud Vault API is disabled (VAULT_SYNC_TOKEN not configured on server).",
-        )
-    if not authorization or not authorization.startswith("Bearer "):
-        raise HTTPException(status_code=401, detail="Missing Bearer token")
-    provided = authorization[7:].strip()
-    if not provided or not hmac.compare_digest(provided, expected):
-        raise HTTPException(status_code=401, detail="Invalid Bearer token")
-
-
-def _validate_safe_id(val: str, label: str = "id") -> str:
-    cleaned = (val or "").strip()
-    if not _SAFE_ID_RE.match(cleaned):
-        raise HTTPException(status_code=400, detail=f"Invalid {label}")
-    return cleaned
-
-
-@app.get("/api/cloud-vault/status")
-def cloud_vault_status(
-    vault_id: str = "primary",
-    authorization: Optional[str] = Header(default=None),
-):
-    _verify_cloud_vault_token(authorization)
-    vid = _validate_safe_id(vault_id, "vault_id")
-    res = get_e2e_vault_status(vid)
-    if not res.get("connected"):
-        raise HTTPException(status_code=503, detail=res.get("error") or "MongoDB unavailable")
-    return res
-
-
-@app.get("/api/cloud-vault/blob")
-def cloud_vault_get_blob(
-    vault_id: str = "primary",
-    authorization: Optional[str] = Header(default=None),
-):
-    _verify_cloud_vault_token(authorization)
-    vid = _validate_safe_id(vault_id, "vault_id")
-    res = fetch_e2e_vault_blob(vid)
-    if not res.get("success"):
-        raise HTTPException(status_code=503, detail=res.get("error") or "MongoDB unavailable")
-    return res
-
-
-@app.post("/api/cloud-vault/blob")
-def cloud_vault_put_blob(
-    payload: E2EBlobPayload,
-    authorization: Optional[str] = Header(default=None),
-):
-    _verify_cloud_vault_token(authorization)
-    vid = _validate_safe_id(payload.vault_id, "vault_id")
-    ct = (payload.ciphertext or "").strip()
-    if not ct or not ct.startswith("TVC_E2E_V1:"):
-        raise HTTPException(status_code=400, detail="Payload must be client-encrypted (TVC_E2E_V1)")
-    if len(ct) > _MAX_E2E_VAULT_CHARS:
-        raise HTTPException(status_code=413, detail="Encrypted vault exceeds size limit")
-    res = upsert_e2e_vault_blob(vid, ct)
-    if not res.get("success"):
-        raise HTTPException(status_code=503, detail=res.get("error") or "MongoDB write failed")
-    return res
-
-
-@app.get("/api/cloud-vault/snapshots/{statement_id}")
-def cloud_vault_get_snapshot(
-    statement_id: str,
-    vault_id: str = "primary",
-    authorization: Optional[str] = Header(default=None),
-):
-    _verify_cloud_vault_token(authorization)
-    vid = _validate_safe_id(vault_id, "vault_id")
-    sid = _validate_safe_id(statement_id, "statement_id")
-    res = fetch_e2e_snapshot_blob(vid, sid)
-    if not res.get("success"):
-        raise HTTPException(status_code=503, detail=res.get("error") or "MongoDB unavailable")
-    return res
-
-
-@app.post("/api/cloud-vault/snapshots/{statement_id}")
-def cloud_vault_put_snapshot(
-    statement_id: str,
-    payload: E2EBlobPayload,
-    authorization: Optional[str] = Header(default=None),
-):
-    _verify_cloud_vault_token(authorization)
-    vid = _validate_safe_id(payload.vault_id, "vault_id")
-    sid = _validate_safe_id(statement_id, "statement_id")
-    ct = (payload.ciphertext or "").strip()
-    if not ct or not ct.startswith("TVC_E2E_V1:"):
-        raise HTTPException(status_code=400, detail="Snapshot must be client-encrypted (TVC_E2E_V1)")
-    if len(ct) > _MAX_E2E_SNAPSHOT_CHARS:
-        raise HTTPException(status_code=413, detail="Encrypted snapshot exceeds size limit")
-    res = upsert_e2e_snapshot_blob(vid, sid, ct)
-    if not res.get("success"):
-        raise HTTPException(status_code=503, detail=res.get("error") or "MongoDB write failed")
-    return res
 
 
 @app.get("/api/paychecks")

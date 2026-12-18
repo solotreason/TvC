@@ -875,9 +875,23 @@ def run_paycheck_sync(
                     """, stmt["statement_id"])
                     if not clicked_row:
                         continue
-                    # Wait briefly for PDF Statement canvas to render, capture compressed JPEG data URL
+                    # Ensure Statement tab is active before capturing PDF canvas (prior statement switched to Summary)
+                    page.evaluate("""
+                        () => {
+                            const tabs = Array.from(document.querySelectorAll('.slideOutPanel .dijitTab, .slideOutPanel [role="tab"]'));
+                            for (const t of tabs) {
+                                const tt = (t.innerText || '').trim().toLowerCase();
+                                if (tt.includes('statement') || tt.includes('earnings')) {
+                                    t.click();
+                                    return true;
+                                }
+                            }
+                            return false;
+                        }
+                    """)
+                    # Wait briefly for PDF Statement canvas to render with non-blank ink, capture compressed JPEG data URL
                     statement_img = ""
-                    for _ in range(6):
+                    for _ in range(8):
                         time.sleep(0.5)
                         img_res = page.evaluate("""
                             () => {
@@ -907,6 +921,14 @@ def run_paycheck_sync(
                                         ctx.drawImage(item.c, 0, y, item.w, item.h);
                                         y += item.h;
                                     }
+                                    try {
+                                        const sample = ctx.getImageData(0, 0, Math.min(outW, 400), Math.min(totalH, 400)).data;
+                                        let hasInk = false;
+                                        for (let p = 0; p < sample.length; p += 16) {
+                                            if (sample[p] < 245 || sample[p + 1] < 245 || sample[p + 2] < 245) { hasInk = true; break; }
+                                        }
+                                        if (!hasInk) return '';
+                                    } catch (e2) {}
                                     return out.toDataURL('image/jpeg', 0.72);
                                 } catch (e) { return ''; }
                             }

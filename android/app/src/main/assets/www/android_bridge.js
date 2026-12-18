@@ -1382,9 +1382,9 @@
             .filter(p => p && Number(p.gross_pay) > 0.005 && p.details && p.details.statement_image)
             .map(p => String(p.statement_id))
         );
-        const limit = Number(maxDetails) || 12;
+        const limit = Number(maxDetails) || 24;
         const needed = [];
-        for (let i = 0; i < incoming.length && i < limit; i++) {
+        for (let i = 0; i < incoming.length && needed.length < limit; i++) {
           const item = incoming[i];
           if (item && item.statement_id && !completeIds.has(String(item.statement_id))) {
             needed.push(item);
@@ -1393,6 +1393,29 @@
         return JSON.stringify(needed);
       } catch (e) {
         return statementsJson || '[]';
+      }
+    },
+    getDayforcePaycheckStatsJson: function () {
+      try {
+        const db = loadDatabase();
+        const vault = loadPermanentArchiveVault();
+        const merged = mergePaycheckLists(vault.paychecks || [], db.paychecks || []);
+        let total = 0;
+        let withSnapshot = 0;
+        let newestMs = 0;
+        merged.forEach(p => {
+          if (!p || !p.pay_date) return;
+          if (p.details && p.details.source === 'legacy_vpaychk') return;
+          total++;
+          const hasImg = !!(p.details && typeof p.details.statement_image === 'string' && p.details.statement_image.startsWith('data:image/'));
+          if (hasImg && Number(p.gross_pay) > 0.005) withSnapshot++;
+          const ms = parseIsoDateMs(p.pay_date);
+          if (ms !== null && ms > newestMs) newestMs = ms;
+        });
+        const latestAgeDays = newestMs ? Math.max(0, Math.floor((Date.now() - newestMs) / 86400000)) : 9999;
+        return JSON.stringify({ total, withSnapshot, latestAgeDays });
+      } catch (e) {
+        return JSON.stringify({ total: 0, withSnapshot: 0, latestAgeDays: 9999 });
       }
     },
     getLatestDayforcePaycheckAgeDays: function () {

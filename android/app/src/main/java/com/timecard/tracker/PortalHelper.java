@@ -96,10 +96,50 @@ final class PortalHelper {
     private static final int GCM_IV_BYTES = 12;
     private static final int GCM_TAG_BITS = 128;
 
+    private static final String SNAPSHOT_PREFIX = "snap_";
+    private static final String SNAPSHOT_SUFFIX = ".enc";
+
     private PortalHelper() {}
 
     private static boolean isSensitiveEncryptedFile(String filename) {
-        return STORE_FILENAME.equals(filename) || ARCHIVE_FILENAME.equals(filename);
+        if (filename == null) return false;
+        return STORE_FILENAME.equals(filename)
+                || ARCHIVE_FILENAME.equals(filename)
+                || (filename.startsWith(SNAPSHOT_PREFIX) && filename.endsWith(SNAPSHOT_SUFFIX));
+    }
+
+    private static String sanitizeSnapshotFilename(String stmtId) {
+        if (stmtId == null) return null;
+        String cleaned = stmtId.trim().replaceAll("[^A-Za-z0-9_-]", "");
+        if (cleaned.isEmpty() || cleaned.length() > 64) return null;
+        return SNAPSHOT_PREFIX + cleaned + SNAPSHOT_SUFFIX;
+    }
+
+    /** Saves a single paycheck PDF snapshot JPEG data URL into its own AES-256-GCM encrypted file. */
+    static boolean savePaycheckSnapshot(Context context, String stmtId, String dataUrl) {
+        if (context == null || dataUrl == null || !dataUrl.startsWith("data:image/")) return false;
+        String fname = sanitizeSnapshotFilename(stmtId);
+        if (fname == null) return false;
+        writeTextFileAtomic(context, fname, dataUrl);
+        File target = new File(context.getFilesDir(), fname);
+        return target.exists() && target.length() > 32;
+    }
+
+    /** Loads and decrypts a single paycheck PDF snapshot JPEG data URL on-demand. */
+    static String loadPaycheckSnapshot(Context context, String stmtId) {
+        if (context == null) return "";
+        String fname = sanitizeSnapshotFilename(stmtId);
+        if (fname == null) return "";
+        return readFileString(context, fname);
+    }
+
+    /** Fast O(1) existence check for a per-check encrypted snapshot file (no decryption needed). */
+    static boolean hasPaycheckSnapshot(Context context, String stmtId) {
+        if (context == null) return false;
+        String fname = sanitizeSnapshotFilename(stmtId);
+        if (fname == null) return false;
+        File target = new File(context.getFilesDir(), fname);
+        return target.exists() && target.length() > 32;
     }
 
     private static SecretKey getOrCreateVaultKey() throws Exception {

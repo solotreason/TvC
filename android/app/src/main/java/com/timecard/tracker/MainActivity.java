@@ -74,8 +74,8 @@ public class MainActivity extends Activity {
     private static final String PREF_DAYFORCE_HISTORY_SYNCED = "dayforce_history_synced_v4";
     private static final String PREF_LAST_DAYFORCE_CHECK_MS = "last_dayforce_check_ms_v4";
     private static final long DAYFORCE_RECHECK_COOLDOWN_MS = 12L * 60L * 60L * 1000L;
-    private static final long APP_BASE_BUILD = 2026121709L;
-    private static final String APP_BASE_VERSION = "2.14.4";
+    private static final long APP_BASE_BUILD = 2026121711L;
+    private static final String APP_BASE_VERSION = "2.15.0";
 
     private static final int MAX_ZIP_ENTRIES = 256;
     private static final long MAX_ZIP_TOTAL_BYTES = 50L * 1024L * 1024L;
@@ -2293,9 +2293,14 @@ public class MainActivity extends Activity {
                     pollDayforceSummaryReadyAndIngest(statements, idx, maxDetails, detailsFetched, snapshotsCaptured, stmtId, payDate, checkType, finalImg, summaryPass + 1, generation);
                     return;
                 }
-                pendingDayforceSnapshot = finalImg != null ? finalImg : "";
+                boolean savedToFile = false;
+                if (finalImg != null && finalImg.startsWith("data:image/") && stmtId != null && !stmtId.isEmpty()) {
+                    savedToFile = PortalHelper.savePaycheckSnapshot(MainActivity.this, stmtId, finalImg);
+                }
+                pendingDayforceSnapshot = savedToFile ? "" : (finalImg != null ? finalImg : "");
+                String snapFlag = savedToFile ? "NATIVE_FILE" : "";
                 String bridgeJs = "(function(){try{return (window.TimecardBridge && window.TimecardBridge.ingestPaycheckDetailHtml) ? window.TimecardBridge.ingestPaycheckDetailHtml("
-                        + quoteForJs(rawHtml) + "," + quoteForJs(stmtId) + "," + quoteForJs(payDate) + "," + quoteForJs(checkType) + ",''," + quoteForJs(lastSnapDiag)
+                        + quoteForJs(rawHtml) + "," + quoteForJs(stmtId) + "," + quoteForJs(payDate) + "," + quoteForJs(checkType) + "," + quoteForJs(snapFlag) + "," + quoteForJs(lastSnapDiag)
                         + ") : 'ERR';}catch(e){return 'ERR';}})()";
                 dashboardWebView.evaluateJavascript(bridgeJs, ingRes -> {
                     if (!isSyncRunning || generation != syncGeneration) return;
@@ -2738,6 +2743,21 @@ public class MainActivity extends Activity {
             String s = pendingDayforceSnapshot;
             pendingDayforceSnapshot = "";
             return s != null ? s : "";
+        }
+
+        @JavascriptInterface
+        public boolean savePaycheckSnapshot(String stmtId, String dataUrl) {
+            return PortalHelper.savePaycheckSnapshot(MainActivity.this, stmtId, dataUrl);
+        }
+
+        @JavascriptInterface
+        public String loadPaycheckSnapshot(String stmtId) {
+            return PortalHelper.loadPaycheckSnapshot(MainActivity.this, stmtId);
+        }
+
+        @JavascriptInterface
+        public boolean hasPaycheckSnapshot(String stmtId) {
+            return PortalHelper.hasPaycheckSnapshot(MainActivity.this, stmtId);
         }
 
         @JavascriptInterface

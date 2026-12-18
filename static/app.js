@@ -543,7 +543,7 @@ function renderArchivedWeeksForMonth(yyyyMmOrAllYear, prebuiltEntries = null) {
            Unavailable
          </span>`;
 
-    const hasSnapshot = !!(p && p.details && typeof p.details.statement_image === 'string' && p.details.statement_image.startsWith('data:image/'));
+    const hasSnapshot = !!(p && p.details && (p.details.has_snapshot === true || (typeof p.details.statement_image === 'string' && p.details.statement_image.startsWith('data:image/'))));
     const viewPaycheckBtnHtml = p
       ? `<button type="button" class="view-archived-paycheck-btn w-full sm:w-auto sm:min-w-[116px] inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded bg-[#0f766e] hover:bg-[#115e59] text-white text-[11px] font-bold cursor-pointer transition-colors whitespace-nowrap shadow-xs">
            <i class="fa-solid ${hasSnapshot ? 'fa-file-pdf' : 'fa-money-check-dollar'} text-[10px]"></i><span>${hasSnapshot ? 'View Snapshot' : 'View Paycheck'}</span>
@@ -581,7 +581,7 @@ function renderArchivedWeeksForMonth(yyyyMmOrAllYear, prebuiltEntries = null) {
   });
 }
 
-function openPaycheckModal(p, linkedWeek = null) {
+async function openPaycheckModal(p, linkedWeek = null) {
   const modal = document.getElementById('paycheckModal');
   const titleEl = document.getElementById('paycheckModalTitle');
   const bodyEl = document.getElementById('paycheckModalBody');
@@ -592,8 +592,20 @@ function openPaycheckModal(p, linkedWeek = null) {
   }
 
   const det = (p.details && typeof p.details === 'object') ? p.details : {};
-  const statementImg = (typeof det.statement_image === 'string' && /^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/i.test(det.statement_image))
-    ? det.statement_image
+  let rawStatementImg = (typeof det.statement_image === 'string') ? det.statement_image : '';
+  if (!rawStatementImg && det.has_snapshot === true && p.statement_id) {
+    try {
+      const snapRes = await fetch(`/api/paychecks/${encodeURIComponent(p.statement_id)}/snapshot`);
+      if (snapRes && snapRes.ok) {
+        const snapData = await snapRes.json();
+        if (snapData && typeof snapData.statement_image === 'string') {
+          rawStatementImg = snapData.statement_image;
+        }
+      }
+    } catch (eSnap) { }
+  }
+  const statementImg = (typeof rawStatementImg === 'string' && /^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/i.test(rawStatementImg))
+    ? rawStatementImg
     : '';
   const statementText = (typeof det.statement_text === 'string' && det.statement_text.trim().length > 0)
     ? det.statement_text

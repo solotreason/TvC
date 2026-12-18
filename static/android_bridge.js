@@ -87,8 +87,13 @@
       if (raw) {
         const parsed = JSON.parse(raw);
         if (parsed && Array.isArray(parsed.weeks)) {
+          const migrated = offloadPaycheckSnapshotsToNative(parsed.paychecks);
           cachedDb = parsed;
-          syncStoreMtimeFromNative();
+          if (migrated) {
+            saveDatabase(parsed);
+          } else {
+            syncStoreMtimeFromNative();
+          }
           return cachedDb;
         }
       }
@@ -143,7 +148,11 @@
       if (raw) {
         const parsed = JSON.parse(raw);
         if (parsed && Array.isArray(parsed.archived_weeks)) {
+          const migrated = offloadPaycheckSnapshotsToNative(parsed.paychecks);
           cachedArchiveVault = parsed;
+          if (migrated) {
+            persistPermanentArchiveVault(parsed);
+          }
           return parsed;
         }
       }
@@ -1119,12 +1128,54 @@
     return Array.from(map.values()).sort((a, b) => (b.pay_date + '|' + b.statement_id).localeCompare(a.pay_date + '|' + a.statement_id));
   }
 
+  function offloadPaycheckSnapshotsToNative(paychecksList) {
+    if (!Array.isArray(paychecksList) || paychecksList.length === 0) return false;
+    const canSave = typeof window.AndroidNative !== 'undefined' && typeof window.AndroidNative.savePaycheckSnapshot === 'function';
+    const canCheck = typeof window.AndroidNative !== 'undefined' && typeof window.AndroidNative.hasPaycheckSnapshot === 'function';
+    if (!canSave && !canCheck) return false;
+    let changed = false;
+    paychecksList.forEach(p => {
+      if (!p || !p.statement_id) return;
+      const sid = String(p.statement_id);
+      if (!p.details || typeof p.details !== 'object') p.details = {};
+      if (canSave && typeof p.details.statement_image === 'string' && p.details.statement_image.startsWith('data:image/')) {
+        try {
+          if (window.AndroidNative.savePaycheckSnapshot(sid, p.details.statement_image)) {
+            p.details.has_snapshot = true;
+            delete p.details.statement_image;
+            changed = true;
+          }
+        } catch (e) { }
+      } else if (canCheck && p.details.has_snapshot !== true && !p.details.statement_image) {
+        try {
+          if (window.AndroidNative.hasPaycheckSnapshot(sid)) {
+            p.details.has_snapshot = true;
+            changed = true;
+          }
+        } catch (e) { }
+      }
+    });
+    return changed;
+  }
+
+  function paycheckHasSnapshot(p) {
+    if (!p || !p.details) return false;
+    if (p.details.has_snapshot === true) return true;
+    if (typeof p.details.statement_image === 'string' && p.details.statement_image.startsWith('data:image/')) return true;
+    if (p.statement_id && typeof window.AndroidNative !== 'undefined' && typeof window.AndroidNative.hasPaycheckSnapshot === 'function') {
+      try { return !!window.AndroidNative.hasPaycheckSnapshot(String(p.statement_id)); } catch (e) { }
+    }
+    return false;
+  }
+
   function upsertPaychecks(paychecksList) {
     if (!Array.isArray(paychecksList) || paychecksList.length === 0) return 0;
     const db = loadDatabase();
     const nowStamp = new Date().toISOString().replace('T', ' ').slice(0, 19);
     const stamped = paychecksList.map(p => Object.assign({}, p, { synced_at: nowStamp }));
+    offloadPaycheckSnapshotsToNative(stamped);
     db.paychecks = mergePaycheckLists(db.paychecks || [], stamped);
+    offloadPaycheckSnapshotsToNative(db.paychecks);
     saveDatabase(db);
 
     // Persist paychecks in permanent archive vault so they survive logout
@@ -1261,8 +1312,10 @@
     },
     ingestPaycheckDetailHtml: function (rawHtml, stmtId, payDate, checkType, statementImage, snapDiag) {
       try {
-        let resolvedImage = typeof statementImage === 'string' ? statementImage : '';
-        if ((!resolvedImage || !resolvedImage.startsWith('data:image/'))
+        const isNativeFile = statementImage === 'NATIVE_FILE';
+        let resolvedImage = (!isNativeFile && typeof statementImage === 'string') ? statementImage : '';
+        if (!isNativeFile
+          && (!resolvedImage || !resolvedImage.startsWith('data:image/'))
           && typeof window.AndroidNative !== 'undefined'
           && typeof window.AndroidNative.consumePendingSnapshot === 'function') {
           try {
@@ -1273,11 +1326,17 @@
           } catch (eSnap) { }
         }
         const parsed = parseDayforceStatementDetailHtml(rawHtml, stmtId || null, payDate || null, checkType || 'Normal');
-        const hasImg = typeof resolvedImage === 'string' && resolvedImage.startsWith('data:image/');
+        const hasInlineImg = typeof resolvedImage === 'string' && resolvedImage.startsWith('data:image/');
+        const hasImg = isNativeFile || hasInlineImg;
         if (parsed) {
           if (!parsed.details || typeof parsed.details !== 'object') parsed.details = {};
-          if (hasImg) {
+          if (isNativeFile) {
+            parsed.details.has_snapshot = true;
+            delete parsed.details.statement_image;
+            parsed.details.snapshot_diag = '';
+          } else if (hasInlineImg) {
             parsed.details.statement_image = resolvedImage;
+            parsed.details.has_snapshot = true;
             parsed.details.snapshot_diag = '';
           } else if (snapDiag) {
             parsed.details.snapshot_diag = String(snapDiag);
@@ -1287,11 +1346,14 @@
           return 'OK';
         }
         if (hasImg && stmtId) {
+          const detObj = isNativeFile
+            ? { has_snapshot: true, snapshot_diag: '' }
+            : { statement_image: resolvedImage, has_snapshot: true, snapshot_diag: '' };
           upsertPaychecks([{
             statement_id: String(stmtId),
             pay_date: normalizeDayforceDate(payDate || ''),
             check_type: checkType || 'Normal',
-            details: { statement_image: resolvedImage, snapshot_diag: '' }
+            details: detObj
           }]);
           syncStoreMtimeFromNative();
           return 'OK';
@@ -1393,7 +1455,7 @@
         const merged = mergePaycheckLists(vault.paychecks || [], db.paychecks || []);
         const completeIds = new Set(
           merged
-            .filter(p => p && Number(p.gross_pay) > 0.005 && p.details && p.details.statement_image)
+            .filter(p => p && Number(p.gross_pay) > 0.005 && paycheckHasSnapshot(p))
             .map(p => String(p.statement_id))
         );
         const limit = Number(maxDetails) || 24;
@@ -1421,7 +1483,7 @@
           if (!p || !p.pay_date) return;
           if (p.details && p.details.source === 'legacy_vpaychk') return;
           total++;
-          const hasImg = !!(p.details && typeof p.details.statement_image === 'string' && p.details.statement_image.startsWith('data:image/'));
+          const hasImg = paycheckHasSnapshot(p);
           if (hasImg && Number(p.gross_pay) > 0.005) withSnapshot++;
           const ms = parseIsoDateMs(p.pay_date);
           if (ms !== null && ms > newestMs) newestMs = ms;
@@ -1730,6 +1792,26 @@
       });
       const combinedCorrs = Array.from(corrMap.values()).sort((a, b) => String(b.timestamp || '').localeCompare(String(a.timestamp || '')));
       return makeJsonResponse({ corrections: combinedCorrs });
+    }
+
+    const snapMatch = url.match(/\/api\/paychecks\/([^/?#]+)\/snapshot$/);
+    if (snapMatch) {
+      const stmtId = decodeURIComponent(snapMatch[1]);
+      let img = '';
+      if (typeof window.AndroidNative !== 'undefined' && typeof window.AndroidNative.loadPaycheckSnapshot === 'function') {
+        try {
+          img = window.AndroidNative.loadPaycheckSnapshot(stmtId) || '';
+        } catch (e) { }
+      }
+      if (!img) {
+        const vault = loadPermanentArchiveVault();
+        const merged = mergePaycheckLists(vault.paychecks || [], db.paychecks || []);
+        const found = merged.find(p => p && String(p.statement_id) === String(stmtId));
+        if (found && found.details && typeof found.details.statement_image === 'string') {
+          img = found.details.statement_image;
+        }
+      }
+      return makeJsonResponse({ statement_id: stmtId, statement_image: img });
     }
 
     if (url.endsWith('/api/paychecks')) {

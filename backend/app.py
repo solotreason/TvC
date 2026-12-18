@@ -457,6 +457,18 @@ def _execute_paycheck_sync(headless: bool, max_details: int):
             sync_in_progress = False
 
 
+@app.get("/api/paychecks/{statement_id}/snapshot")
+def get_paycheck_snapshot(statement_id: str):
+    """Returns the paycheck PDF snapshot image on-demand for a given statement_id."""
+    paychecks = get_all_paychecks(include_vault=True)
+    for p in paychecks:
+        if isinstance(p, dict) and str(p.get("statement_id") or "") == str(statement_id):
+            det = p.get("details") if isinstance(p.get("details"), dict) else {}
+            img = det.get("statement_image") if isinstance(det.get("statement_image"), str) else ""
+            return {"statement_id": statement_id, "statement_image": img}
+    return {"statement_id": statement_id, "statement_image": ""}
+
+
 @app.post("/api/paychecks/sync")
 def trigger_paycheck_sync(background_tasks: BackgroundTasks, req: Optional[PaycheckSyncRequest] = None):
     if sync_in_progress:

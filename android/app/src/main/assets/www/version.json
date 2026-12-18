@@ -1,12 +1,12 @@
 {
-  "version": "2.14.5",
-  "build": 2026121710,
+  "version": "2.15.0",
+  "build": 2026121711,
   "min_apk_version": 1,
-  "release_notes": "Remove old stale paycheck summary cards from paycheck modal; show full-height official PDF statement snapshot (Dayforce) or legacy earnings statement cleanly.",
+  "release_notes": "Store Dayforce PDF paycheck snapshots in individual Android Keystore AES-256-GCM encrypted files (snap_<id>.enc) loaded on-demand when opening View Snapshot, automatically migrating existing snapshots out of the main vault JSON for faster startup, lower memory, and faster sync.",
   "github_repo": "solotreason/TvC",
   "ota_bundle_url": "https://github.com/solotreason/TvC/releases/latest/download/ota_bundle.zip",
   "apk_url": "https://github.com/solotreason/TvC/releases/latest/download/Timecard-Tracker.apk",
-  "apk_build": 2026121709,
-  "ota_sha256": "3e5e3799537778d50042a9977e1ca455a59b659ed9319e6d65771d75752f99f9",
-  "apk_sha256": "359e7bb7e7ce4d60baf8464ba25724447265be382ef500b6b5bef73f00fa10aa"
+  "apk_build": 2026121711,
+  "ota_sha256": "a7fe3702392d8094dc866cc237a774e4ba8767a7201f776daa8ef55d7f4c80cf",
+  "apk_sha256": "ada52cc43db401a050864f1f3db9d49d6e79e4fb253194f3f1fb3e10ac6b86b7"
 }

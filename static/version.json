@@ -1,12 +1,12 @@
 {
-  "version": "2.16.1",
-  "build": 2026121713,
+  "version": "2.16.2",
+  "build": 2026121801,
   "min_apk_version": 1,
-  "release_notes": "Keep local-only hardware-encrypted per-check snapshot storage; remove experimental remote cloud vault UI and server deploy config.",
+  "release_notes": "Eliminate 3s cold-start lag (remove 300+ startup JNI file-stat calls and make FontAwesome non-blocking), fix Oct-Dec & Jan-Jul 2026 Dayforce snapshot backfill with virtual-grid scrolling + pay-date fallback + 18/sync batching, keep Archive Gross/Net on one line, and stabilize Archive paycheck badge count.",
   "github_repo": "solotreason/TvC",
   "ota_bundle_url": "https://github.com/solotreason/TvC/releases/latest/download/ota_bundle.zip",
   "apk_url": "https://github.com/solotreason/TvC/releases/latest/download/Timecard-Tracker.apk",
-  "apk_build": 2026121713,
-  "ota_sha256": "992bb1a8e1da6ccabed6246b070d4852b0bf7f0408aea550a30dbe19e819bfc4",
-  "apk_sha256": "37343d8efd9395f232b0a36dc2d0c77b861b75c187762ca27e3a0e3396cacfc4"
+  "apk_build": 2026121801,
+  "ota_sha256": "5dbd0fff1e78d0a4b6f6434ebee58844a1163e54e0a0b06731ff31c41a455740",
+  "apk_sha256": "2b2a0bda504ecf30e08b7451167d4105e95913ada2adbca62294b8fe894c381d"
 }

@@ -1125,31 +1125,44 @@
         map.set(sid, mergePaycheckRecord(map.get(sid), p));
       }
     });
-    return Array.from(map.values()).sort((a, b) => (b.pay_date + '|' + b.statement_id).localeCompare(a.pay_date + '|' + a.statement_id));
+    // Deduplicate synthetic DF-* fallback IDs when a real numeric statement_id exists for the same pay_date + check_type + net_pay
+    const byFingerprint = new Map();
+    Array.from(map.values()).forEach(p => {
+      const fp = `${p.pay_date || ''}|${String(p.check_type || 'Normal').toLowerCase()}|${Number(p.net_pay || 0).toFixed(2)}`;
+      const isSynthetic = String(p.statement_id || '').startsWith('DF-');
+      if (!byFingerprint.has(fp)) {
+        byFingerprint.set(fp, p);
+      } else {
+        const prev = byFingerprint.get(fp);
+        const prevSynthetic = String(prev.statement_id || '').startsWith('DF-');
+        if (prevSynthetic && !isSynthetic) {
+          byFingerprint.set(fp, mergePaycheckRecord(prev, p));
+        } else if (!prevSynthetic && isSynthetic) {
+          byFingerprint.set(fp, mergePaycheckRecord(p, prev));
+        } else {
+          // Different real statement IDs on the same date (e.g. bonus/adjustment) — keep both
+          byFingerprint.set(fp + '|' + p.statement_id, p);
+        }
+      }
+    });
+    return Array.from(byFingerprint.values()).sort((a, b) => (b.pay_date + '|' + b.statement_id).localeCompare(a.pay_date + '|' + a.statement_id));
   }
 
   function offloadPaycheckSnapshotsToNative(paychecksList) {
     if (!Array.isArray(paychecksList) || paychecksList.length === 0) return false;
     const canSave = typeof window.AndroidNative !== 'undefined' && typeof window.AndroidNative.savePaycheckSnapshot === 'function';
-    const canCheck = typeof window.AndroidNative !== 'undefined' && typeof window.AndroidNative.hasPaycheckSnapshot === 'function';
-    if (!canSave && !canCheck) return false;
+    if (!canSave) return false;
     let changed = false;
+    // Fast path: only offload paychecks that still have an inline base64 statement_image.
+    // Never run hundreds of synchronous JNI file-stat calls on app startup!
     paychecksList.forEach(p => {
-      if (!p || !p.statement_id) return;
-      const sid = String(p.statement_id);
-      if (!p.details || typeof p.details !== 'object') p.details = {};
-      if (canSave && typeof p.details.statement_image === 'string' && p.details.statement_image.startsWith('data:image/')) {
+      if (!p || !p.statement_id || !p.details || typeof p.details !== 'object') return;
+      if (typeof p.details.statement_image === 'string' && p.details.statement_image.startsWith('data:image/')) {
+        const sid = String(p.statement_id);
         try {
           if (window.AndroidNative.savePaycheckSnapshot(sid, p.details.statement_image)) {
             p.details.has_snapshot = true;
             delete p.details.statement_image;
-            changed = true;
-          }
-        } catch (e) { }
-      } else if (canCheck && p.details.has_snapshot !== true && !p.details.statement_image) {
-        try {
-          if (window.AndroidNative.hasPaycheckSnapshot(sid)) {
-            p.details.has_snapshot = true;
             changed = true;
           }
         } catch (e) { }
@@ -1162,6 +1175,10 @@
     if (!p || !p.details) return false;
     if (p.details.has_snapshot === true) return true;
     if (typeof p.details.statement_image === 'string' && p.details.statement_image.startsWith('data:image/')) return true;
+    // Skip JNI file check for 2020-2025 legacy paychecks (they use monospace statement_text)
+    if (p.details.source === 'legacy_vpaychk' || p.details.statement_text || String(p.pay_date || '').slice(0, 4) < '2026') {
+      return false;
+    }
     if (p.statement_id && typeof window.AndroidNative !== 'undefined' && typeof window.AndroidNative.hasPaycheckSnapshot === 'function') {
       try { return !!window.AndroidNative.hasPaycheckSnapshot(String(p.statement_id)); } catch (e) { }
     }

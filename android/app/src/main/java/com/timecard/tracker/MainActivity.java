@@ -74,8 +74,8 @@ public class MainActivity extends Activity {
     private static final String PREF_DAYFORCE_HISTORY_SYNCED = "dayforce_history_synced_v4";
     private static final String PREF_LAST_DAYFORCE_CHECK_MS = "last_dayforce_check_ms_v4";
     private static final long DAYFORCE_RECHECK_COOLDOWN_MS = 12L * 60L * 60L * 1000L;
-    private static final long APP_BASE_BUILD = 2026121713L;
-    private static final String APP_BASE_VERSION = "2.16.1";
+    private static final long APP_BASE_BUILD = 2026121801L;
+    private static final String APP_BASE_VERSION = "2.16.2";
 
     private static final int MAX_ZIP_ENTRIES = 256;
     private static final long MAX_ZIP_TOTAL_BYTES = 50L * 1024L * 1024L;
@@ -1829,7 +1829,10 @@ public class MainActivity extends Activity {
                 mainHandler.postDelayed(() -> expandDayforceMonthsAndIngest(expandPass + 1, generation), 550);
                 return;
             }
-            ingestDayforceGridAndDetails(generation);
+            // Scroll #dgrid_0 back to top so newest months (Oct-Dec) are mounted before ingestion
+            scraperWebView.evaluateJavascript("(function(){var sc = document.querySelector('#dgrid_0 .dgrid-scroller'); if (sc) sc.scrollTop = 0; return 'OK';})()", r -> {
+                mainHandler.postDelayed(() -> ingestDayforceGridAndDetails(generation), 250);
+            });
         });
     }
 
@@ -1844,7 +1847,7 @@ public class MainActivity extends Activity {
             dashboardWebView.evaluateJavascript(bridgeJs, stmtsJson -> {
                 if (!isSyncRunning || generation != syncGeneration) return;
                 final String cleanAll = unquoteJsString(stmtsJson);
-                int maxDetails = forceExpandAllDayforceMonths ? 8 : 4;
+                int maxDetails = forceExpandAllDayforceMonths ? 18 : 4;
                 String filterJs = "(function(){try{return (window.TimecardBridge && window.TimecardBridge.filterMissingPaycheckDetailIdsJson) ? window.TimecardBridge.filterMissingPaycheckDetailIdsJson("
                         + quoteForJs(cleanAll) + ", " + maxDetails + ") : " + quoteForJs(cleanAll) + ";}catch(e){return '[]';}})()";
                 dashboardWebView.evaluateJavascript(filterJs, missingJson -> {
@@ -1899,6 +1902,9 @@ public class MainActivity extends Activity {
         final String payDate = stmt.optString("pay_date", "");
         final String checkType = stmt.optString("check_type", "Normal");
 
+        // Re-arm per-statement watchdog so multi-check backfills never time out while actively progressing
+        armSyncWatchdog(generation, 65_000L);
+
         int pct = Math.min(94, 60 + (int) (((float) (idx + 1) / Math.max(1, maxDetails)) * 32));
         String snapCountLabel = snapshotsCaptured > 0 ? (" • " + snapshotsCaptured + " snap") : "";
         String diagSuffix = !lastSnapDiag.isEmpty() ? (" • last: " + lastSnapDiag) : "";
@@ -1909,7 +1915,10 @@ public class MainActivity extends Activity {
                 false
         );
 
-        String clickJs = "(function(id){" +
+        String clickJs = "(function(id, isoDate, cType){" +
+                "var targetUsDate = '', targetUsDateShort = '', targetType = (cType || 'normal').trim().toLowerCase();" +
+                "var dm = String(isoDate || '').match(/^(\\d{4})-(\\d{2})-(\\d{2})$/);" +
+                "if (dm) { targetUsDate = dm[2] + '/' + dm[3] + '/' + dm[1]; targetUsDateShort = parseInt(dm[2],10) + '/' + parseInt(dm[3],10) + '/' + dm[1]; }" +
                 "try {" +
                 "  window.__tvcCapturedPdfB64 = '';" +
                 "  var prevPg = document.querySelector('.pdf-page-container');" +
@@ -1982,25 +1991,82 @@ public class MainActivity extends Activity {
                 "    };" +
                 "  }" +
                 "} catch(e) {}" +
-                "var btns = document.querySelectorAll('#dgrid_0 button.linkButtonClass');" +
-                "for (var i = 0; i < btns.length; i++) {" +
-                "  if ((btns[i].textContent || '').indexOf(id) !== -1) {" +
-                "    try { btns[i].scrollIntoView({block:'center'}); } catch(eS) {}" +
-                "    btns[i].click(); return 'CLICKED';" +
+                "var findAndClick = function() {" +
+                "  var btns = document.querySelectorAll('#dgrid_0 button.linkButtonClass');" +
+                "  for (var i = 0; i < btns.length; i++) {" +
+                "    if (id && (btns[i].textContent || '').indexOf(id) !== -1) {" +
+                "      try { btns[i].scrollIntoView({block:'center'}); } catch(eS) {}" +
+                "      btns[i].click(); return 'CLICKED';" +
+                "    }" +
                 "  }" +
-                "}" +
-                "return 'NOT_FOUND';" +
-                "})(" + quoteForJs(stmtId) + ");";
+                "  if (targetUsDate) {" +
+                "    var rows = document.querySelectorAll('#dgrid_0 .dgrid-row');" +
+                "    for (var r = 0; r < rows.length; r++) {" +
+                "      var pdEl = rows[r].querySelector('.field-PayDateDisplay');" +
+                "      var pdTxt = pdEl ? (pdEl.textContent || '').trim() : '';" +
+                "      if (pdTxt && (pdTxt === targetUsDate || pdTxt === targetUsDateShort)) {" +
+                "        var ctEl = rows[r].querySelector('.field-CheckType');" +
+                "        var ctTxt = ctEl ? (ctEl.textContent || '').trim().toLowerCase() : 'normal';" +
+                "        if (!targetType || ctTxt === targetType) {" +
+                "          var b = rows[r].querySelector('button.linkButtonClass');" +
+                "          if (b) { try { b.scrollIntoView({block:'center'}); } catch(eS2) {} b.click(); return 'CLICKED'; }" +
+                "        }" +
+                "      }" +
+                "    }" +
+                "  }" +
+                "  return 'NOT_FOUND';" +
+                "};" +
+                "return findAndClick();" +
+                "})(" + quoteForJs(stmtId) + "," + quoteForJs(payDate) + "," + quoteForJs(checkType) + ");";
 
+        findAndClickDayforceStatementButton(clickJs, statements, idx, maxDetails, detailsFetched, snapshotsCaptured, stmtId, payDate, checkType, 0, generation);
+    }
+
+    private void findAndClickDayforceStatementButton(
+            final String clickJs,
+            final JSONArray statements,
+            final int idx,
+            final int maxDetails,
+            final int detailsFetched,
+            final int snapshotsCaptured,
+            final String stmtId,
+            final String payDate,
+            final String checkType,
+            final int scrollStep,
+            final int generation
+    ) {
+        if (!isSyncRunning || generation != syncGeneration) return;
         scraperWebView.evaluateJavascript(clickJs, clickRes -> {
             if (!isSyncRunning || generation != syncGeneration) return;
             String resStr = clickRes != null ? clickRes.replace("\"", "") : "";
-            if (!"CLICKED".equals(resStr)) {
-                lastSnapDiag = "BTN_NOT_FOUND:" + stmtId;
-                fetchDayforceStatementDetail(statements, idx + 1, maxDetails, detailsFetched, snapshotsCaptured, generation);
+            if ("CLICKED".equals(resStr)) {
+                captureDayforceStatementCanvasThenSummary(statements, idx, maxDetails, detailsFetched, snapshotsCaptured, stmtId, payDate, checkType, 0, generation);
                 return;
             }
-            captureDayforceStatementCanvasThenSummary(statements, idx, maxDetails, detailsFetched, snapshotsCaptured, stmtId, payDate, checkType, 0, generation);
+            if (scrollStep < 5) {
+                // Step #dgrid_0 .dgrid-scroller across 0%, 25%, 50%, 75%, 100% and expand any collapsed month rows
+                final float frac = scrollStep * 0.25f;
+                String scrollAndExpandJs = "(function(f){" +
+                        "var sc = document.querySelector('#dgrid_0 .dgrid-scroller');" +
+                        "if (sc) { sc.scrollTop = Math.round(Math.max(0, sc.scrollHeight - sc.clientHeight) * f); }" +
+                        "var rows = document.querySelectorAll('#dgrid_0 .dgrid-row.dgrid-collapsableRow');" +
+                        "for (var i = 0; i < rows.length; i++) {" +
+                        "  var collapsed = rows[i].querySelector('.dgrid-expando-icon.ui-icon-triangle-1-e');" +
+                        "  var btn = rows[i].querySelector('button.dgrid-cell-tree-button');" +
+                        "  if (collapsed && btn) { btn.click(); }" +
+                        "}" +
+                        "return 'SCROLLED';" +
+                        "})(" + frac + ");";
+                scraperWebView.evaluateJavascript(scrollAndExpandJs, r -> {
+                    mainHandler.postDelayed(() -> findAndClickDayforceStatementButton(
+                            clickJs, statements, idx, maxDetails, detailsFetched, snapshotsCaptured,
+                            stmtId, payDate, checkType, scrollStep + 1, generation
+                    ), 320);
+                });
+                return;
+            }
+            lastSnapDiag = "BTN_NOT_FOUND:" + stmtId;
+            fetchDayforceStatementDetail(statements, idx + 1, maxDetails, detailsFetched, snapshotsCaptured, generation);
         });
     }
 

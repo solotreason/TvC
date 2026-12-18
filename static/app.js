@@ -372,8 +372,10 @@ function renderArchiveSection(preferredMonth = null, preferredYear = null) {
   const allEntries = buildUnifiedArchiveEntries();
 
   if (badge) {
-    if (allEntries.length > 0) {
-      badge.textContent = String(allEntries.length);
+    const paycheckCount = (allPaychecksList || []).length;
+    const displayCount = paycheckCount > 0 ? paycheckCount : allEntries.length;
+    if (displayCount > 0) {
+      badge.textContent = String(displayCount);
       badge.classList.remove('hidden');
     } else {
       badge.textContent = '0';

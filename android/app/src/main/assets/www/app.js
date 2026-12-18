@@ -543,11 +543,12 @@ function renderArchivedWeeksForMonth(yyyyMmOrAllYear, prebuiltEntries = null) {
            Unavailable
          </span>`;
 
+    const hasSnapshot = !!(p && p.details && typeof p.details.statement_image === 'string' && p.details.statement_image.startsWith('data:image/'));
     const viewPaycheckBtnHtml = p
       ? `<button type="button" class="view-archived-paycheck-btn w-full sm:w-auto sm:min-w-[116px] inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded bg-[#0f766e] hover:bg-[#115e59] text-white text-[11px] font-bold cursor-pointer transition-colors whitespace-nowrap shadow-xs">
-           <i class="fa-solid fa-money-check-dollar text-[10px]"></i><span>View Paycheck</span>
+           <i class="fa-solid ${hasSnapshot ? 'fa-file-pdf' : 'fa-money-check-dollar'} text-[10px]"></i><span>${hasSnapshot ? 'View Snapshot' : 'View Paycheck'}</span>
          </button>`
-      : `<span class="hidden sm:inline-flex sm:min-w-[116px] items-center justify-center px-2.5 py-1.5 rounded bg-[#f8f9fa] text-[#ced4da] border border-[#f1f3f5] text-[11px] font-medium whitespace-nowrap">
+      : `<span class="w-full sm:w-auto sm:min-w-[116px] inline-flex items-center justify-center px-2.5 py-1.5 rounded bg-[#f8f9fa] text-[#adb5bd] border border-[#e9ecef] text-[11px] font-medium whitespace-nowrap">
            No Paycheck
          </span>`;
 

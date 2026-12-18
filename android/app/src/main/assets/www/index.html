@@ -203,8 +203,8 @@
       </div>
     </div>
 
-    <!-- First-Time / Logged-Out Login Gate Screen (Shown before Timecard Viewer until user logs in) -->
-    <section id="loginRequiredView" class="bg-white border border-[#dee2e6] rounded-lg p-6 sm:p-10 shadow-sm text-center max-w-lg mx-auto my-6 space-y-4">
+    <!-- First-Time / Logged-Out Login Gate Screen (Hidden by default until auth check confirms logged-out state) -->
+    <section id="loginRequiredView" class="hidden bg-white border border-[#dee2e6] rounded-lg p-6 sm:p-10 shadow-sm text-center max-w-lg mx-auto my-6 space-y-4">
       <div class="w-14 h-14 rounded-xl bg-[#1e293b] text-[#f59e0b] flex items-center justify-center mx-auto shadow-sm">
         <i class="fa-solid fa-lock text-xl"></i>
       </div>
@@ -570,15 +570,15 @@
         <div class="bg-[#f8f9fa] rounded-lg p-3 border border-[#dee2e6] space-y-1.5">
           <div class="flex justify-between">
             <span class="text-[#6c757d]">Installed Version:</span>
-            <span class="font-bold text-[#1e293b]" id="otaModalVersion">v2.14.0</span>
+            <span class="font-bold text-[#1e293b]" id="otaModalVersion">v2.14.1</span>
           </div>
           <div class="flex justify-between">
             <span class="text-[#6c757d]">Web Bundle Build:</span>
-            <span class="font-mono text-[#1e293b]" id="otaModalBuild">2026121705</span>
+            <span class="font-mono text-[#1e293b]" id="otaModalBuild">2026121706</span>
           </div>
           <div class="flex justify-between">
             <span class="text-[#6c757d]">Native APK Build:</span>
-            <span class="font-mono text-[#1e293b]" id="otaModalApkBuild">2026121705</span>
+            <span class="font-mono text-[#1e293b]" id="otaModalApkBuild">2026121706</span>
           </div>
           <div class="flex justify-between">
             <span class="text-[#6c757d]">GitHub Repository:</span>

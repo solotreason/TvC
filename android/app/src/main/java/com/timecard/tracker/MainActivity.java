@@ -52,6 +52,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
@@ -73,8 +74,8 @@ public class MainActivity extends Activity {
     private static final String PREF_DAYFORCE_HISTORY_SYNCED = "dayforce_history_synced_v4";
     private static final String PREF_LAST_DAYFORCE_CHECK_MS = "last_dayforce_check_ms_v4";
     private static final long DAYFORCE_RECHECK_COOLDOWN_MS = 12L * 60L * 60L * 1000L;
-    private static final long APP_BASE_BUILD = 2026121708L;
-    private static final String APP_BASE_VERSION = "2.14.3";
+    private static final long APP_BASE_BUILD = 2026121709L;
+    private static final String APP_BASE_VERSION = "2.14.4";
 
     private static final int MAX_ZIP_ENTRIES = 256;
     private static final long MAX_ZIP_TOTAL_BYTES = 50L * 1024L * 1024L;
@@ -264,7 +265,7 @@ public class MainActivity extends Activity {
         }
         if (loginOverlayContainer == null) return;
         String lower = url != null ? url.trim().toLowerCase() : "";
-        if (!isInteractiveLoginMode && lower.contains("dayforcehcm.com")) {
+        if (!isInteractiveLoginMode && isSyncRunning) {
             hideOverlayKeepLayoutBehindDashboard();
             return;
         }
@@ -1276,7 +1277,27 @@ public class MainActivity extends Activity {
                 "return 'WAITING';" +
                 "})();";
 
+        final AtomicBoolean pollAnswered = new AtomicBoolean(false);
+        final Runnable pollFallback = () -> {
+            if (!pollAnswered.compareAndSet(false, true)) return;
+            if (!isSyncRunning || generation != syncGeneration) return;
+            String curUrl = scraperWebView != null ? scraperWebView.getUrl() : "";
+            String hostHint = "";
+            try {
+                Uri u = Uri.parse(curUrl != null ? curUrl : "");
+                if (u.getHost() != null && !u.getHost().isEmpty()) {
+                    hostHint = " (" + u.getHost() + ")";
+                }
+            } catch (Exception ignored) {}
+            int waitPct = Math.min(19, 15 + ((attempt + 1) / 4));
+            sendProgressToDashboard(waitPct, "Connecting", "Waiting for portal redirect" + hostHint + "...", false);
+            pollForTimecardWrapper(attempt + 1, generation);
+        };
+        mainHandler.postDelayed(pollFallback, 3500);
+
         scraperWebView.evaluateJavascript(checkJs, value -> {
+            if (!pollAnswered.compareAndSet(false, true)) return;
+            mainHandler.removeCallbacks(pollFallback);
             if (!isSyncRunning || generation != syncGeneration) return;
             String status = value != null ? value.replace("\"", "") : "WAITING";
             if ("READY".equals(status)) {
@@ -1707,7 +1728,17 @@ public class MainActivity extends Activity {
                 "return 'WAITING|' + diag;" +
                 "})();";
 
+        final AtomicBoolean dfAnswered = new AtomicBoolean(false);
+        final Runnable dfFallback = () -> {
+            if (!dfAnswered.compareAndSet(false, true)) return;
+            if (!isSyncRunning || generation != syncGeneration) return;
+            pollForDayforceEarnings(attempt + 1, generation, hashApplied);
+        };
+        mainHandler.postDelayed(dfFallback, 3500);
+
         scraperWebView.evaluateJavascript(checkJs, val -> {
+            if (!dfAnswered.compareAndSet(false, true)) return;
+            mainHandler.removeCallbacks(dfFallback);
             if (!isSyncRunning || generation != syncGeneration) return;
             String raw = val != null ? val.replace("\"", "") : "WAITING|";
             String[] parts = raw.split("\\|", 2);
@@ -2062,7 +2093,22 @@ public class MainActivity extends Activity {
                     "} catch(e) { return 'ERR:' + String(e); }" +
                     "})(" + waitPass + ");";
 
+            final AtomicBoolean capAnswered = new AtomicBoolean(false);
+            final Runnable capFallback = () -> {
+                if (!capAnswered.compareAndSet(false, true)) return;
+                if (!isSyncRunning || generation != syncGeneration) return;
+                if (waitPass < 14) {
+                    captureDayforceStatementCanvasThenSummary(statements, idx, maxDetails, detailsFetched, snapshotsCaptured, stmtId, payDate, checkType, waitPass + 1, generation);
+                } else {
+                    lastSnapDiag = "EVAL_TIMEOUT";
+                    pollDayforceSummaryReadyAndIngest(statements, idx, maxDetails, detailsFetched, snapshotsCaptured, stmtId, payDate, checkType, "", 0, generation);
+                }
+            };
+            mainHandler.postDelayed(capFallback, 4500);
+
             scraperWebView.evaluateJavascript(captureCanvasJs, imgVal -> {
+                if (!capAnswered.compareAndSet(false, true)) return;
+                mainHandler.removeCallbacks(capFallback);
                 if (!isSyncRunning || generation != syncGeneration) return;
                 String capturedImg = unquoteJsString(imgVal);
                 if (("WAIT".equals(capturedImg) || "SWITCHED_TO_STATEMENT".equals(capturedImg)) && waitPass < 14) {
@@ -2819,10 +2865,11 @@ public class MainActivity extends Activity {
                 if (scraperWebView != null) {
                     scraperWebView.onResume();
                     scraperWebView.stopLoading();
+                    PortalHelper.setupWebViewDefaults(scraperWebView);
                     scraperWebView.setAlpha(1f);
                 }
-                // Keep scraper sheet strictly hidden during background sync
-                hidePortalOverlayImmediately(scraperWebView);
+                // Keep scraperWebView laid out behind opaque dashboardWebView so Chromium never throttles background sync
+                hideOverlayKeepLayoutBehindDashboard();
                 String msg = (maxWeeks == 1)
                         ? "Refreshing current pending week in background..."
                         : "Navigating to Time Card Viewer in background...";
@@ -2830,7 +2877,7 @@ public class MainActivity extends Activity {
                 scraperWebView.loadUrl("about:blank");
                 mainHandler.postDelayed(() -> {
                     if (!isSyncRunning || gen != syncGeneration) return;
-                    hidePortalOverlayImmediately(scraperWebView);
+                    hideOverlayKeepLayoutBehindDashboard();
                     scraperWebView.loadUrl(getTimecardPortalUrl());
                     mainHandler.postDelayed(() -> pollForTimecardWrapper(0, gen), 900);
                 }, 120);

@@ -910,8 +910,25 @@ final class PortalHelper {
                                 merged.put(k, v);
                             }
                         } else if (v instanceof JSONObject) {
-                            if (((JSONObject) v).length() > 0 || merged.optJSONObject(k) == null) {
-                                merged.put(k, v);
+                            JSONObject inObj = (JSONObject) v;
+                            JSONObject exObj = merged.optJSONObject(k);
+                            if (exObj == null) {
+                                merged.put(k, inObj);
+                            } else if (inObj.length() > 0) {
+                                JSONObject deep = new JSONObject(exObj.toString());
+                                Iterator<String> subKeys = inObj.keys();
+                                while (subKeys.hasNext()) {
+                                    String sk = subKeys.next();
+                                    Object sv = inObj.opt(sk);
+                                    if (sv instanceof JSONArray) {
+                                        if (((JSONArray) sv).length() > 0 || !deep.has(sk)) {
+                                            deep.put(sk, sv);
+                                        }
+                                    } else if (sv != null && !sv.toString().trim().isEmpty()) {
+                                        deep.put(sk, sv);
+                                    }
+                                }
+                                merged.put(k, deep);
                             }
                         } else if (v != null && !v.toString().trim().isEmpty()) {
                             merged.put(k, v);

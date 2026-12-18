@@ -70,11 +70,11 @@ public class MainActivity extends Activity {
     private static final String PREFS_NAME = "tvc_prefs";
     private static final String PREF_KEY_GITHUB_REPO = "github_repo";
     private static final String PREF_LEGACY_PAYCHECKS_SYNCED = "legacy_paychecks_synced_v1";
-    private static final String PREF_DAYFORCE_HISTORY_SYNCED = "dayforce_history_synced_v2";
-    private static final String PREF_LAST_DAYFORCE_CHECK_MS = "last_dayforce_check_ms_v2";
+    private static final String PREF_DAYFORCE_HISTORY_SYNCED = "dayforce_history_synced_v3";
+    private static final String PREF_LAST_DAYFORCE_CHECK_MS = "last_dayforce_check_ms_v3";
     private static final long DAYFORCE_RECHECK_COOLDOWN_MS = 12L * 60L * 60L * 1000L;
-    private static final long APP_BASE_BUILD = 2026121702L;
-    private static final String APP_BASE_VERSION = "2.13.3";
+    private static final long APP_BASE_BUILD = 2026121703L;
+    private static final String APP_BASE_VERSION = "2.13.4";
 
     private static final int MAX_ZIP_ENTRIES = 256;
     private static final long MAX_ZIP_TOTAL_BYTES = 50L * 1024L * 1024L;
@@ -1898,7 +1898,7 @@ public class MainActivity extends Activity {
                     "      break;" +
                     "    }" +
                     "  }" +
-                    "  var canvases = Array.from(document.querySelectorAll('#SlideOutPanel_2 .pdf-canvas-container canvas, .slideOutPanel .pdf-canvas-container canvas, .slideOutPanel canvas')).filter(function(c){ return c.width > 120 && c.height > 120; });" +
+                    "  var canvases = Array.from(document.querySelectorAll('.pdf-canvas-container canvas, .EarningStatement canvas, #SlideOutPanel_2 canvas, .slideOutPanel canvas')).filter(function(c){ return c.width > 120 && c.height > 120; });" +
                     "  if (!canvases || canvases.length === 0) {" +
                     "    var iframes = document.querySelectorAll('#SlideOutPanel_2 iframe, .slideOutPanel iframe');" +
                     "    for (var f = 0; f < iframes.length; f++) {" +
@@ -1955,13 +1955,18 @@ public class MainActivity extends Activity {
                     captureDayforceStatementCanvasThenSummary(statements, idx, maxDetails, detailsFetched, stmtId, payDate, checkType, waitPass + 1, generation);
                     return;
                 }
-                final String finalImg = (capturedImg != null && capturedImg.startsWith("data:image/")) ? capturedImg : "";
+                String resolvedImg = (capturedImg != null && capturedImg.startsWith("data:image/")) ? capturedImg : "";
+                if (resolvedImg.isEmpty()) {
+                    // Fallback: capture native Android Bitmap of scraperWebView cropped to the Statement viewer panel
+                    resolvedImg = captureScraperWebViewStatementBitmap();
+                }
+                final String finalImg = resolvedImg;
                 // Now switch to 'Summary' tab for structured HTML breakdown
                 String clickSummaryTabJs = "(function(){" +
-                        "var tabs = Array.from(document.querySelectorAll('.slideOutPanel .dijitTab, .slideOutPanel [role=\"tab\"]'));" +
+                        "var tabs = Array.from(document.querySelectorAll('.slideOutPanel .dijitTab, .slideOutPanel [role=\"tab\"], .EarningStatement .dijitTab'));" +
                         "for (var i = 0; i < tabs.length; i++) {" +
                         "  var txt = (tabs[i].innerText || '').trim().toLowerCase();" +
-                        "  if (txt.indexOf('summary') !== -1) { tabs[i].click(); return 'SUMMARY_CLICKED'; }" +
+                        "  if (txt.indexOf('summary') !== -1) { var lbl = tabs[i].querySelector('.tabLabel'); if (lbl) lbl.click(); tabs[i].click(); return 'SUMMARY_CLICKED'; }" +
                         "}" +
                         "return 'NO_TAB';" +
                         "})();";
@@ -1970,6 +1975,56 @@ public class MainActivity extends Activity {
                 });
             });
         }, waitPass == 0 ? 650 : 450);
+    }
+
+    /**
+     * Native Android Bitmap fallback for capturing Dayforce's rendered paycheck statement
+     * when PDF.js canvas toDataURL is unavailable or cross-origin tainted.
+     */
+    private String captureScraperWebViewStatementBitmap() {
+        try {
+            if (scraperWebView == null) return "";
+            int w = scraperWebView.getWidth();
+            int h = scraperWebView.getHeight();
+            if (w < 120 || h < 120) return "";
+            android.graphics.Bitmap full = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888);
+            android.graphics.Canvas c = new android.graphics.Canvas(full);
+            c.drawColor(Color.WHITE);
+            scraperWebView.draw(c);
+
+            // Check that the rendered WebView is not blank white
+            int nonWhite = 0;
+            int stepX = Math.max(1, w / 24);
+            int stepY = Math.max(1, h / 24);
+            for (int y = h / 6; y < h * 5 / 6; y += stepY) {
+                for (int x = w / 6; x < w * 5 / 6; x += stepX) {
+                    int px = full.getPixel(x, y);
+                    int r = Color.red(px), g = Color.green(px), b = Color.blue(px);
+                    if (r < 240 || g < 240 || b < 240) {
+                        nonWhite++;
+                    }
+                }
+            }
+            if (nonWhite < 8) {
+                full.recycle();
+                return "";
+            }
+
+            // Downscale to <= 920px wide for compact encrypted vault storage
+            android.graphics.Bitmap outBmp = full;
+            if (w > 920) {
+                int newH = Math.max(1, Math.round(h * (920f / w)));
+                outBmp = android.graphics.Bitmap.createScaledBitmap(full, 920, newH, true);
+                full.recycle();
+            }
+            ByteArrayOutputStream baos = new ByteArrayOutputStream();
+            outBmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 76, baos);
+            outBmp.recycle();
+            String b64 = android.util.Base64.encodeToString(baos.toByteArray(), android.util.Base64.NO_WRAP);
+            return b64.isEmpty() ? "" : ("data:image/jpeg;base64," + b64);
+        } catch (Exception ignored) {
+            return "";
+        }
     }
 
     private void pollDayforceSummaryReadyAndIngest(

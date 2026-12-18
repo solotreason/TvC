@@ -74,8 +74,8 @@ public class MainActivity extends Activity {
     private static final String PREF_DAYFORCE_HISTORY_SYNCED = "dayforce_history_synced_v4";
     private static final String PREF_LAST_DAYFORCE_CHECK_MS = "last_dayforce_check_ms_v4";
     private static final long DAYFORCE_RECHECK_COOLDOWN_MS = 12L * 60L * 60L * 1000L;
-    private static final long APP_BASE_BUILD = 2026121711L;
-    private static final String APP_BASE_VERSION = "2.15.0";
+    private static final long APP_BASE_BUILD = 2026121712L;
+    private static final String APP_BASE_VERSION = "2.16.0";
 
     private static final int MAX_ZIP_ENTRIES = 256;
     private static final long MAX_ZIP_TOTAL_BYTES = 50L * 1024L * 1024L;
@@ -1184,6 +1184,11 @@ public class MainActivity extends Activity {
                     scraperWebView.loadUrl("about:blank");
                 }
             } catch (Exception ignored) {}
+
+            // Silent background backup to MongoDB Cloud Vault after successful sync (if configured)
+            if (success && !reqLogin && PortalHelper.isCloudVaultConfigured(MainActivity.this)) {
+                new Thread(() -> PortalHelper.syncAllToMongoCloud(MainActivity.this)).start();
+            }
         });
     }
 
@@ -2758,6 +2763,46 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public boolean hasPaycheckSnapshot(String stmtId) {
             return PortalHelper.hasPaycheckSnapshot(MainActivity.this, stmtId);
+        }
+
+        @JavascriptInterface
+        public String getCloudVaultStatusJson() {
+            return PortalHelper.getCloudVaultStatusJson(MainActivity.this);
+        }
+
+        @JavascriptInterface
+        public String saveCloudVaultConfig(String url, String token, String passphrase, String vaultId) {
+            return PortalHelper.saveCloudVaultConfig(MainActivity.this, url, token, passphrase, vaultId);
+        }
+
+        @JavascriptInterface
+        public void triggerCloudVaultBackup() {
+            new Thread(() -> {
+                String resJson = PortalHelper.syncAllToMongoCloud(MainActivity.this);
+                mainHandler.post(() -> {
+                    if (dashboardWebView != null) {
+                        dashboardWebView.evaluateJavascript(
+                                "if(window.onCloudVaultSyncResult){window.onCloudVaultSyncResult(" + quoteForJs(resJson) + ");}",
+                                null
+                        );
+                    }
+                });
+            }).start();
+        }
+
+        @JavascriptInterface
+        public void triggerCloudVaultRestore() {
+            new Thread(() -> {
+                String resJson = PortalHelper.restoreAllFromMongoCloud(MainActivity.this);
+                mainHandler.post(() -> {
+                    if (dashboardWebView != null) {
+                        dashboardWebView.evaluateJavascript(
+                                "if(window.onCloudVaultSyncResult){window.onCloudVaultSyncResult(" + quoteForJs(resJson) + ");}",
+                                null
+                        );
+                    }
+                });
+            }).start();
         }
 
         @JavascriptInterface

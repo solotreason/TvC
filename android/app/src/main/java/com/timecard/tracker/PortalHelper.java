@@ -30,8 +30,13 @@ import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyStore;
+import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
@@ -44,7 +49,10 @@ import java.util.Set;
 import javax.crypto.Cipher;
 import javax.crypto.KeyGenerator;
 import javax.crypto.SecretKey;
+import javax.crypto.SecretKeyFactory;
 import javax.crypto.spec.GCMParameterSpec;
+import javax.crypto.spec.PBEKeySpec;
+import javax.crypto.spec.SecretKeySpec;
 
 /**
  * Shared portal URL resolution, synchronized atomic disk storage, WebView asset/auth helpers,
@@ -58,6 +66,7 @@ final class PortalHelper {
     static final String ARCHIVE_FILENAME = "timecard_archive_v1.json";
     static final String AUTH_MARKER_FILENAME = "portal_auth_v4.flag";
     static final String PORTAL_CFG_FILENAME = "portal_config.json";
+    static final String CLOUD_VAULT_CFG_FILENAME = "cloud_vault_cfg.enc";
     static final String OTA_DIR_NAME = "ota_bundle";
     static final String PREFS_NAME = "tvc_prefs";
     static final String PREF_LAST_BG_SYNC_MS = "last_bg_sync_ms";
@@ -105,6 +114,7 @@ final class PortalHelper {
         if (filename == null) return false;
         return STORE_FILENAME.equals(filename)
                 || ARCHIVE_FILENAME.equals(filename)
+                || CLOUD_VAULT_CFG_FILENAME.equals(filename)
                 || (filename.startsWith(SNAPSHOT_PREFIX) && filename.endsWith(SNAPSHOT_SUFFIX));
     }
 
@@ -1032,6 +1042,372 @@ final class PortalHelper {
                 context.startActivity(fallback);
             } catch (Exception ignored) {}
         }
+    }
+
+    // ---- Zero-Knowledge End-to-End Encrypted MongoDB Cloud Vault Client ----
+    private static final String E2E_PREFIX = "TVC_E2E_V1:";
+    private static final int E2E_SALT_BYTES = 16;
+    private static final int E2E_PBKDF2_ITERS = 100_000;
+
+    private static SecretKey deriveE2eKey(String passphrase, byte[] salt) throws Exception {
+        PBEKeySpec spec = new PBEKeySpec(passphrase.toCharArray(), salt, E2E_PBKDF2_ITERS, 256);
+        try {
+            SecretKeyFactory skf = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256");
+            byte[] keyBytes = skf.generateSecret(spec).getEncoded();
+            return new SecretKeySpec(keyBytes, "AES");
+        } finally {
+            spec.clearPassword();
+        }
+    }
+
+    static String encryptE2ePayload(String plaintext, String passphrase) throws Exception {
+        if (plaintext == null || passphrase == null || passphrase.isEmpty()) {
+            throw new IllegalArgumentException("Passphrase required for E2E encryption");
+        }
+        SecureRandom rng = new SecureRandom();
+        byte[] salt = new byte[E2E_SALT_BYTES];
+        byte[] iv = new byte[GCM_IV_BYTES];
+        rng.nextBytes(salt);
+        rng.nextBytes(iv);
+        SecretKey key = deriveE2eKey(passphrase, salt);
+        Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+        cipher.init(Cipher.ENCRYPT_MODE, key, new GCMParameterSpec(GCM_TAG_BITS, iv));
+        byte[] ct = cipher.doFinal(plaintext.getBytes(StandardCharsets.UTF_8));
+        byte[] combined = new byte[salt.length + iv.length + ct.length];
+        System.arraycopy(salt, 0, combined, 0, salt.length);
+        System.arraycopy(iv, 0, combined, salt.length, iv.length);
+        System.arraycopy(ct, 0, combined, salt.length + iv.length, ct.length);
+        return E2E_PREFIX + Base64.encodeToString(combined, Base64.NO_WRAP);
+    }
+
+    static String decryptE2ePayload(String payload, String passphrase) throws Exception {
+        if (payload == null || !payload.startsWith(E2E_PREFIX) || passphrase == null || passphrase.isEmpty()) {
+            throw new IllegalArgumentException("Invalid E2E payload or passphrase");
+        }
+        byte[] combined = Base64.decode(payload.substring(E2E_PREFIX.length()), Base64.NO_WRAP);
+        if (combined.length <= E2E_SALT_BYTES + GCM_IV_BYTES) {
+            throw new IllegalArgumentException("Corrupted E2E payload");
+        }
+        byte[] salt = new byte[E2E_SALT_BYTES];
+        byte[] iv = new byte[GCM_IV_BYTES];
+        byte[] ct = new byte[combined.length - E2E_SALT_BYTES - GCM_IV_BYTES];
+        System.arraycopy(combined, 0, salt, 0, E2E_SALT_BYTES);
+        System.arraycopy(combined, E2E_SALT_BYTES, iv, 0, GCM_IV_BYTES);
+        System.arraycopy(combined, E2E_SALT_BYTES + GCM_IV_BYTES, ct, 0, ct.length);
+        SecretKey key = deriveE2eKey(passphrase, salt);
+        Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+        cipher.init(Cipher.DECRYPT_MODE, key, new GCMParameterSpec(GCM_TAG_BITS, iv));
+        return new String(cipher.doFinal(ct), StandardCharsets.UTF_8);
+    }
+
+    private static JSONObject loadCloudVaultConfigInternal(Context context) {
+        try {
+            String raw = readFileString(context, CLOUD_VAULT_CFG_FILENAME);
+            if (raw != null && !raw.trim().isEmpty()) {
+                return new JSONObject(raw);
+            }
+        } catch (Exception ignored) {}
+        return new JSONObject();
+    }
+
+    static boolean isCloudVaultConfigured(Context context) {
+        JSONObject cfg = loadCloudVaultConfigInternal(context);
+        String url = cfg.optString("url", "").trim();
+        String token = cfg.optString("token", "").trim();
+        String pass = cfg.optString("passphrase", "").trim();
+        return !url.isEmpty() && !token.isEmpty() && !pass.isEmpty();
+    }
+
+    static String getCloudVaultStatusJson(Context context) {
+        JSONObject out = new JSONObject();
+        try {
+            JSONObject cfg = loadCloudVaultConfigInternal(context);
+            String url = cfg.optString("url", "").trim();
+            String token = cfg.optString("token", "").trim();
+            String pass = cfg.optString("passphrase", "").trim();
+            String vid = cfg.optString("vault_id", "primary").trim();
+            out.put("configured", !url.isEmpty() && !token.isEmpty() && !pass.isEmpty());
+            out.put("url", url);
+            out.put("vault_id", vid.isEmpty() ? "primary" : vid);
+            out.put("has_token", !token.isEmpty());
+            out.put("has_passphrase", !pass.isEmpty());
+            out.put("last_cloud_sync", cfg.optString("last_cloud_sync", ""));
+            out.put("local_snapshots", listLocalSnapshotIds(context).size());
+        } catch (Exception ignored) {}
+        return out.toString();
+    }
+
+    static String saveCloudVaultConfig(Context context, String url, String token, String passphrase, String vaultId) {
+        JSONObject res = new JSONObject();
+        try {
+            String cleanUrl = url != null ? stripTrailingSlash(url.trim()) : "";
+            JSONObject existing = loadCloudVaultConfigInternal(context);
+            if (cleanUrl.isEmpty()) {
+                File f = new File(context.getFilesDir(), CLOUD_VAULT_CFG_FILENAME);
+                if (f.exists()) f.delete();
+                res.put("ok", true);
+                res.put("message", "Cloud Vault sync disabled.");
+                return res.toString();
+            }
+            String lower = cleanUrl.toLowerCase(Locale.US);
+            boolean validScheme = lower.startsWith("https://")
+                    || lower.startsWith("http://127.0.0.1")
+                    || lower.startsWith("http://10.")
+                    || lower.startsWith("http://192.168.");
+            if (!validScheme) {
+                res.put("ok", false);
+                res.put("message", "Cloud Vault URL must use https://");
+                return res.toString();
+            }
+            String finalToken = (token != null && !token.trim().isEmpty()) ? token.trim() : existing.optString("token", "");
+            String finalPass = (passphrase != null && !passphrase.trim().isEmpty()) ? passphrase.trim() : existing.optString("passphrase", "");
+            String finalVid = (vaultId != null && !vaultId.trim().isEmpty()) ? vaultId.trim().replaceAll("[^A-Za-z0-9_-]", "") : existing.optString("vault_id", "primary");
+            if (finalVid.isEmpty()) finalVid = "primary";
+            if (finalToken.isEmpty() || finalPass.isEmpty()) {
+                res.put("ok", false);
+                res.put("message", "Sync Token and Encryption Passphrase are both required.");
+                return res.toString();
+            }
+            JSONObject cfg = new JSONObject();
+            cfg.put("url", cleanUrl);
+            cfg.put("token", finalToken);
+            cfg.put("passphrase", finalPass);
+            cfg.put("vault_id", finalVid);
+            cfg.put("last_cloud_sync", existing.optString("last_cloud_sync", ""));
+            writeTextFileAtomic(context, CLOUD_VAULT_CFG_FILENAME, cfg.toString());
+            res.put("ok", true);
+            res.put("message", "MongoDB Cloud Vault settings saved securely.");
+        } catch (Exception e) {
+            try {
+                res.put("ok", false);
+                res.put("message", "Failed saving settings: " + e.getMessage());
+            } catch (Exception ignored) {}
+        }
+        return res.toString();
+    }
+
+    static List<String> listLocalSnapshotIds(Context context) {
+        List<String> ids = new ArrayList<>();
+        try {
+            File dir = context.getFilesDir();
+            File[] files = dir != null ? dir.listFiles() : null;
+            if (files != null) {
+                for (File f : files) {
+                    String name = f.getName();
+                    if (name.startsWith(SNAPSHOT_PREFIX) && name.endsWith(SNAPSHOT_SUFFIX) && f.length() > 32) {
+                        String id = name.substring(SNAPSHOT_PREFIX.length(), name.length() - SNAPSHOT_SUFFIX.length());
+                        if (!id.isEmpty()) ids.add(id);
+                    }
+                }
+            }
+            Collections.sort(ids);
+        } catch (Exception ignored) {}
+        return ids;
+    }
+
+    private static JSONObject httpJsonRequest(String urlStr, String method, String bearerToken, String jsonBody) throws Exception {
+        HttpURLConnection conn = null;
+        try {
+            conn = (HttpURLConnection) new URL(urlStr).openConnection();
+            conn.setRequestMethod(method);
+            conn.setConnectTimeout(15_000);
+            conn.setReadTimeout(30_000);
+            conn.setInstanceFollowRedirects(false);
+            conn.setRequestProperty("Authorization", "Bearer " + bearerToken);
+            conn.setRequestProperty("Accept", "application/json");
+            if (jsonBody != null) {
+                conn.setDoOutput(true);
+                conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+                byte[] outBytes = jsonBody.getBytes(StandardCharsets.UTF_8);
+                conn.setFixedLengthStreamingMode(outBytes.length);
+                try (OutputStream os = conn.getOutputStream()) {
+                    os.write(outBytes);
+                    os.flush();
+                }
+            }
+            int code = conn.getResponseCode();
+            InputStream is = (code >= 200 && code < 300) ? conn.getInputStream() : conn.getErrorStream();
+            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+            if (is != null) {
+                byte[] buf = new byte[8192];
+                int n;
+                while ((n = is.read(buf)) != -1) bos.write(buf, 0, n);
+                is.close();
+            }
+            String bodyStr = new String(bos.toByteArray(), StandardCharsets.UTF_8);
+            if (code < 200 || code >= 300) {
+                throw new IOException("HTTP " + code + (bodyStr.isEmpty() ? "" : (": " + bodyStr.substring(0, Math.min(180, bodyStr.length())))));
+            }
+            return bodyStr.trim().isEmpty() ? new JSONObject() : new JSONObject(bodyStr);
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+    }
+
+    /** Encrypts local archive + store + any missing PDF snapshots and uploads them to MongoDB via the private Cloud Vault API. */
+    static String syncAllToMongoCloud(Context context) {
+        JSONObject out = new JSONObject();
+        try {
+            JSONObject cfg = loadCloudVaultConfigInternal(context);
+            String baseUrl = stripTrailingSlash(cfg.optString("url", "").trim());
+            String token = cfg.optString("token", "").trim();
+            String pass = cfg.optString("passphrase", "").trim();
+            String vid = cfg.optString("vault_id", "primary").trim();
+            if (vid.isEmpty()) vid = "primary";
+            if (baseUrl.isEmpty() || token.isEmpty() || pass.isEmpty()) {
+                out.put("ok", false);
+                out.put("message", "Cloud Vault not configured.");
+                return out.toString();
+            }
+
+            String encVid = URLEncoder.encode(vid, "UTF-8");
+            JSONObject statusObj = httpJsonRequest(baseUrl + "/api/cloud-vault/status?vault_id=" + encVid, "GET", token, null);
+            Set<String> remoteSnaps = new HashSet<>();
+            JSONArray remoteArr = statusObj.optJSONArray("snapshot_ids");
+            if (remoteArr != null) {
+                for (int i = 0; i < remoteArr.length(); i++) {
+                    String s = remoteArr.optString(i, "");
+                    if (!s.isEmpty()) remoteSnaps.add(s);
+                }
+            }
+
+            // 1. Encrypt & upload combined archive + store JSON
+            JSONObject bundle = new JSONObject();
+            String archRaw = readFileString(context, ARCHIVE_FILENAME);
+            String storeRaw = readFileString(context, STORE_FILENAME);
+            if (archRaw != null && !archRaw.trim().isEmpty()) bundle.put("archive", new JSONObject(archRaw));
+            if (storeRaw != null && !storeRaw.trim().isEmpty()) bundle.put("store", new JSONObject(storeRaw));
+            String encVault = encryptE2ePayload(bundle.toString(), pass);
+            JSONObject putBody = new JSONObject();
+            putBody.put("vault_id", vid);
+            putBody.put("ciphertext", encVault);
+            JSONObject putRes = httpJsonRequest(baseUrl + "/api/cloud-vault/blob", "POST", token, putBody.toString());
+
+            // 2. Delta-upload any local encrypted PDF snapshots not yet in MongoDB
+            List<String> localSnaps = listLocalSnapshotIds(context);
+            int uploaded = 0;
+            for (String sid : localSnaps) {
+                if (remoteSnaps.contains(sid)) continue;
+                String dataUrl = loadPaycheckSnapshot(context, sid);
+                if (dataUrl == null || !dataUrl.startsWith("data:image/")) continue;
+                String encSnap = encryptE2ePayload(dataUrl, pass);
+                JSONObject snapBody = new JSONObject();
+                snapBody.put("vault_id", vid);
+                snapBody.put("ciphertext", encSnap);
+                httpJsonRequest(
+                        baseUrl + "/api/cloud-vault/snapshots/" + URLEncoder.encode(sid, "UTF-8"),
+                        "POST",
+                        token,
+                        snapBody.toString()
+                );
+                uploaded++;
+                remoteSnaps.add(sid);
+            }
+
+            String updatedAt = putRes.optString("updated_at", "");
+            cfg.put("last_cloud_sync", updatedAt);
+            writeTextFileAtomic(context, CLOUD_VAULT_CFG_FILENAME, cfg.toString());
+
+            out.put("ok", true);
+            out.put("action", "backup");
+            out.put("uploaded_snapshots", uploaded);
+            out.put("total_cloud_snapshots", remoteSnaps.size());
+            out.put("updated_at", updatedAt);
+            out.put("message", "Backed up vault + " + uploaded + " new snapshot(s) to MongoDB (" + remoteSnaps.size() + " total in cloud).");
+        } catch (Exception e) {
+            try {
+                out.put("ok", false);
+                out.put("action", "backup");
+                out.put("message", "MongoDB backup failed: " + e.getMessage());
+            } catch (Exception ignored) {}
+        }
+        return out.toString();
+    }
+
+    /** Downloads & decrypts the vault and all missing PDF snapshots from MongoDB into local Android Keystore storage. */
+    static String restoreAllFromMongoCloud(Context context) {
+        JSONObject out = new JSONObject();
+        try {
+            JSONObject cfg = loadCloudVaultConfigInternal(context);
+            String baseUrl = stripTrailingSlash(cfg.optString("url", "").trim());
+            String token = cfg.optString("token", "").trim();
+            String pass = cfg.optString("passphrase", "").trim();
+            String vid = cfg.optString("vault_id", "primary").trim();
+            if (vid.isEmpty()) vid = "primary";
+            if (baseUrl.isEmpty() || token.isEmpty() || pass.isEmpty()) {
+                out.put("ok", false);
+                out.put("action", "restore");
+                out.put("message", "Cloud Vault not configured.");
+                return out.toString();
+            }
+
+            String encVid = URLEncoder.encode(vid, "UTF-8");
+            JSONObject blobRes = httpJsonRequest(baseUrl + "/api/cloud-vault/blob?vault_id=" + encVid, "GET", token, null);
+            String ct = blobRes.optString("ciphertext", "");
+            if (ct.isEmpty()) {
+                out.put("ok", false);
+                out.put("action", "restore");
+                out.put("message", "No encrypted backup found in MongoDB yet.");
+                return out.toString();
+            }
+
+            String plain = decryptE2ePayload(ct, pass);
+            JSONObject bundle = new JSONObject(plain);
+            JSONObject restoredArchive = bundle.optJSONObject("archive");
+            if (restoredArchive != null) {
+                mergeAndSaveArchiveJsonSync(context, restoredArchive.toString());
+            }
+            JSONObject restoredStore = bundle.optJSONObject("store");
+            if (restoredStore != null) {
+                String existingStoreRaw = readFileString(context, STORE_FILENAME);
+                JSONObject existingStore = (existingStoreRaw != null && !existingStoreRaw.trim().isEmpty())
+                        ? new JSONObject(existingStoreRaw)
+                        : null;
+                int existingWeeks = existingStore != null && existingStore.optJSONArray("weeks") != null
+                        ? existingStore.optJSONArray("weeks").length() : 0;
+                int restoredWeeks = restoredStore.optJSONArray("weeks") != null
+                        ? restoredStore.optJSONArray("weeks").length() : 0;
+                if (existingStore == null || existingWeeks == 0 || restoredWeeks > existingWeeks) {
+                    writeTextFileAtomic(context, STORE_FILENAME, restoredStore.toString());
+                }
+            }
+
+            int downloaded = 0;
+            JSONArray snapIds = blobRes.optJSONArray("snapshot_ids");
+            int totalCloud = snapIds != null ? snapIds.length() : 0;
+            if (snapIds != null) {
+                for (int i = 0; i < snapIds.length(); i++) {
+                    String sid = snapIds.optString(i, "");
+                    if (sid.isEmpty() || hasPaycheckSnapshot(context, sid)) continue;
+                    JSONObject sRes = httpJsonRequest(
+                            baseUrl + "/api/cloud-vault/snapshots/" + URLEncoder.encode(sid, "UTF-8") + "?vault_id=" + encVid,
+                            "GET",
+                            token,
+                            null
+                    );
+                    String sCt = sRes.optString("ciphertext", "");
+                    if (!sCt.isEmpty()) {
+                        String dataUrl = decryptE2ePayload(sCt, pass);
+                        if (savePaycheckSnapshot(context, sid, dataUrl)) {
+                            downloaded++;
+                        }
+                    }
+                }
+            }
+
+            out.put("ok", true);
+            out.put("action", "restore");
+            out.put("downloaded_snapshots", downloaded);
+            out.put("total_cloud_snapshots", totalCloud);
+            out.put("message", "Restored archive + " + downloaded + " PDF snapshot(s) from MongoDB!");
+        } catch (Exception e) {
+            try {
+                out.put("ok", false);
+                out.put("action", "restore");
+                out.put("message", "Restore failed (check passphrase/URL): " + e.getMessage());
+            } catch (Exception ignored) {}
+        }
+        return out.toString();
     }
 }
 

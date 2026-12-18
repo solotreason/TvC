@@ -2391,6 +2391,110 @@ document.addEventListener('DOMContentLoaded', async () => {
     });
   }
 
-  // Refresh version on initial load
+  // ---- Zero-Knowledge MongoDB Cloud Vault UI (Android) ----
+  const cloudVaultSection = document.getElementById('cloudVaultSection');
+  const cloudVaultBadge = document.getElementById('cloudVaultBadge');
+  const cloudVaultUrlInput = document.getElementById('cloudVaultUrlInput');
+  const cloudVaultTokenInput = document.getElementById('cloudVaultTokenInput');
+  const cloudVaultPassInput = document.getElementById('cloudVaultPassInput');
+  const cloudVaultMsg = document.getElementById('cloudVaultMsg');
+  const cloudVaultSaveBtn = document.getElementById('cloudVaultSaveBtn');
+  const cloudVaultBackupBtn = document.getElementById('cloudVaultBackupBtn');
+  const cloudVaultRestoreBtn = document.getElementById('cloudVaultRestoreBtn');
+
+  function refreshCloudVaultUI() {
+    if (!cloudVaultSection) return;
+    if (typeof window.AndroidNative === 'undefined' || typeof window.AndroidNative.getCloudVaultStatusJson !== 'function') {
+      cloudVaultSection.classList.add('hidden');
+      return;
+    }
+    cloudVaultSection.classList.remove('hidden');
+    try {
+      const st = JSON.parse(window.AndroidNative.getCloudVaultStatusJson() || '{}');
+      if (cloudVaultUrlInput && st.url) cloudVaultUrlInput.value = st.url;
+      if (cloudVaultTokenInput) {
+        cloudVaultTokenInput.placeholder = st.has_token ? '•••••••• (saved — leave blank to keep)' : 'Sync Bearer Token (VAULT_SYNC_TOKEN)';
+      }
+      if (cloudVaultPassInput) {
+        cloudVaultPassInput.placeholder = st.has_passphrase ? '•••••••• (saved — leave blank to keep)' : 'Encryption Passphrase (never leaves device)';
+      }
+      if (cloudVaultBadge) {
+        if (st.configured) {
+          cloudVaultBadge.textContent = `Active • ${st.local_snapshots || 0} snaps`;
+          cloudVaultBadge.className = 'px-1.5 py-0.5 rounded text-[10px] font-bold bg-[#d1e7dd] text-[#0f5132]';
+        } else {
+          cloudVaultBadge.textContent = 'Not Configured';
+          cloudVaultBadge.className = 'px-1.5 py-0.5 rounded text-[10px] font-bold bg-[#e9ecef] text-[#495057]';
+        }
+      }
+    } catch (e) { }
+  }
+
+  window.onCloudVaultSyncResult = async function (resJsonStr) {
+    try {
+      const res = typeof resJsonStr === 'string' ? JSON.parse(resJsonStr) : (resJsonStr || {});
+      if (cloudVaultMsg) {
+        cloudVaultMsg.textContent = res.message || (res.ok ? 'Done!' : 'Failed');
+        cloudVaultMsg.className = `text-[11px] font-medium min-h-[14px] ${res.ok ? 'text-[#198754]' : 'text-[#dc3545]'}`;
+      }
+      if (cloudVaultBackupBtn) cloudVaultBackupBtn.disabled = false;
+      if (cloudVaultRestoreBtn) cloudVaultRestoreBtn.disabled = false;
+      refreshCloudVaultUI();
+      if (res.ok && res.action === 'restore') {
+        if (window.TimecardBridge && typeof window.TimecardBridge.reloadFromDiskIfUpdated === 'function') {
+          window.TimecardBridge.reloadFromDiskIfUpdated();
+        }
+        await Promise.all([loadWeeks(), loadTimeOff(), loadAuditHistory(), loadPaychecks()]);
+      }
+    } catch (e) { }
+  };
+
+  if (cloudVaultSaveBtn) {
+    cloudVaultSaveBtn.addEventListener('click', () => {
+      if (typeof window.AndroidNative === 'undefined' || typeof window.AndroidNative.saveCloudVaultConfig !== 'function') return;
+      const url = cloudVaultUrlInput ? cloudVaultUrlInput.value.trim() : '';
+      const token = cloudVaultTokenInput ? cloudVaultTokenInput.value.trim() : '';
+      const pass = cloudVaultPassInput ? cloudVaultPassInput.value.trim() : '';
+      try {
+        const res = JSON.parse(window.AndroidNative.saveCloudVaultConfig(url, token, pass, 'primary') || '{}');
+        if (cloudVaultMsg) {
+          cloudVaultMsg.textContent = res.message || '';
+          cloudVaultMsg.className = `text-[11px] font-medium min-h-[14px] ${res.ok ? 'text-[#198754]' : 'text-[#dc3545]'}`;
+        }
+        if (res.ok) {
+          if (cloudVaultTokenInput) cloudVaultTokenInput.value = '';
+          if (cloudVaultPassInput) cloudVaultPassInput.value = '';
+          refreshCloudVaultUI();
+        }
+      } catch (e) { }
+    });
+  }
+
+  if (cloudVaultBackupBtn) {
+    cloudVaultBackupBtn.addEventListener('click', () => {
+      if (typeof window.AndroidNative === 'undefined' || typeof window.AndroidNative.triggerCloudVaultBackup !== 'function') return;
+      cloudVaultBackupBtn.disabled = true;
+      if (cloudVaultMsg) {
+        cloudVaultMsg.textContent = 'Encrypting & backing up to MongoDB...';
+        cloudVaultMsg.className = 'text-[11px] font-medium min-h-[14px] text-[#0f766e]';
+      }
+      window.AndroidNative.triggerCloudVaultBackup();
+    });
+  }
+
+  if (cloudVaultRestoreBtn) {
+    cloudVaultRestoreBtn.addEventListener('click', () => {
+      if (typeof window.AndroidNative === 'undefined' || typeof window.AndroidNative.triggerCloudVaultRestore !== 'function') return;
+      cloudVaultRestoreBtn.disabled = true;
+      if (cloudVaultMsg) {
+        cloudVaultMsg.textContent = 'Downloading & decrypting archive + snapshots from MongoDB...';
+        cloudVaultMsg.className = 'text-[11px] font-medium min-h-[14px] text-[#0f766e]';
+      }
+      window.AndroidNative.triggerCloudVaultRestore();
+    });
+  }
+
+  // Refresh version & cloud vault status on initial load
   refreshOtaModalInfo();
+  refreshCloudVaultUI();
 });

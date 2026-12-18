@@ -248,3 +248,155 @@ def fetch_cloud_archive(emp_id: str) -> Optional[Dict[str, Any]]:
         print(f"[MongoDB] Fetch error: {_sanitize_error(e)}")
     return None
 
+
+# ---- Zero-Knowledge End-to-End Encrypted Cloud Vault (Android / Multi-Device) ----
+E2E_VAULT_COLLECTION = "archive_vault_e2e"
+E2E_SNAPSHOTS_COLLECTION = "paycheck_snapshots_e2e"
+_E2E_INDEXES_READY = False
+
+
+def _ensure_e2e_indexes(db) -> None:
+    global _E2E_INDEXES_READY
+    if _E2E_INDEXES_READY:
+        return
+    try:
+        db[E2E_VAULT_COLLECTION].create_index("vault_id", unique=True)
+        db[E2E_SNAPSHOTS_COLLECTION].create_index(
+            [("vault_id", 1), ("statement_id", 1)],
+            unique=True,
+        )
+        _E2E_INDEXES_READY = True
+    except Exception:
+        pass
+
+
+def get_e2e_vault_status(vault_id: str) -> Dict[str, Any]:
+    client = get_mongo_client()
+    if client is None:
+        return {"connected": False, "error": "MongoDB client unavailable"}
+    try:
+        db = client[os.environ.get("MONGODB_DB_NAME", DB_NAME)]
+        _ensure_e2e_indexes(db)
+        doc = db[E2E_VAULT_COLLECTION].find_one(
+            {"vault_id": vault_id},
+            {"_id": 0, "updated_at": 1, "cipher_bytes": 1},
+        )
+        snap_cursor = db[E2E_SNAPSHOTS_COLLECTION].find(
+            {"vault_id": vault_id},
+            {"_id": 0, "statement_id": 1},
+        )
+        snap_ids = sorted(
+            str(s["statement_id"]) for s in snap_cursor if isinstance(s, dict) and s.get("statement_id")
+        )
+        return {
+            "connected": True,
+            "has_vault": bool(doc),
+            "updated_at": (doc or {}).get("updated_at", ""),
+            "cipher_bytes": int((doc or {}).get("cipher_bytes") or 0),
+            "snapshot_ids": snap_ids,
+            "snapshot_count": len(snap_ids),
+        }
+    except Exception as e:
+        return {"connected": False, "error": _sanitize_error(e)}
+
+
+def upsert_e2e_vault_blob(vault_id: str, ciphertext: str) -> Dict[str, Any]:
+    client = get_mongo_client()
+    if client is None:
+        return {"success": False, "error": "MongoDB client unavailable"}
+    try:
+        db = client[os.environ.get("MONGODB_DB_NAME", DB_NAME)]
+        _ensure_e2e_indexes(db)
+        now_iso = datetime.now(timezone.utc).isoformat()
+        db[E2E_VAULT_COLLECTION].update_one(
+            {"vault_id": vault_id},
+            {
+                "$set": {
+                    "vault_id": vault_id,
+                    "ciphertext": ciphertext,
+                    "cipher_bytes": len(ciphertext),
+                    "updated_at": now_iso,
+                }
+            },
+            upsert=True,
+        )
+        return {"success": True, "updated_at": now_iso, "cipher_bytes": len(ciphertext)}
+    except Exception as e:
+        return {"success": False, "error": _sanitize_error(e)}
+
+
+def fetch_e2e_vault_blob(vault_id: str) -> Dict[str, Any]:
+    client = get_mongo_client()
+    if client is None:
+        return {"success": False, "error": "MongoDB client unavailable"}
+    try:
+        db = client[os.environ.get("MONGODB_DB_NAME", DB_NAME)]
+        _ensure_e2e_indexes(db)
+        doc = db[E2E_VAULT_COLLECTION].find_one(
+            {"vault_id": vault_id},
+            {"_id": 0, "ciphertext": 1, "updated_at": 1},
+        )
+        snap_cursor = db[E2E_SNAPSHOTS_COLLECTION].find(
+            {"vault_id": vault_id},
+            {"_id": 0, "statement_id": 1},
+        )
+        snap_ids = sorted(
+            str(s["statement_id"]) for s in snap_cursor if isinstance(s, dict) and s.get("statement_id")
+        )
+        return {
+            "success": True,
+            "ciphertext": (doc or {}).get("ciphertext", ""),
+            "updated_at": (doc or {}).get("updated_at", ""),
+            "snapshot_ids": snap_ids,
+        }
+    except Exception as e:
+        return {"success": False, "error": _sanitize_error(e)}
+
+
+def upsert_e2e_snapshot_blob(vault_id: str, statement_id: str, ciphertext: str) -> Dict[str, Any]:
+    client = get_mongo_client()
+    if client is None:
+        return {"success": False, "error": "MongoDB client unavailable"}
+    try:
+        db = client[os.environ.get("MONGODB_DB_NAME", DB_NAME)]
+        _ensure_e2e_indexes(db)
+        now_iso = datetime.now(timezone.utc).isoformat()
+        db[E2E_SNAPSHOTS_COLLECTION].update_one(
+            {"vault_id": vault_id, "statement_id": statement_id},
+            {
+                "$set": {
+                    "vault_id": vault_id,
+                    "statement_id": statement_id,
+                    "ciphertext": ciphertext,
+                    "cipher_bytes": len(ciphertext),
+                    "updated_at": now_iso,
+                }
+            },
+            upsert=True,
+        )
+        return {"success": True, "statement_id": statement_id, "updated_at": now_iso}
+    except Exception as e:
+        return {"success": False, "error": _sanitize_error(e)}
+
+
+def fetch_e2e_snapshot_blob(vault_id: str, statement_id: str) -> Dict[str, Any]:
+    client = get_mongo_client()
+    if client is None:
+        return {"success": False, "error": "MongoDB client unavailable"}
+    try:
+        db = client[os.environ.get("MONGODB_DB_NAME", DB_NAME)]
+        _ensure_e2e_indexes(db)
+        doc = db[E2E_SNAPSHOTS_COLLECTION].find_one(
+            {"vault_id": vault_id, "statement_id": statement_id},
+            {"_id": 0, "ciphertext": 1, "updated_at": 1},
+        )
+        return {
+            "success": True,
+            "statement_id": statement_id,
+            "ciphertext": (doc or {}).get("ciphertext", ""),
+            "updated_at": (doc or {}).get("updated_at", ""),
+        }
+    except Exception as e:
+        return {"success": False, "error": _sanitize_error(e)}
+
+

@@ -445,5 +445,49 @@ class TestAppEndpoints(unittest.TestCase):
         after_bytes = v_path.read_bytes() if v_path.exists() else None
         self.assertEqual(before_bytes, after_bytes)
 
+    def test_cloud_vault_e2e_auth_and_roundtrip(self):
+        """Cloud Vault API fails closed without VAULT_SYNC_TOKEN, rejects plaintext, and supports E2E round-trip."""
+        import os
+        from unittest.mock import patch
+        # 1. Fail closed (503) when VAULT_SYNC_TOKEN is unset
+        with patch.dict(os.environ, {"VAULT_SYNC_TOKEN": ""}, clear=False):
+            r_off = self.client.get("/api/cloud-vault/status")
+            self.assertEqual(r_off.status_code, 503)
+
+        # 2. Reject missing/wrong Bearer token (401)
+        with patch.dict(os.environ, {"VAULT_SYNC_TOKEN": "super-secret-test-token"}, clear=False):
+            self.assertEqual(self.client.get("/api/cloud-vault/status").status_code, 401)
+            self.assertEqual(
+                self.client.get("/api/cloud-vault/status", headers={"Authorization": "Bearer wrong"}).status_code,
+                401,
+            )
+
+            # 3. Reject unencrypted plaintext upload (400)
+            r_plain = self.client.post(
+                "/api/cloud-vault/blob",
+                headers={"Authorization": "Bearer super-secret-test-token"},
+                json={"vault_id": "primary", "ciphertext": "{\"plaintext\":true}"},
+            )
+            self.assertEqual(r_plain.status_code, 400)
+
+            # 4. Valid encrypted blob & snapshot round-trip with mocked MongoDB helpers
+            with patch("backend.app.upsert_e2e_vault_blob", return_value={"success": True, "updated_at": "2026-12-18T00:00:00Z", "cipher_bytes": 40}), \
+                 patch("backend.app.fetch_e2e_vault_blob", return_value={"success": True, "ciphertext": "TVC_E2E_V1:AAAA", "updated_at": "2026-12-18T00:00:00Z", "snapshot_ids": ["12345"]}), \
+                 patch("backend.app.upsert_e2e_snapshot_blob", return_value={"success": True, "statement_id": "12345", "updated_at": "2026-12-18T00:00:00Z"}), \
+                 patch("backend.app.fetch_e2e_snapshot_blob", return_value={"success": True, "statement_id": "12345", "ciphertext": "TVC_E2E_V1:BBBB", "updated_at": "2026-12-18T00:00:00Z"}):
+                hdr = {"Authorization": "Bearer super-secret-test-token"}
+                r_put = self.client.post("/api/cloud-vault/blob", headers=hdr, json={"vault_id": "primary", "ciphertext": "TVC_E2E_V1:AAAA"})
+                self.assertEqual(r_put.status_code, 200)
+                r_get = self.client.get("/api/cloud-vault/blob?vault_id=primary", headers=hdr)
+                self.assertEqual(r_get.status_code, 200)
+                self.assertEqual(r_get.json()["ciphertext"], "TVC_E2E_V1:AAAA")
+                self.assertEqual(r_get.json()["snapshot_ids"], ["12345"])
+
+                r_sput = self.client.post("/api/cloud-vault/snapshots/12345", headers=hdr, json={"vault_id": "primary", "ciphertext": "TVC_E2E_V1:BBBB"})
+                self.assertEqual(r_sput.status_code, 200)
+                r_sget = self.client.get("/api/cloud-vault/snapshots/12345?vault_id=primary", headers=hdr)
+                self.assertEqual(r_sget.status_code, 200)
+                self.assertEqual(r_sget.json()["ciphertext"], "TVC_E2E_V1:BBBB")
+
 if __name__ == "__main__":
     unittest.main()

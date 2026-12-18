@@ -1,12 +1,12 @@
 {
-  "version": "2.13.5",
-  "build": 2026121704,
+  "version": "2.14.0",
+  "build": 2026121705,
   "min_apk_version": 1,
-  "release_notes": "Fix Sync stalling at 15% by removing scraperWebView.onPause(), fast-failing expired Microsoft SSO sessions, and showing live host progress",
+  "release_notes": "Intercept official Dayforce PDF bytes directly and render crisp paycheck statements natively via Android PdfRenderer",
   "github_repo": "solotreason/TvC",
   "ota_bundle_url": "https://github.com/solotreason/TvC/releases/latest/download/ota_bundle.zip",
   "apk_url": "https://github.com/solotreason/TvC/releases/latest/download/Timecard-Tracker.apk",
-  "apk_build": 2026121704,
-  "ota_sha256": "b892451a862335f3f936d5b1c8949cf8806d4363b86641e6ddba9fcf68b8f9ac",
-  "apk_sha256": "18ee7a58c0f588b89d94650fa5775aac2f2beaec31664d3cca983b5144bc725f"
+  "apk_build": 2026121705,
+  "ota_sha256": "e9f01201744a14ae52fccb03d128a61f96419f293dc68caa8a0ca62b916aab3b",
+  "apk_sha256": "c06e7a9925bcd66575eec26e67b4fbfb4bfd2d92dc53234457fdf4aa1aa945cf"
 }

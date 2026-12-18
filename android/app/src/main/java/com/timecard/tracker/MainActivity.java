@@ -70,11 +70,11 @@ public class MainActivity extends Activity {
     private static final String PREFS_NAME = "tvc_prefs";
     private static final String PREF_KEY_GITHUB_REPO = "github_repo";
     private static final String PREF_LEGACY_PAYCHECKS_SYNCED = "legacy_paychecks_synced_v1";
-    private static final String PREF_DAYFORCE_HISTORY_SYNCED = "dayforce_history_synced_v3";
-    private static final String PREF_LAST_DAYFORCE_CHECK_MS = "last_dayforce_check_ms_v3";
+    private static final String PREF_DAYFORCE_HISTORY_SYNCED = "dayforce_history_synced_v4";
+    private static final String PREF_LAST_DAYFORCE_CHECK_MS = "last_dayforce_check_ms_v4";
     private static final long DAYFORCE_RECHECK_COOLDOWN_MS = 12L * 60L * 60L * 1000L;
-    private static final long APP_BASE_BUILD = 2026121704L;
-    private static final String APP_BASE_VERSION = "2.13.5";
+    private static final long APP_BASE_BUILD = 2026121705L;
+    private static final String APP_BASE_VERSION = "2.14.0";
 
     private static final int MAX_ZIP_ENTRIES = 256;
     private static final long MAX_ZIP_TOTAL_BYTES = 50L * 1024L * 1024L;
@@ -1866,6 +1866,76 @@ public class MainActivity extends Activity {
         sendProgressToDashboard(pct, "Statement " + (idx + 1) + " of " + maxDetails, "Loading breakdown for " + payDate + "...", false);
 
         String clickJs = "(function(id){" +
+                "try {" +
+                "  window.__tvcCapturedPdfB64 = '';" +
+                "  if (!window.__tvcPdfHookInstalled) {" +
+                "    window.__tvcPdfHookInstalled = true;" +
+                "    function bufToB64IfPdf(buf) {" +
+                "      try {" +
+                "        var u8 = new Uint8Array(buf);" +
+                "        if (u8.length > 200 && u8[0]===0x25 && u8[1]===0x50 && u8[2]===0x44 && u8[3]===0x46 && u8[4]===0x2D) {" +
+                "          var bin = '';" +
+                "          for (var i = 0; i < u8.length; i += 8192) {" +
+                "            bin += String.fromCharCode.apply(null, u8.subarray(i, Math.min(i + 8192, u8.length)));" +
+                "          }" +
+                "          window.__tvcCapturedPdfB64 = btoa(bin);" +
+                "        }" +
+                "      } catch(e) {}" +
+                "    }" +
+                "    function blobToB64IfPdf(blob) {" +
+                "      try {" +
+                "        if (!blob || blob.size < 200) return;" +
+                "        var fr = new FileReader();" +
+                "        fr.onload = function(){ if (fr.result) bufToB64IfPdf(fr.result); };" +
+                "        fr.readAsArrayBuffer(blob);" +
+                "      } catch(e) {}" +
+                "    }" +
+                "    function textScanPdfB64(txt) {" +
+                "      try {" +
+                "        if (!txt || txt.indexOf('JVBERi0') === -1) return;" +
+                "        var m = txt.match(/JVBERi0[A-Za-z0-9+\\/=]{200,}/);" +
+                "        if (m && m[0]) window.__tvcCapturedPdfB64 = m[0];" +
+                "      } catch(e) {}" +
+                "    }" +
+                "    if (window.URL && window.URL.createObjectURL) {" +
+                "      var origCreateUrl = window.URL.createObjectURL.bind(window.URL);" +
+                "      window.URL.createObjectURL = function(obj) {" +
+                "        try { if (obj instanceof Blob) blobToB64IfPdf(obj); } catch(e) {}" +
+                "        return origCreateUrl(obj);" +
+                "      };" +
+                "    }" +
+                "    if (window.fetch) {" +
+                "      var origFetch = window.fetch.bind(window);" +
+                "      window.fetch = function() {" +
+                "        return origFetch.apply(window, arguments).then(function(resp) {" +
+                "          try {" +
+                "            var ct = (resp.headers && resp.headers.get('content-type') || '').toLowerCase();" +
+                "            if (ct.indexOf('pdf') !== -1 || ct.indexOf('octet-stream') !== -1) {" +
+                "              resp.clone().arrayBuffer().then(bufToB64IfPdf).catch(function(){});" +
+                "            } else if (ct.indexOf('json') !== -1 || ct.indexOf('text') !== -1) {" +
+                "              resp.clone().text().then(textScanPdfB64).catch(function(){});" +
+                "            }" +
+                "          } catch(e) {}" +
+                "          return resp;" +
+                "        });" +
+                "      };" +
+                "    }" +
+                "    var origXhrSend = XMLHttpRequest.prototype.send;" +
+                "    XMLHttpRequest.prototype.send = function() {" +
+                "      try {" +
+                "        this.addEventListener('load', function() {" +
+                "          try {" +
+                "            var rt = this.responseType || '';" +
+                "            if (rt === 'arraybuffer' && this.response) bufToB64IfPdf(this.response);" +
+                "            else if (rt === 'blob' && this.response) blobToB64IfPdf(this.response);" +
+                "            else if ((rt === '' || rt === 'text') && typeof this.responseText === 'string') textScanPdfB64(this.responseText);" +
+                "          } catch(e) {}" +
+                "        });" +
+                "      } catch(e) {}" +
+                "      return origXhrSend.apply(this, arguments);" +
+                "    };" +
+                "  }" +
+                "} catch(e) {}" +
                 "var btns = document.querySelectorAll('#dgrid_0 button.linkButtonClass');" +
                 "for (var i = 0; i < btns.length; i++) {" +
                 "  if ((btns[i].textContent || '').indexOf(id) !== -1) { btns[i].click(); return 'CLICKED'; }" +
@@ -1899,6 +1969,11 @@ public class MainActivity extends Activity {
             if (!isSyncRunning || generation != syncGeneration) return;
             String captureCanvasJs = "(function(){" +
                     "try {" +
+                    "  if (window.__tvcCapturedPdfB64 && window.__tvcCapturedPdfB64.length > 200) {" +
+                    "    var pdfOut = 'PDF:' + window.__tvcCapturedPdfB64;" +
+                    "    window.__tvcCapturedPdfB64 = '';" +
+                    "    return pdfOut;" +
+                    "  }" +
                     "  var tabs = Array.from(document.querySelectorAll('.slideOutPanel .dijitTab, .slideOutPanel [role=\"tab\"]'));" +
                     "  for (var t = 0; t < tabs.length; t++) {" +
                     "    var tt = (tabs[t].innerText || '').trim().toLowerCase();" +
@@ -1965,7 +2040,12 @@ public class MainActivity extends Activity {
                     captureDayforceStatementCanvasThenSummary(statements, idx, maxDetails, detailsFetched, stmtId, payDate, checkType, waitPass + 1, generation);
                     return;
                 }
-                String resolvedImg = (capturedImg != null && capturedImg.startsWith("data:image/")) ? capturedImg : "";
+                String resolvedImg = "";
+                if (capturedImg != null && capturedImg.startsWith("PDF:")) {
+                    resolvedImg = renderPdfBase64ToJpegDataUrl(capturedImg.substring(4));
+                } else if (capturedImg != null && capturedImg.startsWith("data:image/")) {
+                    resolvedImg = capturedImg;
+                }
                 if (resolvedImg.isEmpty()) {
                     // Fallback: capture native Android Bitmap of scraperWebView cropped to the Statement viewer panel
                     resolvedImg = captureScraperWebViewStatementBitmap();
@@ -1985,6 +2065,71 @@ public class MainActivity extends Activity {
                 });
             });
         }, waitPass == 0 ? 650 : 450);
+    }
+
+    /**
+     * Renders raw Dayforce PDF bytes (Base64) directly via Android's built-in PdfRenderer
+     * into a crisp JPEG data URL (up to 2 pages stacked vertically at 960px width).
+     */
+    private String renderPdfBase64ToJpegDataUrl(String pdfB64) {
+        if (pdfB64 == null || pdfB64.trim().isEmpty()) return "";
+        File tmpPdf = null;
+        try {
+            byte[] pdfBytes = android.util.Base64.decode(pdfB64.trim(), android.util.Base64.DEFAULT);
+            if (pdfBytes == null || pdfBytes.length < 200) return "";
+            tmpPdf = File.createTempFile("tvc_stmt_", ".pdf", getCacheDir());
+            try (FileOutputStream fos = new FileOutputStream(tmpPdf, false)) {
+                fos.write(pdfBytes);
+                fos.flush();
+            }
+            try (android.os.ParcelFileDescriptor pfd = android.os.ParcelFileDescriptor.open(tmpPdf, android.os.ParcelFileDescriptor.MODE_READ_ONLY);
+                 android.graphics.pdf.PdfRenderer renderer = new android.graphics.pdf.PdfRenderer(pfd)) {
+                int pageCount = Math.min(renderer.getPageCount(), 2);
+                if (pageCount <= 0) return "";
+                List<android.graphics.Bitmap> renderedPages = new ArrayList<>();
+                int targetW = 960;
+                int totalH = 0;
+                try {
+                    for (int i = 0; i < pageCount; i++) {
+                        try (android.graphics.pdf.PdfRenderer.Page page = renderer.openPage(i)) {
+                            int pw = Math.max(1, page.getWidth());
+                            int ph = Math.max(1, page.getHeight());
+                            int outW = targetW;
+                            int outH = Math.max(1, Math.round(ph * (targetW / (float) pw)));
+                            android.graphics.Bitmap bmp = android.graphics.Bitmap.createBitmap(outW, outH, android.graphics.Bitmap.Config.ARGB_8888);
+                            bmp.eraseColor(Color.WHITE);
+                            page.render(bmp, null, null, android.graphics.pdf.PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY);
+                            renderedPages.add(bmp);
+                            totalH += outH;
+                        }
+                    }
+                    if (renderedPages.isEmpty() || totalH <= 0) return "";
+                    android.graphics.Bitmap combined = android.graphics.Bitmap.createBitmap(targetW, totalH, android.graphics.Bitmap.Config.ARGB_8888);
+                    android.graphics.Canvas canvas = new android.graphics.Canvas(combined);
+                    canvas.drawColor(Color.WHITE);
+                    int y = 0;
+                    for (android.graphics.Bitmap pg : renderedPages) {
+                        canvas.drawBitmap(pg, 0, y, null);
+                        y += pg.getHeight();
+                    }
+                    ByteArrayOutputStream baos = new ByteArrayOutputStream();
+                    combined.compress(android.graphics.Bitmap.CompressFormat.JPEG, 80, baos);
+                    combined.recycle();
+                    String b64 = android.util.Base64.encodeToString(baos.toByteArray(), android.util.Base64.NO_WRAP);
+                    return b64.isEmpty() ? "" : ("data:image/jpeg;base64," + b64);
+                } finally {
+                    for (android.graphics.Bitmap pg : renderedPages) {
+                        try { pg.recycle(); } catch (Exception ignored) {}
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+            return "";
+        } finally {
+            if (tmpPdf != null && tmpPdf.exists()) {
+                try { tmpPdf.delete(); } catch (Exception ignored) {}
+            }
+        }
     }
 
     /**

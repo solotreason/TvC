@@ -1,12 +1,12 @@
 {
-  "version": "2.14.4",
-  "build": 2026121709,
+  "version": "2.14.5",
+  "build": 2026121710,
   "min_apk_version": 1,
-  "release_notes": "Fix 15% sync stall: add self-healing 3.5s fallback timers on WebView evaluateJavascript polls so cross-origin SSO redirects can never drop the poll loop, keep scraperWebView laid out behind dashboard during background sync, and reset WebView UA before timecard sync.",
+  "release_notes": "Remove old stale paycheck summary cards from paycheck modal; show full-height official PDF statement snapshot (Dayforce) or legacy earnings statement cleanly.",
   "github_repo": "solotreason/TvC",
   "ota_bundle_url": "https://github.com/solotreason/TvC/releases/latest/download/ota_bundle.zip",
   "apk_url": "https://github.com/solotreason/TvC/releases/latest/download/Timecard-Tracker.apk",
   "apk_build": 2026121709,
-  "ota_sha256": "ee89fe33ece2e5632194c8e47f476ed0d435b0123229a5992b17c4c28a456d16",
+  "ota_sha256": "3e5e3799537778d50042a9977e1ca455a59b659ed9319e6d65771d75752f99f9",
   "apk_sha256": "359e7bb7e7ce4d60baf8464ba25724447265be382ef500b6b5bef73f00fa10aa"
 }

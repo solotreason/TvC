@@ -591,7 +591,6 @@ function openPaycheckModal(p, linkedWeek = null) {
     titleEl.textContent = `Paycheck • ${formatPaycheckDate(p.pay_date)} (${p.check_type || 'Normal'})`;
   }
 
-  const hasDetail = (Number(p.gross_pay) || 0) > 0.005;
   const det = (p.details && typeof p.details === 'object') ? p.details : {};
   const statementImg = (typeof det.statement_image === 'string' && /^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/i.test(det.statement_image))
     ? det.statement_image
@@ -599,52 +598,40 @@ function openPaycheckModal(p, linkedWeek = null) {
   const statementText = (typeof det.statement_text === 'string' && det.statement_text.trim().length > 0)
     ? det.statement_text
     : '';
-  const lines = Array.isArray(det.earning_lines) ? det.earning_lines : [];
 
-  const isDayforceYear = String(p.pay_date || '').slice(0, 4) >= '2026';
   const snapDiagNote = det.snapshot_diag ? ` (${escapePaycheckHtml(det.snapshot_diag)})` : '';
-  const statementImgHtml = statementImg
-    ? `<div class="space-y-2">
-         <div class="flex items-center justify-between text-[11px] font-bold text-[#1e293b]">
-           <span><i class="fa-solid fa-file-pdf text-[#dc3545] mr-1"></i>Official Paycheck Statement</span>
-           <span class="text-[10px] font-normal text-[#6c757d]">Pinch or tap image to zoom</span>
-         </div>
-         <div class="border border-[#dee2e6] rounded-lg overflow-auto max-h-[52vh] bg-white p-1 shadow-inner">
-           <img id="paycheckStatementImg" src="${statementImg}" alt="Official Paycheck Statement"
-             class="w-full h-auto rounded cursor-zoom-in transition-transform origin-top-left" />
-         </div>
-       </div>`
-    : (!statementText && isDayforceYear
-      ? `<div class="bg-[#fffbeb] border border-[#fde68a] rounded-lg px-3 py-2 text-[11px] text-[#92400e] flex items-center gap-2">
-           <i class="fa-solid fa-circle-info shrink-0"></i>
-           <span>Official PDF statement snapshot not yet synced for this check — tap <b>Sync</b> to capture it.${snapDiagNote}</span>
-         </div>`
-      : '');
-
-  const statementTextHtml = statementText
-    ? `<div class="space-y-1.5 pt-2.5 border-t border-[#dee2e6]">
-         <div class="flex items-center justify-between text-[11px] font-bold text-[#1e293b]">
-           <span><i class="fa-solid fa-file-lines text-[#0f766e] mr-1"></i>Official Legacy Earnings Statement</span>
-           <span class="text-[10px] font-normal text-[#6c757d]">Scroll horizontally if needed</span>
-         </div>
-         <pre class="font-mono text-[10px] sm:text-[11px] leading-snug bg-[#f8f9fa] text-[#1e293b] border border-[#dee2e6] rounded-lg p-3 overflow-x-auto max-h-[46vh] whitespace-pre shadow-inner">${escapePaycheckHtml(statementText)}</pre>
-       </div>`
-    : '';
-
-  const linesHtml = lines.length > 0
-    ? `<div class="pt-2.5 border-t border-[#dee2e6]">
-         <div class="text-[11px] font-bold text-[#1e293b] mb-1.5">Earning Details</div>
-         <div class="space-y-1 text-[11px]">
-           ${lines.map(l => `<div class="flex justify-between items-center bg-[#f8f9fa] px-2.5 py-1.5 rounded border border-[#e9ecef]">
-             <span class="font-medium text-[#495057]">${escapePaycheckHtml(l.description)} <span class="text-[#6c757d]">(${formatDecimal(l.hours)}h @ ${formatCurrency(l.rate)})</span></span>
-             <span class="font-mono font-bold text-[#1e293b]">${formatCurrency(l.amount)}</span>
-           </div>`).join('')}
-         </div>
-       </div>`
-    : '';
+  let mainStatementHtml = '';
+  if (statementImg) {
+    mainStatementHtml = `
+      <div class="space-y-2">
+        <div class="flex items-center justify-between text-[11px] font-bold text-[#1e293b]">
+          <span><i class="fa-solid fa-file-pdf text-[#dc3545] mr-1"></i>Official Paycheck Statement</span>
+          <span class="text-[10px] font-normal text-[#6c757d]">Pinch or tap image to zoom</span>
+        </div>
+        <div class="border border-[#dee2e6] rounded-lg overflow-auto max-h-[72vh] bg-white p-1 shadow-inner">
+          <img id="paycheckStatementImg" src="${statementImg}" alt="Official Paycheck Statement"
+            class="w-full h-auto rounded cursor-zoom-in transition-transform origin-top-left" />
+        </div>
+      </div>`;
+  } else if (statementText) {
+    mainStatementHtml = `
+      <div class="space-y-1.5">
+        <div class="flex items-center justify-between text-[11px] font-bold text-[#1e293b]">
+          <span><i class="fa-solid fa-file-lines text-[#0f766e] mr-1"></i>Official Legacy Earnings Statement</span>
+          <span class="text-[10px] font-normal text-[#6c757d]">Scroll horizontally if needed</span>
+        </div>
+        <pre class="font-mono text-[10px] sm:text-[11px] leading-snug bg-[#f8f9fa] text-[#1e293b] border border-[#dee2e6] rounded-lg p-3 overflow-x-auto max-h-[68vh] whitespace-pre shadow-inner">${escapePaycheckHtml(statementText)}</pre>
+      </div>`;
+  } else {
+    mainStatementHtml = `
+      <div class="bg-[#fffbeb] border border-[#fde68a] rounded-lg p-4 text-center space-y-1.5">
+        <div class="text-xs font-bold text-[#92400e]"><i class="fa-solid fa-file-pdf mr-1"></i>Statement Snapshot Not Synced Yet</div>
+        <div class="text-[11px] text-[#78350f]">Tap <b>Sync</b> to fetch the official PDF paycheck statement for ${escapePaycheckHtml(formatPaycheckDate(p.pay_date))} from Dayforce.${snapDiagNote}</div>
+      </div>`;
+  }
 
   const reconcileHtml = p.matched_week_end
-    ? `<div class="pt-2.5 border-t border-[#dee2e6] bg-[#f8f9fa] rounded p-2.5 border flex flex-wrap items-center justify-between gap-2 text-[11px]">
+    ? `<div class="bg-[#f8f9fa] rounded p-2.5 border border-[#dee2e6] flex flex-wrap items-center justify-between gap-2 text-[11px]">
          <div>
            <div class="font-bold text-[#1e293b]">Timecard vs. Paycheck (${escapePaycheckHtml(p.matched_week_end)})</div>
            <div class="text-[#495057] mt-0.5">
@@ -657,51 +644,7 @@ function openPaycheckModal(p, linkedWeek = null) {
     : '';
 
   bodyEl.innerHTML = `
-    ${statementImgHtml}
-    <div class="bg-[#f8f9fa] rounded-lg p-3 border border-[#e9ecef] grid grid-cols-2 gap-2 text-[11px]">
-      <div><span class="text-[#6c757d] block text-[10px]">Pay Date</span><b class="text-[#1e293b]">${escapePaycheckHtml(formatPaycheckDate(p.pay_date))}</b></div>
-      <div><span class="text-[#6c757d] block text-[10px]">Check Type</span><b class="text-[#1e293b]">${escapePaycheckHtml(p.check_type || 'Normal')}</b></div>
-      <div><span class="text-[#6c757d] block text-[10px]">Pay Period</span><b class="text-[#1e293b]">${escapePaycheckHtml(p.pay_period || '—')}</b></div>
-      <div><span class="text-[#6c757d] block text-[10px]">Statement ID</span><b class="font-mono text-[#1e293b]">${escapePaycheckHtml(p.statement_id || '—')}</b></div>
-    </div>
-
-    ${hasDetail ? `
-      <div class="grid grid-cols-2 sm:grid-cols-3 gap-2 text-[11px]">
-        <div class="bg-white border border-[#dee2e6] rounded p-2.5">
-          <div class="text-[10px] text-[#6c757d]">Earnings (Gross)</div>
-          <div class="font-mono font-bold text-sm text-[#1e293b]">${formatCurrency(p.gross_pay)}</div>
-        </div>
-        <div class="bg-white border border-[#dee2e6] rounded p-2.5">
-          <div class="text-[10px] text-[#6c757d]">Pre-Tax Deductions</div>
-          <div class="font-mono font-bold text-sm text-[#b45309]">-${formatCurrency(p.pre_tax_deductions)}</div>
-        </div>
-        <div class="bg-white border border-[#dee2e6] rounded p-2.5">
-          <div class="text-[10px] text-[#6c757d]">Taxes</div>
-          <div class="font-mono font-bold text-sm text-[#dc3545]">-${formatCurrency(p.taxes)}</div>
-        </div>
-        <div class="bg-white border border-[#dee2e6] rounded p-2.5">
-          <div class="text-[10px] text-[#6c757d]">Post-Tax Deductions</div>
-          <div class="font-mono font-bold text-sm text-[#dc3545]">-${formatCurrency(p.deductions)}</div>
-        </div>
-        <div class="bg-[#f0fdfa] border border-[#99f6e4] rounded p-2.5">
-          <div class="text-[10px] text-[#115e59] font-semibold">Net Pay</div>
-          <div class="font-mono font-bold text-sm text-[#0f766e]">${formatCurrency(p.net_pay)}</div>
-        </div>
-        <div class="bg-white border border-[#dee2e6] rounded p-2.5">
-          <div class="text-[10px] text-[#6c757d]">Hours / YTD Net</div>
-          <div class="font-mono font-bold text-sm text-[#1e293b]">${formatDecimal(p.total_hours)}h</div>
-          ${p.ytd_net ? `<div class="text-[10px] text-[#6c757d]">YTD: ${formatCurrency(p.ytd_net)}</div>` : ''}
-        </div>
-      </div>
-    ` : `
-      <div class="bg-[#f0fdfa] border border-[#99f6e4] rounded-lg p-3.5 text-center space-y-1">
-        <div class="text-[11px] font-semibold text-[#115e59] uppercase">Net Pay</div>
-        <div class="text-2xl font-mono font-bold text-[#0f766e]">${formatCurrency(p.net_pay)}</div>
-        <div class="text-[11px] text-[#495057] pt-1">Synced from Dayforce 12-month statement list. Detailed Gross/Tax/Deduction breakdowns are fetched automatically for recent paychecks.</div>
-      </div>
-    `}
-    ${linesHtml}
-    ${statementTextHtml}
+    ${mainStatementHtml}
     ${reconcileHtml}
   `;
 

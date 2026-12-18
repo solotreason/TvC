@@ -73,8 +73,8 @@ public class MainActivity extends Activity {
     private static final String PREF_DAYFORCE_HISTORY_SYNCED = "dayforce_history_synced_v3";
     private static final String PREF_LAST_DAYFORCE_CHECK_MS = "last_dayforce_check_ms_v3";
     private static final long DAYFORCE_RECHECK_COOLDOWN_MS = 12L * 60L * 60L * 1000L;
-    private static final long APP_BASE_BUILD = 2026121703L;
-    private static final String APP_BASE_VERSION = "2.13.4";
+    private static final long APP_BASE_BUILD = 2026121704L;
+    private static final String APP_BASE_VERSION = "2.13.5";
 
     private static final int MAX_ZIP_ENTRIES = 256;
     private static final long MAX_ZIP_TOTAL_BYTES = 50L * 1024L * 1024L;
@@ -1173,13 +1173,12 @@ public class MainActivity extends Activity {
             );
             dashboardWebView.evaluateJavascript(js, null);
 
-            // Reclaim resources: suspend scraperWebView background execution when idle
+            // Reclaim resources: clear scraperWebView when idle (avoid onPause() which can stall WebView timers on some devices)
             try {
                 if (scraperWebView != null && (loginOverlayContainer == null || loginOverlayContainer.getVisibility() != View.VISIBLE)) {
                     scraperWebView.stopLoading();
                     PortalHelper.setupWebViewDefaults(scraperWebView);
                     scraperWebView.loadUrl("about:blank");
-                    scraperWebView.onPause();
                 }
             } catch (Exception ignored) {}
         });
@@ -1255,7 +1254,7 @@ public class MainActivity extends Activity {
                 "                       body.indexOf('help us protect your account') !== -1 ||" +
                 "                       body.indexOf('secure your account') !== -1;" +
                 "if (isSecurityScreen) return 'FORCE_REDIRECT_PORTAL';" +
-                "if (pathOnly.indexOf('/welcome.html') !== -1 || pathOnly.indexOf('/welcome') !== -1 || pathOnly.indexOf('/login') !== -1 || pathOnly.indexOf('/signin') !== -1) {" +
+                "if (pathOnly.indexOf('/welcome.html') !== -1 || pathOnly.indexOf('/welcome') !== -1 || pathOnly.indexOf('/login') !== -1 || pathOnly.indexOf('/signin') !== -1 || href.indexOf('login.microsoftonline.com') !== -1) {" +
                 "  return 'LOGIN';" +
                 "}" +
                 "var loginInputSelectors = 'input[name=\"loginfmt\"], #i0116, #i0118, input[name=\"passwd\"], input[type=\"password\"], input[type=\"email\"], input[name*=\"user\" i], #userID, input[id*=\"user\" i], input[name=\"pf.username\"], input[name=\"pf.pass\"], #idRichContext_DisplaySign, #idTxtBx_SAOTCC_OTC, input[name=\"otc\"], #idDiv_SAOTCAS_Description, #idSignInAnotherWay, .table[role=\"listbox\"]';" +
@@ -1328,6 +1327,17 @@ public class MainActivity extends Activity {
             } else {
                 String currentUrl = scraperWebView != null ? scraperWebView.getUrl() : "";
                 updateOverlayVisibilityForUrl(scraperWebView, currentUrl);
+                if (attempt >= 4 && attempt % 4 == 0) {
+                    String hostHint = "";
+                    try {
+                        Uri u = Uri.parse(currentUrl != null ? currentUrl : "");
+                        if (u.getHost() != null && !u.getHost().isEmpty()) {
+                            hostHint = " (" + u.getHost() + ")";
+                        }
+                    } catch (Exception ignored) {}
+                    int waitPct = Math.min(19, 15 + (attempt / 8));
+                    sendProgressToDashboard(waitPct, "Connecting", "Waiting for portal page" + hostHint + "...", false);
+                }
                 mainHandler.postDelayed(() -> pollForTimecardWrapper(attempt + 1, generation), 500);
             }
         });

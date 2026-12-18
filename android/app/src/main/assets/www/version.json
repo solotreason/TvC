@@ -1,12 +1,12 @@
 {
-  "version": "2.13.4",
-  "build": 2026121703,
+  "version": "2.13.5",
+  "build": 2026121704,
   "min_apk_version": 1,
-  "release_notes": "Deep-merge paycheck details in encrypted archive vault so statement_image is never overwritten, plus native Android WebView Bitmap snapshot fallback for Dayforce",
+  "release_notes": "Fix Sync stalling at 15% by removing scraperWebView.onPause(), fast-failing expired Microsoft SSO sessions, and showing live host progress",
   "github_repo": "solotreason/TvC",
   "ota_bundle_url": "https://github.com/solotreason/TvC/releases/latest/download/ota_bundle.zip",
   "apk_url": "https://github.com/solotreason/TvC/releases/latest/download/Timecard-Tracker.apk",
-  "apk_build": 2026121703,
-  "ota_sha256": "0ffcfa66d8d448694ef7eac9fa03fa8a77287d05a226fea8e77f96e865f8b0fd",
-  "apk_sha256": "4592a995e66c9482c97905c5bbcd755403a16a53afebbd22bede9b09c32b9ac6"
+  "apk_build": 2026121704,
+  "ota_sha256": "b892451a862335f3f936d5b1c8949cf8806d4363b86641e6ddba9fcf68b8f9ac",
+  "apk_sha256": "18ee7a58c0f588b89d94650fa5775aac2f2beaec31664d3cca983b5144bc725f"
 }

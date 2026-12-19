@@ -1741,9 +1741,12 @@
       return Array.from(map.values()).sort((a, b) => b.week_end_date.localeCompare(a.week_end_date));
     };
 
-    if (url.endsWith('/api/weeks')) {
+    if (url.endsWith('/api/weeks') || url.includes('/api/weeks?')) {
+      const isFast = url.includes('fast=1');
       const sortedWeeks = (db.weeks || []).filter(w => w && extractValidIsoDate(w.week_end_date));
-      const archived = getArchivedWeeksFromList(sortedWeeks).filter(w => w && extractValidIsoDate(w.week_end_date));
+      const archived = isFast
+        ? []
+        : getArchivedWeeksFromList(sortedWeeks).filter(w => w && extractValidIsoDate(w.week_end_date));
       return makeJsonResponse({
         weeks: sortedWeeks.slice(0, 8),
         archived_weeks: archived

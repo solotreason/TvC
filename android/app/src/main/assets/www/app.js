@@ -706,13 +706,15 @@ async function openArchivedWeekInViewer(weekEndDate, statusLabel = 'Archived') {
 }
 
 // Load all available weeks (capped at 8 active weeks; older weeks in archived_weeks)
-async function loadWeeks(preferredWeek = null, suppressNotify = false) {
+async function loadWeeks(preferredWeek = null, suppressNotify = false, fastInitial = false) {
   try {
-    const res = await fetch('/api/weeks');
+    const res = await fetch(fastInitial ? '/api/weeks?fast=1' : '/api/weeks');
     const data = await res.json();
     activeWeeksList = (Array.isArray(data.weeks) ? data.weeks : []).filter(w => w && isValidIsoYearDate(w.week_end_date));
-    archivedWeeksList = (Array.isArray(data.archived_weeks) ? data.archived_weeks : []).filter(w => w && isValidIsoYearDate(w.week_end_date));
-    renderArchiveSection();
+    if (!fastInitial || (Array.isArray(data.archived_weeks) && data.archived_weeks.length > 0)) {
+      archivedWeeksList = (Array.isArray(data.archived_weeks) ? data.archived_weeks : []).filter(w => w && isValidIsoYearDate(w.week_end_date));
+      renderArchiveSection();
+    }
 
     const select = document.getElementById('weekSelect');
     select.innerHTML = '';
@@ -750,7 +752,6 @@ async function loadWeeks(preferredWeek = null, suppressNotify = false) {
       return;
     }
 
-    updateAuthGateUI(true);
     data.weeks.forEach(w => {
       const opt = document.createElement('option');
       opt.value = w.week_end_date;
@@ -761,9 +762,24 @@ async function loadWeeks(preferredWeek = null, suppressNotify = false) {
     const targetWeek = preferredWeek || data.weeks[0].week_end_date;
     select.value = targetWeek;
     await loadWeekDetails(targetWeek, true, suppressNotify);
+    // Unhide dashboard AFTER shifts table is populated so the table never flashes empty or disappears/reappears
+    updateAuthGateUI(true);
   } catch (err) {
     console.error('Failed to load weeks:', err);
+    updateAuthGateUI(activeWeeksList.length > 0);
   }
+}
+
+async function loadArchivedWeeksDeferred() {
+  try {
+    const res = await fetch('/api/archive');
+    if (!res.ok) return;
+    const data = await res.json();
+    if (Array.isArray(data.archived_weeks)) {
+      archivedWeeksList = data.archived_weeks.filter(w => w && isValidIsoYearDate(w.week_end_date));
+      renderArchiveSection();
+    }
+  } catch (e) { }
 }
 
 // In-Memory Week Details Cache for instant 0ms week toggling
@@ -1595,7 +1611,7 @@ function updateAuthGateUI(hasSyncedWeeks = false) {
   const dashboardContent = document.getElementById('dashboardContent');
   const weekSelectContainer = document.getElementById('weekSelectContainer');
   const authBtn = document.getElementById('authBtn');
-  const showDashboard = isUserLoggedIn || hasSyncedWeeks || !!currentWeekData;
+  const showDashboard = isUserLoggedIn || hasSyncedWeeks || !!currentWeekData || (Array.isArray(activeWeeksList) && activeWeeksList.length > 0);
 
   if (loginRequiredView) {
     loginRequiredView.classList.toggle('hidden', showDashboard);
@@ -1615,7 +1631,7 @@ function updateAuthGateUI(hasSyncedWeeks = false) {
 }
 
 // Check active authentication status with portal
-async function checkAuthStatus() {
+async function checkAuthStatus(skipGateUpdate = false) {
   const authDot = document.getElementById('authDot');
   const authLabel = document.getElementById('authLabel');
   const authBtn = document.getElementById('authBtn');
@@ -1650,7 +1666,7 @@ async function checkAuthStatus() {
         syncBtn.classList.remove('flex');
       }
     }
-    updateAuthGateUI();
+    if (!skipGateUpdate) updateAuthGateUI();
   } catch (err) {
     console.error('Failed to check auth status:', err);
     if (authLabel) authLabel.textContent = 'Log In';
@@ -1658,7 +1674,7 @@ async function checkAuthStatus() {
       syncBtn.classList.add('hidden');
       syncBtn.classList.remove('flex');
     }
-    updateAuthGateUI();
+    if (!skipGateUpdate) updateAuthGateUI();
   }
 }
 
@@ -1981,14 +1997,21 @@ function setupTabs() {
 document.addEventListener('DOMContentLoaded', async () => {
   setupTabs();
   setupSmartAutoCheck();
-  await checkAuthStatus();
+  // Fast-path first paint: check auth + render current week from 30KB store BEFORE unhiding dashboard,
+  // then defer heavy 6-year archive vault decryption until after the Time Card table is already visible on screen.
+  await Promise.all([
+    checkAuthStatus(true),
+    loadWeeks(null, true, true)
+  ]);
   refreshBatteryOptimizationNotice();
-  Promise.all([
-    loadWeeks(),
-    loadTimeOff(),
-    loadAuditHistory(),
-    loadPaychecks()
-  ]).catch(err => console.error('Initial load error:', err));
+  setTimeout(() => {
+    Promise.all([
+      loadArchivedWeeksDeferred(),
+      loadTimeOff(),
+      loadAuditHistory(true),
+      loadPaychecks()
+    ]).catch(err => console.error('Deferred load error:', err));
+  }, 50);
 
   const closePaycheckModalBtn = document.getElementById('closePaycheckModalBtn');
   const paycheckModal = document.getElementById('paycheckModal');

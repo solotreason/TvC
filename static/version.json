@@ -1,12 +1,12 @@
 {
-  "version": "2.16.4",
-  "build": 2026121803,
+  "version": "2.16.5",
+  "build": 2026121804,
   "min_apk_version": 1,
-  "release_notes": "Fix missing Jan-May 2026 paychecks: reject Dayforce Summary tab's 12/31/1969 epoch-zero Pay Date on PDF-only migrated checks, always preserve real #dgrid_0 2026 pay_date, and auto-repair affected Jan-May 2026 records on next Sync while keeping their captured snapshots.",
+  "release_notes": "Eliminate table disappear/reappear flicker on app open: stop background OTA startup check from auto-reloading live WebView at 3.5s, render current week from 30KB active store before unhiding dashboard, and defer 6-year archive vault decryption until after first paint.",
   "github_repo": "solotreason/TvC",
   "ota_bundle_url": "https://github.com/solotreason/TvC/releases/latest/download/ota_bundle.zip",
   "apk_url": "https://github.com/solotreason/TvC/releases/latest/download/Timecard-Tracker.apk",
-  "apk_build": 2026121803,
-  "ota_sha256": "9de24053b59a1c55408a4a7bc4e79210e6b187095040fa0b6db911dd43b2e1db",
-  "apk_sha256": "0b1a2234c9789773e78eaba7674885bb52154a2ef0e72e8216743d2b921a9bcf"
+  "apk_build": 2026121804,
+  "ota_sha256": "a4846cc6e0bdde99622f3921dd62493e98459536ddab67fc2b16189b7882e86e",
+  "apk_sha256": "030c0255582606feae864ecfba6243ea1d6160f5b9a766e8be84aae0097148c4"
 }

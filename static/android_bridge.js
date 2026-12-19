@@ -1472,18 +1472,40 @@
         const merged = mergePaycheckLists(vault.paychecks || [], db.paychecks || []);
         const completeIds = new Set(
           merged
-            .filter(p => p && Number(p.gross_pay) > 0.005 && paycheckHasSnapshot(p))
+            .filter(p => p && paycheckHasSnapshot(p))
             .map(p => String(p.statement_id))
         );
-        const limit = Number(maxDetails) || 24;
-        const needed = [];
-        for (let i = 0; i < incoming.length && needed.length < limit; i++) {
-          const item = incoming[i];
+        // Combine newly scraped rows with ALL vaulted 2026+ Dayforce checks so virtualized off-screen checks are never left behind
+        const candidateMap = new Map();
+        (incoming || []).forEach(item => {
           if (item && item.statement_id && !completeIds.has(String(item.statement_id))) {
-            needed.push(item);
+            candidateMap.set(String(item.statement_id), {
+              statement_id: String(item.statement_id),
+              pay_date: item.pay_date || '',
+              check_type: item.check_type || 'Normal'
+            });
           }
+        });
+        if ((Number(maxDetails) || 0) > 4) {
+          merged.forEach(p => {
+            if (!p || !p.statement_id || !p.pay_date) return;
+            if (p.details && (p.details.source === 'legacy_vpaychk' || p.details.statement_text)) return;
+            if (String(p.pay_date).slice(0, 4) < '2026') return;
+            const sid = String(p.statement_id);
+            if (!completeIds.has(sid) && !candidateMap.has(sid)) {
+              candidateMap.set(sid, {
+                statement_id: sid,
+                pay_date: p.pay_date,
+                check_type: p.check_type || 'Normal'
+              });
+            }
+          });
         }
-        return JSON.stringify(needed);
+        const sortedCandidates = Array.from(candidateMap.values()).sort((a, b) =>
+          (String(b.pay_date || '') + '|' + b.statement_id).localeCompare(String(a.pay_date || '') + '|' + a.statement_id)
+        );
+        const limit = Number(maxDetails) || 30;
+        return JSON.stringify(sortedCandidates.slice(0, limit));
       } catch (e) {
         return statementsJson || '[]';
       }
@@ -1498,10 +1520,10 @@
         let newestMs = 0;
         merged.forEach(p => {
           if (!p || !p.pay_date) return;
-          if (p.details && p.details.source === 'legacy_vpaychk') return;
+          if (p.details && (p.details.source === 'legacy_vpaychk' || p.details.statement_text)) return;
+          if (String(p.pay_date).slice(0, 4) < '2026') return;
           total++;
-          const hasImg = paycheckHasSnapshot(p);
-          if (hasImg && Number(p.gross_pay) > 0.005) withSnapshot++;
+          if (paycheckHasSnapshot(p)) withSnapshot++;
           const ms = parseIsoDateMs(p.pay_date);
           if (ms !== null && ms > newestMs) newestMs = ms;
         });
@@ -1834,6 +1856,15 @@
     if (url.endsWith('/api/paychecks')) {
       const vault = loadPermanentArchiveVault();
       const mergedPaychecks = mergePaycheckLists(vault.paychecks || [], db.paychecks || []);
+      // Reconcile has_snapshot flag for 2026+ Dayforce checks (~50 items max, <2ms) so on-disk snap_<id>.enc files always display
+      mergedPaychecks.forEach(p => {
+        if (p && p.pay_date && String(p.pay_date).slice(0, 4) >= '2026') {
+          if (!p.details || typeof p.details !== 'object') p.details = {};
+          if (p.details.has_snapshot !== true && paycheckHasSnapshot(p)) {
+            p.details.has_snapshot = true;
+          }
+        }
+      });
       const allWeeksMap = new Map();
       (vault.archived_weeks || []).concat(db.weeks || []).forEach(w => {
         if (w && w.week_end_date) allWeeksMap.set(w.week_end_date, w);

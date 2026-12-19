@@ -1,12 +1,12 @@
 {
-  "version": "2.16.2",
-  "build": 2026121801,
+  "version": "2.16.3",
+  "build": 2026121802,
   "min_apk_version": 1,
-  "release_notes": "Eliminate 3s cold-start lag (remove 300+ startup JNI file-stat calls and make FontAwesome non-blocking), fix Oct-Dec & Jan-Jul 2026 Dayforce snapshot backfill with virtual-grid scrolling + pay-date fallback + 18/sync batching, keep Archive Gross/Net on one line, and stabilize Archive paycheck badge count.",
+  "release_notes": "Guarantee 100% Dayforce 2026 paycheck snapshot backfill: harvest all virtualized #dgrid_0 scroll windows, include off-screen vaulted 2026 checks in missing-snapshot queue (30/sync), and step #dgrid_0 with 65% viewport overlap so zero months (Oct-Dec or Jan-Jul) can ever be jumped over.",
   "github_repo": "solotreason/TvC",
   "ota_bundle_url": "https://github.com/solotreason/TvC/releases/latest/download/ota_bundle.zip",
   "apk_url": "https://github.com/solotreason/TvC/releases/latest/download/Timecard-Tracker.apk",
-  "apk_build": 2026121801,
-  "ota_sha256": "5dbd0fff1e78d0a4b6f6434ebee58844a1163e54e0a0b06731ff31c41a455740",
-  "apk_sha256": "2b2a0bda504ecf30e08b7451167d4105e95913ada2adbca62294b8fe894c381d"
+  "apk_build": 2026121802,
+  "ota_sha256": "92c6a26007db726cdb7fa4cbdc035c3bdd5f243e53c60d1716d76f43c1fac4e6",
+  "apk_sha256": "9762550a8b4f58d815d22ac436bebd8ab54bed1a17d7d27da250cc27b7ec8570"
 }

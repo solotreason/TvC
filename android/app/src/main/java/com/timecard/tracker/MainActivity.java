@@ -74,8 +74,8 @@ public class MainActivity extends Activity {
     private static final String PREF_DAYFORCE_HISTORY_SYNCED = "dayforce_history_synced_v4";
     private static final String PREF_LAST_DAYFORCE_CHECK_MS = "last_dayforce_check_ms_v4";
     private static final long DAYFORCE_RECHECK_COOLDOWN_MS = 12L * 60L * 60L * 1000L;
-    private static final long APP_BASE_BUILD = 2026121801L;
-    private static final String APP_BASE_VERSION = "2.16.2";
+    private static final long APP_BASE_BUILD = 2026121802L;
+    private static final String APP_BASE_VERSION = "2.16.3";
 
     private static final int MAX_ZIP_ENTRIES = 256;
     private static final long MAX_ZIP_TOTAL_BYTES = 50L * 1024L * 1024L;
@@ -1808,38 +1808,71 @@ public class MainActivity extends Activity {
 
     private void expandDayforceMonthsAndIngest(final int expandPass, final int generation) {
         if (!isSyncRunning || generation != syncGeneration) return;
-        String expandJs = "(function(){" +
-                "var rows = document.querySelectorAll('#dgrid_0 .dgrid-row.dgrid-collapsableRow');" +
+        String sweepJs = "(function(pass){" +
+                "var g = document.querySelector('#dgrid_0');" +
+                "var sc = document.querySelector('#dgrid_0 .dgrid-scroller');" +
+                "if (pass === 0) {" +
+                "  window.__tvcHarvestedMap = {};" +
+                "  if (sc) sc.scrollTop = 0;" +
+                "}" +
+                "if (!window.__tvcHarvestedMap) window.__tvcHarvestedMap = {};" +
+                "var allRows = document.querySelectorAll('#dgrid_0 .dgrid-row');" +
+                "for (var r = 0; r < allRows.length; r++) {" +
+                "  var row = allRows[r];" +
+                "  if (row.querySelector('.field-PayDateDisplay')) {" +
+                "    var key = row.id || (row.textContent || '').trim().slice(0, 120);" +
+                "    if (key) window.__tvcHarvestedMap[key] = row.outerHTML;" +
+                "  }" +
+                "}" +
+                "var cRows = document.querySelectorAll('#dgrid_0 .dgrid-row.dgrid-collapsableRow');" +
                 "var clicked = 0;" +
-                "for (var i = 0; i < rows.length; i++) {" +
-                "  var collapsed = rows[i].querySelector('.dgrid-expando-icon.ui-icon-triangle-1-e');" +
-                "  var btn = rows[i].querySelector('button.dgrid-cell-tree-button');" +
+                "for (var i = 0; i < cRows.length; i++) {" +
+                "  var collapsed = cRows[i].querySelector('.dgrid-expando-icon.ui-icon-triangle-1-e');" +
+                "  var btn = cRows[i].querySelector('button.dgrid-cell-tree-button');" +
                 "  if (collapsed && btn) { btn.click(); clicked++; }" +
                 "}" +
-                "return clicked;" +
-                "})();";
+                "if (clicked > 0) return 'EXPANDED';" +
+                "if (sc && (sc.scrollTop + sc.clientHeight + 8) < sc.scrollHeight) {" +
+                "  var step = Math.max(180, Math.floor(sc.clientHeight * 0.65));" +
+                "  var prev = sc.scrollTop;" +
+                "  sc.scrollTop = Math.min(sc.scrollHeight, sc.scrollTop + step);" +
+                "  if (sc.scrollTop > prev) return 'SCROLLED';" +
+                "}" +
+                "if (sc) sc.scrollTop = 0;" +
+                "return 'DONE';" +
+                "})(" + expandPass + ");";
 
-        scraperWebView.evaluateJavascript(expandJs, countVal -> {
+        scraperWebView.evaluateJavascript(sweepJs, statusVal -> {
             if (!isSyncRunning || generation != syncGeneration) return;
-            int clicked = 0;
-            try {
-                clicked = Integer.parseInt(countVal != null ? countVal.replace("\"", "").trim() : "0");
-            } catch (Exception ignored) {}
-            if (clicked > 0 && expandPass < 15) {
-                mainHandler.postDelayed(() -> expandDayforceMonthsAndIngest(expandPass + 1, generation), 550);
+            String st = statusVal != null ? statusVal.replace("\"", "").trim() : "DONE";
+            if (!"DONE".equals(st) && expandPass < 28) {
+                int delay = "EXPANDED".equals(st) ? 380 : 240;
+                mainHandler.postDelayed(() -> expandDayforceMonthsAndIngest(expandPass + 1, generation), delay);
                 return;
             }
-            // Scroll #dgrid_0 back to top so newest months (Oct-Dec) are mounted before ingestion
-            scraperWebView.evaluateJavascript("(function(){var sc = document.querySelector('#dgrid_0 .dgrid-scroller'); if (sc) sc.scrollTop = 0; return 'OK';})()", r -> {
-                mainHandler.postDelayed(() -> ingestDayforceGridAndDetails(generation), 250);
-            });
+            mainHandler.postDelayed(() -> ingestDayforceGridAndDetails(generation), 250);
         });
     }
 
     private void ingestDayforceGridAndDetails(final int generation) {
         if (!isSyncRunning || generation != syncGeneration) return;
-        // Ingest statement list from #dgrid_0 subtree only (85% smaller payload)
-        scraperWebView.evaluateJavascript("(function(){var g = document.querySelector('#dgrid_0'); return g ? g.outerHTML : (document.documentElement ? document.documentElement.outerHTML : '');})()", htmlJson -> {
+        // Use full harvested rows across all virtualized scroll windows when available, falling back to #dgrid_0 subtree
+        String grabGridJs = "(function(){" +
+                "var m = window.__tvcHarvestedMap;" +
+                "if (m) {" +
+                "  var keys = Object.keys(m);" +
+                "  if (keys.length > 0) {" +
+                "    var out = '<div id=\"dgrid_0\">';" +
+                "    for (var i = 0; i < keys.length; i++) out += m[keys[i]];" +
+                "    out += '</div>';" +
+                "    window.__tvcHarvestedMap = null;" +
+                "    return out;" +
+                "  }" +
+                "}" +
+                "var g = document.querySelector('#dgrid_0');" +
+                "return g ? g.outerHTML : (document.documentElement ? document.documentElement.outerHTML : '');" +
+                "})()";
+        scraperWebView.evaluateJavascript(grabGridJs, htmlJson -> {
             if (!isSyncRunning || generation != syncGeneration) return;
             String rawHtml = unquoteJsString(htmlJson);
             String bridgeJs = "(function(){try{return (window.TimecardBridge && window.TimecardBridge.ingestPaychecksHtml) ? window.TimecardBridge.ingestPaychecksHtml("
@@ -1847,7 +1880,7 @@ public class MainActivity extends Activity {
             dashboardWebView.evaluateJavascript(bridgeJs, stmtsJson -> {
                 if (!isSyncRunning || generation != syncGeneration) return;
                 final String cleanAll = unquoteJsString(stmtsJson);
-                int maxDetails = forceExpandAllDayforceMonths ? 18 : 4;
+                int maxDetails = forceExpandAllDayforceMonths ? 30 : 4;
                 String filterJs = "(function(){try{return (window.TimecardBridge && window.TimecardBridge.filterMissingPaycheckDetailIdsJson) ? window.TimecardBridge.filterMissingPaycheckDetailIdsJson("
                         + quoteForJs(cleanAll) + ", " + maxDetails + ") : " + quoteForJs(cleanAll) + ";}catch(e){return '[]';}})()";
                 dashboardWebView.evaluateJavascript(filterJs, missingJson -> {
@@ -2043,25 +2076,44 @@ public class MainActivity extends Activity {
                 captureDayforceStatementCanvasThenSummary(statements, idx, maxDetails, detailsFetched, snapshotsCaptured, stmtId, payDate, checkType, 0, generation);
                 return;
             }
-            if (scrollStep < 5) {
-                // Step #dgrid_0 .dgrid-scroller across 0%, 25%, 50%, 75%, 100% and expand any collapsed month rows
-                final float frac = scrollStep * 0.25f;
-                String scrollAndExpandJs = "(function(f){" +
+            if (scrollStep < 18) {
+                // Overlap-safe 65%-viewport pixel stepping across #dgrid_0 .dgrid-scroller so zero virtualized rows are ever jumped over
+                String scrollAndExpandJs = "(function(stepIdx){" +
                         "var sc = document.querySelector('#dgrid_0 .dgrid-scroller');" +
-                        "if (sc) { sc.scrollTop = Math.round(Math.max(0, sc.scrollHeight - sc.clientHeight) * f); }" +
+                        "var moved = false;" +
+                        "if (sc) {" +
+                        "  if (stepIdx === 0) {" +
+                        "    sc.scrollTop = 0; moved = true;" +
+                        "  } else {" +
+                        "    var prev = sc.scrollTop;" +
+                        "    var delta = Math.max(180, Math.floor(sc.clientHeight * 0.65));" +
+                        "    sc.scrollTop = Math.min(sc.scrollHeight, sc.scrollTop + delta);" +
+                        "    moved = (sc.scrollTop > prev);" +
+                        "  }" +
+                        "}" +
                         "var rows = document.querySelectorAll('#dgrid_0 .dgrid-row.dgrid-collapsableRow');" +
+                        "var clicked = 0;" +
                         "for (var i = 0; i < rows.length; i++) {" +
                         "  var collapsed = rows[i].querySelector('.dgrid-expando-icon.ui-icon-triangle-1-e');" +
                         "  var btn = rows[i].querySelector('button.dgrid-cell-tree-button');" +
-                        "  if (collapsed && btn) { btn.click(); }" +
+                        "  if (collapsed && btn) { btn.click(); clicked++; }" +
                         "}" +
-                        "return 'SCROLLED';" +
-                        "})(" + frac + ");";
+                        "if (clicked > 0) return 'EXPANDED';" +
+                        "return moved ? 'SCROLLED' : 'AT_END';" +
+                        "})(" + scrollStep + ");";
                 scraperWebView.evaluateJavascript(scrollAndExpandJs, r -> {
+                    String st = r != null ? r.replace("\"", "").trim() : "AT_END";
+                    if ("AT_END".equals(st) && scrollStep > 0) {
+                        lastSnapDiag = "BTN_NOT_FOUND:" + stmtId;
+                        fetchDayforceStatementDetail(statements, idx + 1, maxDetails, detailsFetched, snapshotsCaptured, generation);
+                        return;
+                    }
+                    int nextStep = "EXPANDED".equals(st) ? scrollStep : (scrollStep + 1);
+                    int delay = "EXPANDED".equals(st) ? 350 : 240;
                     mainHandler.postDelayed(() -> findAndClickDayforceStatementButton(
                             clickJs, statements, idx, maxDetails, detailsFetched, snapshotsCaptured,
-                            stmtId, payDate, checkType, scrollStep + 1, generation
-                    ), 320);
+                            stmtId, payDate, checkType, nextStep, generation
+                    ), delay);
                 });
                 return;
             }

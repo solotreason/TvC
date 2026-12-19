@@ -95,6 +95,15 @@ def parse_dayforce_earnings_html(html_content: str) -> List[Dict[str, Any]]:
     return paychecks
 
 
+def _is_plausible_pay_date(date_str: str) -> bool:
+    s = (date_str or "").strip()
+    m = re.match(r"^(\d{4})-\d{2}-\d{2}$", s)
+    if not m:
+        return False
+    yr = int(m.group(1))
+    return 2000 <= yr <= 2100
+
+
 def parse_dayforce_statement_detail_html(
     html_content: str,
     fallback_statement_id: Optional[str] = None,
@@ -119,11 +128,13 @@ def parse_dayforce_statement_detail_html(
             continue
         full_txt = parent.get_text(" | ", strip=True)
         val = full_txt.replace(title_el.get_text(" ", strip=True), "", 1).strip(" |:-")
-        if label == "pay period" and val and val != "-":
+        if label == "pay period" and val and val not in ("-", "0"):
             pay_period = val
         elif label == "pay date" and val:
-            pay_date = normalize_dayforce_date(val)
-        elif label == "pay frequency" and val:
+            cand = normalize_dayforce_date(val)
+            if _is_plausible_pay_date(cand):
+                pay_date = cand
+        elif label == "pay frequency" and val and val not in ("-", "0"):
             pay_frequency = val
         elif label == "net pay":
             m_amt = re.search(r"-?\$[\d,]+\.\d{2}", full_txt)
@@ -205,8 +216,11 @@ def parse_dayforce_statement_detail_html(
                         "amount": parse_float(tds[3]),
                     })
 
-    if not pay_date and fallback_pay_date:
-        pay_date = normalize_dayforce_date(fallback_pay_date)
+    norm_fallback = normalize_dayforce_date(fallback_pay_date) if fallback_pay_date else ""
+    if _is_plausible_pay_date(norm_fallback):
+        pay_date = norm_fallback
+    elif not _is_plausible_pay_date(pay_date) and norm_fallback:
+        pay_date = norm_fallback
 
     # If neither summary nor detail numbers were populated, return None
     if not pay_date and gross_pay == 0.0 and net_pay == 0.0:

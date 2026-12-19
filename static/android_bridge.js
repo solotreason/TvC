@@ -884,6 +884,13 @@
     return paychecks;
   }
 
+  function isPlausiblePayDate(dateStr) {
+    const s = String(dateStr || '').trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
+    const yr = parseInt(s.slice(0, 4), 10);
+    return yr >= 2000 && yr <= 2100;
+  }
+
   function parseDayforceStatementDetailHtml(htmlContent, fallbackId, fallbackPayDate, fallbackCheckType) {
     const parser = new DOMParser();
     const doc = parser.parseFromString(htmlContent || '', 'text/html');
@@ -899,9 +906,12 @@
       if (!parent) return;
       const fullTxt = (parent.textContent || '').replace(/\s+/g, ' ').trim();
       const val = fullTxt.replace((titleEl.textContent || '').trim(), '').replace(/^[\s|:-]+/, '').trim();
-      if (label === 'pay period' && val && val !== '-') payPeriod = val;
-      else if (label === 'pay date' && val) payDate = normalizeDayforceDate(val);
-      else if (label === 'pay frequency' && val) payFrequency = val;
+      if (label === 'pay period' && val && val !== '-' && val !== '0') payPeriod = val;
+      else if (label === 'pay date' && val) {
+        const cand = normalizeDayforceDate(val);
+        if (isPlausiblePayDate(cand)) payDate = cand;
+      }
+      else if (label === 'pay frequency' && val && val !== '-' && val !== '0') payFrequency = val;
       else if (label === 'net pay') {
         const mAmt = fullTxt.match(/-?\$[\d,]+\.\d{2}/);
         if (mAmt) overviewNet = parseFloatClean(mAmt[0]);
@@ -965,7 +975,13 @@
       }
     });
 
-    if (!payDate && fallbackPayDate) payDate = normalizeDayforceDate(fallbackPayDate);
+    const normFallbackDate = fallbackPayDate ? normalizeDayforceDate(fallbackPayDate) : '';
+    if (isPlausiblePayDate(normFallbackDate)) {
+      // Always trust the #dgrid_0 row Pay Date over Dayforce's Summary tab (which emits 12/31/1969 on PDF-only checks)
+      payDate = normFallbackDate;
+    } else if (!isPlausiblePayDate(payDate) && normFallbackDate) {
+      payDate = normFallbackDate;
+    }
     if (!payDate && grossPay === 0.0 && netPay === 0.0) return null;
     if (totalHours <= 0.0 && earningLines.length > 0) {
       totalHours = Number(earningLines.reduce((acc, item) => acc + (item.hours || 0), 0).toFixed(2));
@@ -1099,10 +1115,24 @@
       const bv = String(base[field] || '').trim();
       return iv || bv || def;
     };
+    const pickPayDate = () => {
+      const iv = normalizeDayforceDate(inc.pay_date || '');
+      const bv = normalizeDayforceDate(base.pay_date || '');
+      if (isPlausiblePayDate(iv)) return iv;
+      if (isPlausiblePayDate(bv)) return bv;
+      return iv || bv || '';
+    };
+    const pickPayPeriod = () => {
+      const iv = String(inc.pay_period || '').trim();
+      const bv = String(base.pay_period || '').trim();
+      const cleanI = (iv && iv !== '0' && iv !== '-') ? iv : '';
+      const cleanB = (bv && bv !== '0' && bv !== '-') ? bv : '';
+      return cleanI || cleanB || '';
+    };
     return {
       statement_id: pickStr('statement_id'),
-      pay_date: pickStr('pay_date'),
-      pay_period: pickStr('pay_period'),
+      pay_date: pickPayDate(),
+      pay_period: pickPayPeriod(),
       check_type: pickStr('check_type', 'Normal'),
       gross_pay: pickNum('gross_pay'),
       pre_tax_deductions: pickNum('pre_tax_deductions'),
@@ -1519,8 +1549,13 @@
         let withSnapshot = 0;
         let newestMs = 0;
         merged.forEach(p => {
-          if (!p || !p.pay_date) return;
+          if (!p) return;
           if (p.details && (p.details.source === 'legacy_vpaychk' || p.details.statement_text)) return;
+          if (!isPlausiblePayDate(p.pay_date)) {
+            // Force a 12-month #dgrid_0 sweep to repair any check whose pay_date was poisoned by Dayforce's 12/31/1969 Summary tab
+            total++;
+            return;
+          }
           if (String(p.pay_date).slice(0, 4) < '2026') return;
           total++;
           if (paycheckHasSnapshot(p)) withSnapshot++;

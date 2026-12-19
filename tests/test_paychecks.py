@@ -277,6 +277,30 @@ class TestDayforcePaychecks(unittest.TestCase):
         self.assertIn("0700001001", detail_ids)
         self.assertIn("0700001002", detail_ids)
 
+    def test_dayforce_pdf_only_1969_summary_tab_preserves_fallback_pay_date(self):
+        """Dayforce Summary tab renders 12/31/1969 and Pay Period '0' for PDF-only migrated checks (Jan-May 2026)."""
+        from backend.paycheck_parser import parse_dayforce_statement_detail_html
+
+        epoch_summary_html = """
+        <div id="SlideOutPanel_2" class="Earning slideOutPanel">
+          <div class="overview">
+            <div class="overview-cell"><div class="text"><span class="overview-title">Pay Period</span><br>0</div></div>
+            <div class="overview-cell"><div class="text"><span class="overview-title">Pay Date</span><br>12/31/1969</div></div>
+            <div class="overview-cell"><div class="text"><span class="overview-title">Pay Frequency</span><br>0</div></div>
+          </div>
+        </div>
+        """
+        parsed = parse_dayforce_statement_detail_html(
+            epoch_summary_html,
+            fallback_statement_id="390000123",
+            fallback_pay_date="2026-03-13",
+            fallback_check_type="Normal",
+        )
+        self.assertIsNotNone(parsed)
+        self.assertEqual(parsed["statement_id"], "390000123")
+        self.assertEqual(parsed["pay_date"], "2026-03-13")
+        self.assertEqual(parsed["pay_period"], "")
+
 
 if __name__ == "__main__":
     unittest.main()

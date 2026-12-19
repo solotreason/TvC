@@ -1,12 +1,12 @@
 {
-  "version": "2.16.3",
-  "build": 2026121802,
+  "version": "2.16.4",
+  "build": 2026121803,
   "min_apk_version": 1,
-  "release_notes": "Guarantee 100% Dayforce 2026 paycheck snapshot backfill: harvest all virtualized #dgrid_0 scroll windows, include off-screen vaulted 2026 checks in missing-snapshot queue (30/sync), and step #dgrid_0 with 65% viewport overlap so zero months (Oct-Dec or Jan-Jul) can ever be jumped over.",
+  "release_notes": "Fix missing Jan-May 2026 paychecks: reject Dayforce Summary tab's 12/31/1969 epoch-zero Pay Date on PDF-only migrated checks, always preserve real #dgrid_0 2026 pay_date, and auto-repair affected Jan-May 2026 records on next Sync while keeping their captured snapshots.",
   "github_repo": "solotreason/TvC",
   "ota_bundle_url": "https://github.com/solotreason/TvC/releases/latest/download/ota_bundle.zip",
   "apk_url": "https://github.com/solotreason/TvC/releases/latest/download/Timecard-Tracker.apk",
-  "apk_build": 2026121802,
-  "ota_sha256": "92c6a26007db726cdb7fa4cbdc035c3bdd5f243e53c60d1716d76f43c1fac4e6",
-  "apk_sha256": "9762550a8b4f58d815d22ac436bebd8ab54bed1a17d7d27da250cc27b7ec8570"
+  "apk_build": 2026121803,
+  "ota_sha256": "9de24053b59a1c55408a4a7bc4e79210e6b187095040fa0b6db911dd43b2e1db",
+  "apk_sha256": "0b1a2234c9789773e78eaba7674885bb52154a2ef0e72e8216743d2b921a9bcf"
 }

@@ -971,6 +971,18 @@ final class PortalHelper {
                                 merged.put(k, deep);
                             }
                         } else if (v != null && !v.toString().trim().isEmpty()) {
+                            String svStr = v.toString().trim();
+                            if ("pay_date".equals(k)) {
+                                // Never let Dayforce's 1969-12-31 epoch-zero Summary tab overwrite a real >= 2000 pay_date
+                                if (svStr.length() >= 4) {
+                                    try {
+                                        int yr = Integer.parseInt(svStr.substring(0, 4));
+                                        if (yr < 2000) continue;
+                                    } catch (Exception ignoredYr) {}
+                                }
+                            } else if ("pay_period".equals(k) && ("0".equals(svStr) || "-".equals(svStr))) {
+                                continue;
+                            }
                             merged.put(k, v);
                         }
                     }

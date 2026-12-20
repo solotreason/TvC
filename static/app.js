@@ -2429,13 +2429,13 @@ document.addEventListener('DOMContentLoaded', async () => {
     });
   }
 
+  // Show footer "Check for Updates" only inside the standalone Android app (hidden on Desktop web)
+  const footerCheckUpdatesWrap = document.getElementById('footerCheckUpdatesWrap');
+  if (footerCheckUpdatesWrap) {
+    footerCheckUpdatesWrap.classList.toggle('hidden', typeof window.AndroidNative === 'undefined');
+  }
+
   if (checkOtaBtn) {
-    // Only show "Check for Updates" in the footer on the native Android app (not needed on Web/Desktop)
-    if (typeof window.AndroidNative !== 'undefined') {
-      const sep = document.getElementById('footerOtaSep');
-      if (sep) sep.classList.remove('hidden');
-      checkOtaBtn.classList.remove('hidden');
-    }
     checkOtaBtn.addEventListener('click', () => {
       refreshOtaModalInfo();
       const msg = document.getElementById('otaModalStatusMsg');

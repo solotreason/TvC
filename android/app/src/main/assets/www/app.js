@@ -2429,11 +2429,34 @@ document.addEventListener('DOMContentLoaded', async () => {
     });
   }
 
+  const isAndroidOtaEnv = typeof window.AndroidNative !== 'undefined';
+
+  function applyOtaModalPlatformVisibility() {
+    const titleEl = document.getElementById('otaModalTitle');
+    const actionsEl = document.getElementById('otaModalActions');
+    const msgEl = document.getElementById('otaModalStatusMsg');
+    const apkRowEl = document.getElementById('otaModalApkBuildRow');
+    if (!isAndroidOtaEnv) {
+      if (titleEl) titleEl.textContent = 'App Info & Cloud Vault';
+      if (actionsEl) actionsEl.classList.add('hidden');
+      if (msgEl) msgEl.classList.add('hidden');
+      if (apkRowEl) apkRowEl.classList.add('hidden');
+    } else {
+      if (titleEl) titleEl.textContent = 'App Updates & Live OTA';
+      if (actionsEl) actionsEl.classList.remove('hidden');
+      if (msgEl) msgEl.classList.remove('hidden');
+      if (apkRowEl) apkRowEl.classList.remove('hidden');
+    }
+  }
+  applyOtaModalPlatformVisibility();
+
   if (checkOtaBtn) {
     checkOtaBtn.addEventListener('click', () => {
+      applyOtaModalPlatformVisibility();
       refreshOtaModalInfo();
+      refreshCloudSyncUI();
       const msg = document.getElementById('otaModalStatusMsg');
-      if (msg) msg.textContent = 'Updates download over-the-air from GitHub without reinstalling the APK.';
+      if (msg && isAndroidOtaEnv) msg.textContent = 'Updates download over-the-air from GitHub without reinstalling the APK.';
       if (otaModal) otaModal.classList.remove('hidden');
     });
   }
@@ -2441,6 +2464,19 @@ document.addEventListener('DOMContentLoaded', async () => {
   if (closeOtaModalBtn) {
     closeOtaModalBtn.addEventListener('click', () => {
       if (otaModal) otaModal.classList.add('hidden');
+    });
+  }
+
+  if (otaModal) {
+    otaModal.addEventListener('click', (e) => {
+      if (e.target === otaModal) {
+        otaModal.classList.add('hidden');
+      }
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && !otaModal.classList.contains('hidden')) {
+        otaModal.classList.add('hidden');
+      }
     });
   }
 

@@ -1,12 +1,12 @@
 {
-  "version": "2.20.3",
-  "build": 2026122013,
+  "version": "2.20.4",
+  "build": 2026122014,
   "min_apk_version": 1,
-  "release_notes": "Remove separate Sync Cloud Vault button once connected and integrate bidirectional Desktop <-> Android encrypted cloud sync directly into the main Sync button.",
+  "release_notes": "Hide OTA update/APK rollback controls on Desktop, add clear X close button, and allow clicking backdrop or pressing Escape to close the modal.",
   "github_repo": "solotreason/TvC",
   "ota_bundle_url": "https://github.com/solotreason/TvC/releases/latest/download/ota_bundle.zip",
   "apk_url": "https://github.com/solotreason/TvC/releases/latest/download/Timecard-Tracker.apk",
   "apk_build": 2026122013,
-  "ota_sha256": "2507bb3ba54cbb0ee8fdc5bc6268c083099814e6f08e81a9c42db21b58744818",
+  "ota_sha256": "1d67e05395bc2a47a7ab796c57aef0c2c11e894d6c6f92de6a290c445faaf130",
   "apk_sha256": "ea44a0a41cd538a6cc57c05d05e64c93f55758c25242f6228214cdaca7145158"
 }

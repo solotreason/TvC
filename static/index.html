@@ -571,11 +571,11 @@
         <div class="bg-[#f8f9fa] rounded-lg p-3 border border-[#dee2e6] space-y-1.5">
           <div class="flex justify-between">
             <span class="text-[#6c757d]">Installed Version:</span>
-            <span class="font-bold text-[#1e293b]" id="otaModalVersion">v2.20.0</span>
+            <span class="font-bold text-[#1e293b]" id="otaModalVersion">v2.20.1</span>
           </div>
           <div class="flex justify-between">
             <span class="text-[#6c757d]">Web Bundle Build:</span>
-            <span class="font-mono text-[#1e293b]" id="otaModalBuild">2026122010</span>
+            <span class="font-mono text-[#1e293b]" id="otaModalBuild">2026122011</span>
           </div>
           <div class="flex justify-between">
             <span class="text-[#6c757d]">Native APK Build:</span>
@@ -603,28 +603,28 @@
           </button>
         </div>
 
-        <!-- Zero-Knowledge MongoDB Cloud Vault Sync (Vercel API) -->
+        <!-- Zero-Knowledge Cloud Vault Sync (E2E) -->
         <div class="border-t border-[#dee2e6] pt-3 mt-1 space-y-2">
           <div class="flex items-center justify-between">
             <span class="font-bold text-[#1e293b] text-xs flex items-center gap-1.5">
-              <i class="fa-solid fa-database text-[#10b981]"></i> MongoDB Cloud Vault (E2E)
+              <i class="fa-solid fa-shield-halved text-[#10b981]"></i> Encrypted Cloud Vault
             </span>
-            <span id="cloudSyncBadge" class="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600">Not Configured</span>
+            <div class="flex items-center gap-1.5">
+              <button id="cloudSyncEditToggleBtn" type="button" class="hidden text-[10px] font-semibold text-[#6c757d] hover:text-[#1e293b] underline cursor-pointer">Edit</button>
+              <span id="cloudSyncBadge" class="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600">Not Configured</span>
+            </div>
           </div>
-          <p class="text-[11px] text-[#6c757d] leading-snug">
-            Syncs your AES-256-GCM encrypted weeks, paychecks, and PDF snapshots between Android &amp; Desktop via MongoDB Atlas.
-          </p>
           <div id="cloudSyncAndroidFields" class="hidden space-y-1.5">
-            <input id="cloudSyncUrlInput" type="url" placeholder="Sync API URL (https://your-app.vercel.app)" class="w-full border border-[#ced4da] rounded-lg px-2.5 py-1.5 text-[11px] font-mono text-[#1e293b] focus:outline-none focus:border-[#0d6efd]" />
-            <input id="cloudSyncTokenInput" type="password" placeholder="Sync Bearer Token (VAULT_SYNC_TOKEN)" class="w-full border border-[#ced4da] rounded-lg px-2.5 py-1.5 text-[11px] font-mono text-[#1e293b] focus:outline-none focus:border-[#0d6efd]" />
-            <input id="cloudSyncPassInput" type="password" placeholder="Vault Encryption Passphrase (same on PC)" class="w-full border border-[#ced4da] rounded-lg px-2.5 py-1.5 text-[11px] font-mono text-[#1e293b] focus:outline-none focus:border-[#0d6efd]" />
+            <input id="cloudSyncUrlInput" type="password" autocomplete="off" placeholder="Sync API URL (https://...)" class="w-full border border-[#ced4da] rounded-lg px-2.5 py-1.5 text-[11px] font-mono text-[#1e293b] focus:outline-none focus:border-[#0d6efd]" />
+            <input id="cloudSyncTokenInput" type="password" autocomplete="off" placeholder="Sync Bearer Token" class="w-full border border-[#ced4da] rounded-lg px-2.5 py-1.5 text-[11px] font-mono text-[#1e293b] focus:outline-none focus:border-[#0d6efd]" />
+            <input id="cloudSyncPassInput" type="password" autocomplete="off" placeholder="Vault Encryption Passphrase" class="w-full border border-[#ced4da] rounded-lg px-2.5 py-1.5 text-[11px] font-mono text-[#1e293b] focus:outline-none focus:border-[#0d6efd]" />
           </div>
-          <div id="cloudSyncDesktopHint" class="hidden text-[11px] bg-[#f8f9fa] border border-[#e9ecef] rounded-lg p-2 text-[#495057] font-mono break-all">
-            Set CLOUD_VAULT_URL, VAULT_SYNC_TOKEN, VAULT_PASSPHRASE in .env
+          <div id="cloudSyncDesktopHint" class="hidden text-[11px] bg-[#f8f9fa] border border-[#e9ecef] rounded-lg p-2 text-[#6c757d]">
+            Configure <span class="font-mono">CLOUD_VAULT_URL</span>, <span class="font-mono">VAULT_SYNC_TOKEN</span>, and <span class="font-mono">VAULT_PASSPHRASE</span> in <span class="font-mono">.env</span>.
           </div>
           <div id="cloudSyncStatusMsg" class="text-[11px] text-slate-600 min-h-[16px]"></div>
           <button id="cloudSyncNowBtn" class="w-full bg-[#0f172a] hover:bg-[#1e293b] text-white font-bold py-2 px-3 rounded-lg flex items-center justify-center gap-2 transition cursor-pointer text-xs">
-            <i class="fa-solid fa-cloud-arrow-up"></i> <span id="cloudSyncNowBtnText">Save &amp; Sync Cloud Vault</span>
+            <i class="fa-solid fa-cloud-arrow-up"></i> <span id="cloudSyncNowBtnText">Sync Cloud Vault Now</span>
           </button>
         </div>
       </div>

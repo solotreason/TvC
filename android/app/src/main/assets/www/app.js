@@ -2507,9 +2507,13 @@ document.addEventListener('DOMContentLoaded', async () => {
     });
   }
 
-  // MongoDB Cloud Vault Sync (Vercel E2E) UI
+  // Encrypted Cloud Vault Sync UI (hides credentials & URLs automatically once connected)
+  let cloudSyncIsConfigured = false;
+  let cloudSyncEditing = false;
+
   async function refreshCloudSyncUI() {
     const badge = document.getElementById('cloudSyncBadge');
+    const editBtn = document.getElementById('cloudSyncEditToggleBtn');
     const androidFields = document.getElementById('cloudSyncAndroidFields');
     const desktopHint = document.getElementById('cloudSyncDesktopHint');
     const urlInput = document.getElementById('cloudSyncUrlInput');
@@ -2519,33 +2523,63 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (!badge) return;
 
     const isAndroid = typeof window.AndroidNative !== 'undefined' && typeof window.AndroidNative.getCloudSyncConfigJson === 'function';
-    if (androidFields) androidFields.classList.toggle('hidden', !isAndroid);
-    if (desktopHint) desktopHint.classList.toggle('hidden', isAndroid);
-    if (btnText) btnText.textContent = isAndroid ? 'Save & Sync Cloud Vault' : 'Sync Cloud Vault Now';
 
     try {
-      let cfg = { configured: false, url: '', has_token: false, has_passphrase: false };
+      let cfg = { configured: false, has_token: false, has_passphrase: false };
       if (isAndroid) {
         cfg = JSON.parse(window.AndroidNative.getCloudSyncConfigJson() || '{}');
       } else {
         const res = await fetch('/api/cloud-sync/status');
         if (res.ok) cfg = await res.json();
       }
-      if (cfg.configured) {
+      cloudSyncIsConfigured = !!cfg.configured;
+
+      if (cloudSyncIsConfigured) {
         badge.textContent = 'Connected';
         badge.className = 'text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700';
       } else {
         badge.textContent = 'Not Configured';
         badge.className = 'text-[10px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600';
       }
+
       if (isAndroid) {
-        if (urlInput && cfg.url && !urlInput.value) urlInput.value = cfg.url;
-        if (tokenInput) tokenInput.placeholder = cfg.has_token ? 'Sync Token saved (leave blank to keep)' : 'Sync Bearer Token (VAULT_SYNC_TOKEN)';
-        if (passInput) passInput.placeholder = cfg.has_passphrase ? 'Vault Passphrase saved (leave blank to keep)' : 'Vault Encryption Passphrase (same on PC)';
-      } else if (desktopHint && cfg.configured && cfg.url) {
-        desktopHint.textContent = `Connected to ${cfg.url} (E2E encrypted via .env)`;
+        const showFields = !cloudSyncIsConfigured || cloudSyncEditing;
+        if (androidFields) androidFields.classList.toggle('hidden', !showFields);
+        if (desktopHint) desktopHint.classList.add('hidden');
+        if (editBtn) {
+          editBtn.classList.toggle('hidden', !cloudSyncIsConfigured);
+          editBtn.textContent = cloudSyncEditing ? 'Hide' : 'Edit';
+        }
+        if (btnText) btnText.textContent = showFields ? 'Save & Sync Cloud Vault' : 'Sync Cloud Vault Now';
+        // Never pre-fill or reveal stored URL/token/passphrase in plaintext
+        if (urlInput) {
+          urlInput.value = '';
+          urlInput.placeholder = cfg.configured ? 'Enter new Sync API URL to change' : 'Sync API URL (https://...)';
+        }
+        if (tokenInput) {
+          tokenInput.value = '';
+          tokenInput.placeholder = cfg.has_token ? 'Sync Token saved (leave blank to keep)' : 'Sync Bearer Token';
+        }
+        if (passInput) {
+          passInput.value = '';
+          passInput.placeholder = cfg.has_passphrase ? 'Vault Passphrase saved (leave blank to keep)' : 'Vault Encryption Passphrase';
+        }
+      } else {
+        if (androidFields) androidFields.classList.add('hidden');
+        if (editBtn) editBtn.classList.add('hidden');
+        // Hide setup hint once Desktop .env is connected (never display URL)
+        if (desktopHint) desktopHint.classList.toggle('hidden', cloudSyncIsConfigured);
+        if (btnText) btnText.textContent = 'Sync Cloud Vault Now';
       }
     } catch (e) {}
+  }
+
+  const cloudSyncEditToggleBtn = document.getElementById('cloudSyncEditToggleBtn');
+  if (cloudSyncEditToggleBtn) {
+    cloudSyncEditToggleBtn.addEventListener('click', () => {
+      cloudSyncEditing = !cloudSyncEditing;
+      refreshCloudSyncUI();
+    });
   }
 
   window.onCloudSyncResult = async function (res) {
@@ -2558,6 +2592,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       }
       return;
     }
+    cloudSyncEditing = false;
     const up = res.snapshots_uploaded || 0;
     const down = res.snapshots_downloaded || 0;
     if (statusMsg) {
@@ -2577,30 +2612,40 @@ document.addEventListener('DOMContentLoaded', async () => {
       cloudSyncNowBtn.disabled = true;
 
       if (isAndroid) {
-        const urlVal = (document.getElementById('cloudSyncUrlInput')?.value || '').trim();
-        const tokenVal = (document.getElementById('cloudSyncTokenInput')?.value || '').trim();
-        const passVal = (document.getElementById('cloudSyncPassInput')?.value || '').trim();
+        const showFields = !cloudSyncIsConfigured || cloudSyncEditing;
+        if (showFields) {
+          const urlVal = (document.getElementById('cloudSyncUrlInput')?.value || '').trim();
+          const tokenVal = (document.getElementById('cloudSyncTokenInput')?.value || '').trim();
+          const passVal = (document.getElementById('cloudSyncPassInput')?.value || '').trim();
+          try {
+            const saveRes = JSON.parse(window.AndroidNative.saveCloudSyncConfig(urlVal, tokenVal, passVal) || '{}');
+            if (!saveRes.success) {
+              cloudSyncNowBtn.disabled = false;
+              if (statusMsg) statusMsg.innerHTML = `<span class="text-[#dc3545] font-semibold">${escapePaycheckHtml(saveRes.error || 'Invalid settings')}</span>`;
+              return;
+            }
+            if (saveRes.cleared) {
+              cloudSyncEditing = false;
+              cloudSyncNowBtn.disabled = false;
+              if (statusMsg) statusMsg.innerHTML = '<span class="text-slate-600">Cloud Vault settings cleared.</span>';
+              refreshCloudSyncUI();
+              return;
+            }
+          } catch (e) {
+            cloudSyncNowBtn.disabled = false;
+            if (statusMsg) statusMsg.innerHTML = '<span class="text-[#dc3545] font-semibold">Failed to save Cloud Vault settings.</span>';
+            return;
+          }
+        }
         try {
-          const saveRes = JSON.parse(window.AndroidNative.saveCloudSyncConfig(urlVal, tokenVal, passVal) || '{}');
-          if (!saveRes.success) {
-            cloudSyncNowBtn.disabled = false;
-            if (statusMsg) statusMsg.innerHTML = `<span class="text-[#dc3545] font-semibold">${escapePaycheckHtml(saveRes.error || 'Invalid settings')}</span>`;
-            return;
-          }
-          if (saveRes.cleared) {
-            cloudSyncNowBtn.disabled = false;
-            if (statusMsg) statusMsg.innerHTML = '<span class="text-slate-600">Cloud Vault settings cleared.</span>';
-            refreshCloudSyncUI();
-            return;
-          }
-          if (statusMsg) statusMsg.innerHTML = '<span class="text-[#0d6efd] font-semibold"><i class="fa-solid fa-circle-notch fa-spin mr-1"></i> Encrypting &amp; syncing with MongoDB Vault...</span>';
+          if (statusMsg) statusMsg.innerHTML = '<span class="text-[#0d6efd] font-semibold"><i class="fa-solid fa-circle-notch fa-spin mr-1"></i> Encrypting &amp; syncing...</span>';
           window.AndroidNative.runCloudVaultSyncNow();
         } catch (e) {
           cloudSyncNowBtn.disabled = false;
           if (statusMsg) statusMsg.innerHTML = '<span class="text-[#dc3545] font-semibold">Failed to trigger Android cloud sync.</span>';
         }
       } else {
-        if (statusMsg) statusMsg.innerHTML = '<span class="text-[#0d6efd] font-semibold"><i class="fa-solid fa-circle-notch fa-spin mr-1"></i> Encrypting &amp; syncing with MongoDB Vault...</span>';
+        if (statusMsg) statusMsg.innerHTML = '<span class="text-[#0d6efd] font-semibold"><i class="fa-solid fa-circle-notch fa-spin mr-1"></i> Encrypting &amp; syncing...</span>';
         try {
           const res = await fetch('/api/cloud-sync/run', { method: 'POST' });
           const data = await res.json();
@@ -2615,6 +2660,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   const versionBadgeEl = document.getElementById('appVersionBadge');
   if (versionBadgeEl) {
     versionBadgeEl.addEventListener('click', () => {
+      cloudSyncEditing = false;
       refreshCloudSyncUI();
     });
   }

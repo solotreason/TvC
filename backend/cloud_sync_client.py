@@ -109,7 +109,7 @@ def get_cloud_sync_config() -> Dict[str, Any]:
     configured = bool(url and token and passphrase and _is_allowed_sync_url(url))
     return {
         "configured": configured,
-        "url": url,
+        "has_url": bool(url),
         "has_token": bool(token),
         "has_passphrase": bool(passphrase),
     }

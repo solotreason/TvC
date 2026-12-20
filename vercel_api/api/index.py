@@ -65,7 +65,7 @@ def _require_bearer_token(authorization: Optional[str] = Header(default=None)):
         raise HTTPException(status_code=403, detail="Invalid Bearer token")
 
 
-app = FastAPI(title="TvC MongoDB Cloud Vault API", version="1.0.0", docs_url=None, redoc_url=None)
+app = FastAPI(title="TvC Cloud Vault API", version="1.0.0", docs_url=None, redoc_url=None, openapi_url=None)
 
 
 class EncryptedBlobPayload(BaseModel):

@@ -123,7 +123,11 @@ class TestDesktopCloudSyncRoute(unittest.TestCase):
         client = TestClient(desktop_app)
         res = client.get("/api/cloud-sync/status")
         self.assertEqual(res.status_code, 200)
-        self.assertIn("configured", res.json())
+        body = res.json()
+        self.assertIn("configured", body)
+        self.assertNotIn("url", body)
+        self.assertNotIn("token", body)
+        self.assertNotIn("passphrase", body)
 
 
 if __name__ == "__main__":

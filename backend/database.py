@@ -971,19 +971,19 @@ def trigger_full_vault_sync(emp_id: Optional[str] = None) -> Dict[str, Any]:
             print(f"[MongoDB] Cloud sync failed: {ex}")
             cloud_result = {"success": False, "error": str(ex)}
 
-    # Synchronize with Private GitHub E2E Encrypted Vault when configured in .env
+    # Also mirror to Zero-Knowledge Vercel+MongoDB Cloud Vault API when configured in .env
     if "test_timecard.db" not in DB_FILE:
         try:
-            from .github_vault_sync import get_github_vault_config, sync_with_github_vault
-            if get_github_vault_config().get("configured"):
-                gh_res = sync_with_github_vault()
-                if gh_res.get("success"):
-                    cloud_result = gh_res
-                    print(f"[GitHub Vault] Synced {gh_res.get('weeks', 0)} weeks, {gh_res.get('paychecks', 0)} paychecks (+{gh_res.get('snapshots_uploaded', 0)}/-{gh_res.get('snapshots_downloaded', 0)} snaps)")
+            from .cloud_sync_client import get_cloud_sync_config, sync_with_cloud_vault
+            if get_cloud_sync_config().get("configured"):
+                c_res = sync_with_cloud_vault()
+                if c_res.get("success"):
+                    cloud_result = c_res
+                    print(f"[Cloud Vault] Synced {c_res.get('weeks', 0)} weeks, {c_res.get('paychecks', 0)} paychecks (+{c_res.get('snapshots_uploaded', 0)}/-{c_res.get('snapshots_downloaded', 0)} snaps)")
                 else:
-                    print(f"[GitHub Vault] Sync notice: {gh_res.get('error')}")
+                    print(f"[Cloud Vault] Sync notice: {c_res.get('error')}")
         except Exception as ex:
-            print(f"[GitHub Vault] Sync failed: {type(ex).__name__}")
+            print(f"[Cloud Vault] Sync failed: {type(ex).__name__}")
 
     return {
         "success": True,

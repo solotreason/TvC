@@ -1,12 +1,12 @@
 {
-  "version": "2.19.0",
-  "build": 2026122009,
+  "version": "2.20.0",
+  "build": 2026122010,
   "min_apk_version": 1,
-  "release_notes": "Add Zero-Knowledge Private GitHub Repo E2E Vault Sync: PBKDF2-HMAC-SHA256 + AES-256-GCM encrypted vault.enc and per-check PDF snapshots synced seamlessly between Android and Desktop with zero servers to deploy.",
+  "release_notes": "Replace GitHub Vault with Encrypted MongoDB Cloud Sync: Fernet-encrypted MONGODB_URI_ENC + MONGODB_KEY in .env (gitignored), per-check PDF snapshots collection in MongoDB Atlas, 1-click Vercel serverless API (vercel_api/), and Desktop/Android E2E sync clients.",
   "github_repo": "solotreason/TvC",
   "ota_bundle_url": "https://github.com/solotreason/TvC/releases/latest/download/ota_bundle.zip",
   "apk_url": "https://github.com/solotreason/TvC/releases/latest/download/Timecard-Tracker.apk",
-  "apk_build": 2026122009,
-  "ota_sha256": "4c6ca22e42eacc1c386028d7d20c3e4f4ade113b5b9f1f7f36f78c7b39171b44",
-  "apk_sha256": "9279cb3f85a6a3c8a942e4ac8800126339e841f5af8ae8aba8c64d14c669bfb4"
+  "apk_build": 2026122010,
+  "ota_sha256": "fe6f00b5821ae98cc5eaff3237dcf1f29abeb7a64ea47f68ca0ad37f8a7dd460",
+  "apk_sha256": "a2792b03e0f2bf0808f7000a58fb60d552c3d1deacf6c13f4fa57fad246c6a15"
 }

@@ -9,8 +9,8 @@ android {
         applicationId "com.timecard.tracker"
         minSdk 26
         targetSdk 34
-        versionCode 2026122009
-        versionName "2.19.0"
+        versionCode 2026122010
+        versionName "2.20.0"
     }
 
     signingConfigs {

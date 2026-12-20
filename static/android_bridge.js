@@ -2013,13 +2013,13 @@
       });
     }
 
-    if (url.endsWith('/api/github-vault/status')) {
+    if (url.endsWith('/api/cloud-sync/status')) {
       try {
-        if (typeof window.AndroidNative !== 'undefined' && typeof window.AndroidNative.getGithubVaultConfigJson === 'function') {
-          return makeJsonResponse(JSON.parse(window.AndroidNative.getGithubVaultConfigJson() || '{}'));
+        if (typeof window.AndroidNative !== 'undefined' && typeof window.AndroidNative.getCloudSyncConfigJson === 'function') {
+          return makeJsonResponse(JSON.parse(window.AndroidNative.getCloudSyncConfigJson() || '{}'));
         }
       } catch (e) {}
-      return makeJsonResponse({ configured: false, repo: '', has_token: false, has_passphrase: false });
+      return makeJsonResponse({ configured: false, url: '', has_token: false, has_passphrase: false });
     }
 
     if (url.endsWith('/api/status')) {

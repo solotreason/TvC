@@ -712,16 +712,16 @@ def check_ota_updates():
     }
 
 
-@app.get("/api/github-vault/status")
-def get_github_vault_status():
-    from .github_vault_sync import get_github_vault_config
-    return get_github_vault_config()
+@app.get("/api/cloud-sync/status")
+def get_cloud_sync_status():
+    from .cloud_sync_client import get_cloud_sync_config
+    return get_cloud_sync_config()
 
 
-@app.post("/api/github-vault/sync")
-def run_github_vault_sync():
-    from .github_vault_sync import sync_with_github_vault
-    return sync_with_github_vault()
+@app.post("/api/cloud-sync/run")
+def run_cloud_sync():
+    from .cloud_sync_client import sync_with_cloud_vault
+    return sync_with_cloud_vault()
 
 
 @app.get("/sw.js")

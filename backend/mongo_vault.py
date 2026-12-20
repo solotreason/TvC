@@ -36,9 +36,49 @@ def _load_env_file():
 
 _load_env_file()
 
-DEFAULT_MONGO_URI = os.environ.get("MONGODB_URI", "")
 DB_NAME = os.environ.get("MONGODB_DB_NAME", "timecard_tracker")
 COLLECTION_NAME = "archive_vault"
+SNAPSHOTS_COLLECTION = "paycheck_snapshots"
+
+
+def generate_mongo_key() -> str:
+    """Generates a new URL-safe base64 Fernet encryption key for MONGODB_URI_ENC."""
+    from cryptography.fernet import Fernet
+    return Fernet.generate_key().decode("ascii")
+
+
+def encrypt_mongo_uri(uri: str, key: str) -> str:
+    """Encrypts a MongoDB connection URI using Fernet (AES-128-CBC + HMAC-SHA256)."""
+    if not uri or not key:
+        raise ValueError("Both URI and key are required")
+    from cryptography.fernet import Fernet
+    return Fernet(key.encode("ascii")).encrypt(uri.encode("utf-8")).decode("ascii")
+
+
+def decrypt_mongo_uri(enc_uri: str, key: str) -> str:
+    """Decrypts MONGODB_URI_ENC using MONGODB_KEY."""
+    if not enc_uri or not key:
+        raise ValueError("Both encrypted URI and key are required")
+    from cryptography.fernet import Fernet
+    return Fernet(key.encode("ascii")).decrypt(enc_uri.encode("ascii")).decode("utf-8")
+
+
+def resolve_mongo_uri() -> str:
+    """
+    Resolves the MongoDB URI in memory.
+    Prefers Fernet-encrypted MONGODB_URI_ENC + MONGODB_KEY from .env / OS environment;
+    falls back to plaintext MONGODB_URI only if MONGODB_URI_ENC is not configured.
+    """
+    _load_env_file()
+    enc_uri = (os.environ.get("MONGODB_URI_ENC") or "").strip()
+    key = (os.environ.get("MONGODB_KEY") or "").strip()
+    if enc_uri and key:
+        try:
+            return decrypt_mongo_uri(enc_uri, key).strip()
+        except Exception as e:
+            print(f"[MongoDB] Could not decrypt MONGODB_URI_ENC: {type(e).__name__}")
+            return ""
+    return (os.environ.get("MONGODB_URI") or "").strip()
 
 
 def get_mongo_client():
@@ -49,7 +89,7 @@ def get_mongo_client():
         if _client is not None:
             return _client
         try:
-            uri = os.environ.get("MONGODB_URI", DEFAULT_MONGO_URI)
+            uri = resolve_mongo_uri()
             if not uri:
                 return None
             from pymongo import MongoClient
@@ -60,10 +100,13 @@ def get_mongo_client():
                 minPoolSize=1,
                 maxIdleTimeMS=30000
             )
-            # Ensure O(1) unique index on emp_id
+            # Ensure O(1) unique indexes
             try:
                 db_name = os.environ.get("MONGODB_DB_NAME", DB_NAME)
                 _client[db_name][COLLECTION_NAME].create_index("emp_id", unique=True)
+                _client[db_name][SNAPSHOTS_COLLECTION].create_index(
+                    [("emp_id", 1), ("statement_id", 1)], unique=True
+                )
             except Exception:
                 pass
             return _client
@@ -188,7 +231,36 @@ def sync_cloud_archive(
             reverse=True,
         )
 
-        # 5. Upsert back to MongoDB
+        # 4c. Store heavy per-check PDF snapshots in dedicated paycheck_snapshots collection
+        snaps_coll = db[SNAPSHOTS_COLLECTION]
+        compact_paychecks: List[Dict[str, Any]] = []
+        for p in merged_paychecks:
+            pc = dict(p)
+            sid = str(pc.get("statement_id") or "").strip()
+            det = dict(pc.get("details") or {}) if isinstance(pc.get("details"), dict) else {}
+            img = det.get("statement_image") if isinstance(det.get("statement_image"), str) else ""
+            if sid and img.startswith("data:image/"):
+                try:
+                    snaps_coll.update_one(
+                        {"emp_id": emp_id, "statement_id": sid},
+                        {
+                            "$set": {
+                                "emp_id": emp_id,
+                                "statement_id": sid,
+                                "statement_image": img,
+                                "updated_at": datetime.now(timezone.utc).isoformat(),
+                            }
+                        },
+                        upsert=True,
+                    )
+                except Exception:
+                    pass
+                det["has_snapshot"] = True
+                det.pop("statement_image", None)
+            pc["details"] = det
+            compact_paychecks.append(pc)
+
+        # 5. Upsert compact archive back to MongoDB (never exceeds 16 MB doc limit)
         coll.update_one(
             {"emp_id": emp_id},
             {
@@ -198,7 +270,7 @@ def sync_cloud_archive(
                     "week_details": merged_details,
                     "audit_logs": merged_audits,
                     "corrections": merged_corrs,
-                    "paychecks": merged_paychecks,
+                    "paychecks": compact_paychecks,
                     "last_synced_at": datetime.now(timezone.utc).isoformat()
                 }
             },

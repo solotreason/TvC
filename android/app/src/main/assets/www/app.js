@@ -2507,28 +2507,28 @@ document.addEventListener('DOMContentLoaded', async () => {
     });
   }
 
-  // Private GitHub Repo E2E Vault Sync UI
-  async function refreshGithubVaultUI() {
-    const badge = document.getElementById('ghVaultBadge');
-    const androidFields = document.getElementById('ghVaultAndroidFields');
-    const desktopHint = document.getElementById('ghVaultDesktopHint');
-    const repoInput = document.getElementById('ghVaultRepoInput');
-    const tokenInput = document.getElementById('ghVaultTokenInput');
-    const passInput = document.getElementById('ghVaultPassInput');
-    const btnText = document.getElementById('ghVaultSyncBtnText');
+  // MongoDB Cloud Vault Sync (Vercel E2E) UI
+  async function refreshCloudSyncUI() {
+    const badge = document.getElementById('cloudSyncBadge');
+    const androidFields = document.getElementById('cloudSyncAndroidFields');
+    const desktopHint = document.getElementById('cloudSyncDesktopHint');
+    const urlInput = document.getElementById('cloudSyncUrlInput');
+    const tokenInput = document.getElementById('cloudSyncTokenInput');
+    const passInput = document.getElementById('cloudSyncPassInput');
+    const btnText = document.getElementById('cloudSyncNowBtnText');
     if (!badge) return;
 
-    const isAndroid = typeof window.AndroidNative !== 'undefined' && typeof window.AndroidNative.getGithubVaultConfigJson === 'function';
+    const isAndroid = typeof window.AndroidNative !== 'undefined' && typeof window.AndroidNative.getCloudSyncConfigJson === 'function';
     if (androidFields) androidFields.classList.toggle('hidden', !isAndroid);
     if (desktopHint) desktopHint.classList.toggle('hidden', isAndroid);
-    if (btnText) btnText.textContent = isAndroid ? 'Save & Sync Private Vault' : 'Sync Private GitHub Vault Now';
+    if (btnText) btnText.textContent = isAndroid ? 'Save & Sync Cloud Vault' : 'Sync Cloud Vault Now';
 
     try {
-      let cfg = { configured: false, repo: '', has_token: false, has_passphrase: false };
+      let cfg = { configured: false, url: '', has_token: false, has_passphrase: false };
       if (isAndroid) {
-        cfg = JSON.parse(window.AndroidNative.getGithubVaultConfigJson() || '{}');
+        cfg = JSON.parse(window.AndroidNative.getCloudSyncConfigJson() || '{}');
       } else {
-        const res = await fetch('/api/github-vault/status');
+        const res = await fetch('/api/cloud-sync/status');
         if (res.ok) cfg = await res.json();
       }
       if (cfg.configured) {
@@ -2539,22 +2539,22 @@ document.addEventListener('DOMContentLoaded', async () => {
         badge.className = 'text-[10px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600';
       }
       if (isAndroid) {
-        if (repoInput && cfg.repo && !repoInput.value) repoInput.value = cfg.repo;
-        if (tokenInput) tokenInput.placeholder = cfg.has_token ? 'GitHub Token saved (leave blank to keep)' : 'Fine-Grained GitHub Token (Contents R/W)';
+        if (urlInput && cfg.url && !urlInput.value) urlInput.value = cfg.url;
+        if (tokenInput) tokenInput.placeholder = cfg.has_token ? 'Sync Token saved (leave blank to keep)' : 'Sync Bearer Token (VAULT_SYNC_TOKEN)';
         if (passInput) passInput.placeholder = cfg.has_passphrase ? 'Vault Passphrase saved (leave blank to keep)' : 'Vault Encryption Passphrase (same on PC)';
-      } else if (desktopHint && cfg.configured && cfg.repo) {
-        desktopHint.textContent = `Connected to ${cfg.repo} (E2E encrypted via .env)`;
+      } else if (desktopHint && cfg.configured && cfg.url) {
+        desktopHint.textContent = `Connected to ${cfg.url} (E2E encrypted via .env)`;
       }
     } catch (e) {}
   }
 
-  window.onGithubVaultSyncResult = async function (res) {
-    const statusMsg = document.getElementById('ghVaultStatusMsg');
-    const btn = document.getElementById('ghVaultSyncBtn');
+  window.onCloudSyncResult = async function (res) {
+    const statusMsg = document.getElementById('cloudSyncStatusMsg');
+    const btn = document.getElementById('cloudSyncNowBtn');
     if (btn) btn.disabled = false;
     if (!res || !res.success) {
       if (statusMsg) {
-        statusMsg.innerHTML = `<span class="text-[#dc3545] font-semibold">${escapePaycheckHtml((res && res.error) || 'Private Vault sync failed')}</span>`;
+        statusMsg.innerHTML = `<span class="text-[#dc3545] font-semibold">${escapePaycheckHtml((res && res.error) || 'Cloud Vault sync failed')}</span>`;
       }
       return;
     }
@@ -2563,50 +2563,50 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (statusMsg) {
       statusMsg.innerHTML = `<span class="text-[#198754] font-semibold"><i class="fa-solid fa-circle-check mr-1"></i> Synced ${res.weeks || 0} wks, ${res.paychecks || 0} paychecks (+${up}/-${down} PDFs)</span>`;
     }
-    refreshGithubVaultUI();
+    refreshCloudSyncUI();
     try {
       await Promise.all([loadWeeks(), loadAuditHistory(), loadPaychecks()]);
     } catch (e) {}
   };
 
-  const ghVaultSyncBtn = document.getElementById('ghVaultSyncBtn');
-  if (ghVaultSyncBtn) {
-    ghVaultSyncBtn.addEventListener('click', async () => {
-      const statusMsg = document.getElementById('ghVaultStatusMsg');
-      const isAndroid = typeof window.AndroidNative !== 'undefined' && typeof window.AndroidNative.runGithubVaultSyncNow === 'function';
-      ghVaultSyncBtn.disabled = true;
+  const cloudSyncNowBtn = document.getElementById('cloudSyncNowBtn');
+  if (cloudSyncNowBtn) {
+    cloudSyncNowBtn.addEventListener('click', async () => {
+      const statusMsg = document.getElementById('cloudSyncStatusMsg');
+      const isAndroid = typeof window.AndroidNative !== 'undefined' && typeof window.AndroidNative.runCloudVaultSyncNow === 'function';
+      cloudSyncNowBtn.disabled = true;
 
       if (isAndroid) {
-        const repoVal = (document.getElementById('ghVaultRepoInput')?.value || '').trim();
-        const tokenVal = (document.getElementById('ghVaultTokenInput')?.value || '').trim();
-        const passVal = (document.getElementById('ghVaultPassInput')?.value || '').trim();
+        const urlVal = (document.getElementById('cloudSyncUrlInput')?.value || '').trim();
+        const tokenVal = (document.getElementById('cloudSyncTokenInput')?.value || '').trim();
+        const passVal = (document.getElementById('cloudSyncPassInput')?.value || '').trim();
         try {
-          const saveRes = JSON.parse(window.AndroidNative.saveGithubVaultConfig(repoVal, tokenVal, passVal) || '{}');
+          const saveRes = JSON.parse(window.AndroidNative.saveCloudSyncConfig(urlVal, tokenVal, passVal) || '{}');
           if (!saveRes.success) {
-            ghVaultSyncBtn.disabled = false;
+            cloudSyncNowBtn.disabled = false;
             if (statusMsg) statusMsg.innerHTML = `<span class="text-[#dc3545] font-semibold">${escapePaycheckHtml(saveRes.error || 'Invalid settings')}</span>`;
             return;
           }
           if (saveRes.cleared) {
-            ghVaultSyncBtn.disabled = false;
-            if (statusMsg) statusMsg.innerHTML = '<span class="text-slate-600">Private GitHub Vault settings cleared.</span>';
-            refreshGithubVaultUI();
+            cloudSyncNowBtn.disabled = false;
+            if (statusMsg) statusMsg.innerHTML = '<span class="text-slate-600">Cloud Vault settings cleared.</span>';
+            refreshCloudSyncUI();
             return;
           }
-          if (statusMsg) statusMsg.innerHTML = '<span class="text-[#0d6efd] font-semibold"><i class="fa-solid fa-circle-notch fa-spin mr-1"></i> Encrypting &amp; syncing with GitHub...</span>';
-          window.AndroidNative.runGithubVaultSyncNow();
+          if (statusMsg) statusMsg.innerHTML = '<span class="text-[#0d6efd] font-semibold"><i class="fa-solid fa-circle-notch fa-spin mr-1"></i> Encrypting &amp; syncing with MongoDB Vault...</span>';
+          window.AndroidNative.runCloudVaultSyncNow();
         } catch (e) {
-          ghVaultSyncBtn.disabled = false;
-          if (statusMsg) statusMsg.innerHTML = '<span class="text-[#dc3545] font-semibold">Failed to trigger Android vault sync.</span>';
+          cloudSyncNowBtn.disabled = false;
+          if (statusMsg) statusMsg.innerHTML = '<span class="text-[#dc3545] font-semibold">Failed to trigger Android cloud sync.</span>';
         }
       } else {
-        if (statusMsg) statusMsg.innerHTML = '<span class="text-[#0d6efd] font-semibold"><i class="fa-solid fa-circle-notch fa-spin mr-1"></i> Encrypting &amp; syncing with GitHub...</span>';
+        if (statusMsg) statusMsg.innerHTML = '<span class="text-[#0d6efd] font-semibold"><i class="fa-solid fa-circle-notch fa-spin mr-1"></i> Encrypting &amp; syncing with MongoDB Vault...</span>';
         try {
-          const res = await fetch('/api/github-vault/sync', { method: 'POST' });
+          const res = await fetch('/api/cloud-sync/run', { method: 'POST' });
           const data = await res.json();
-          await window.onGithubVaultSyncResult(data);
+          await window.onCloudSyncResult(data);
         } catch (e) {
-          await window.onGithubVaultSyncResult({ success: false, error: 'Could not reach local server.' });
+          await window.onCloudSyncResult({ success: false, error: 'Could not reach local server.' });
         }
       }
     });
@@ -2615,11 +2615,11 @@ document.addEventListener('DOMContentLoaded', async () => {
   const versionBadgeEl = document.getElementById('appVersionBadge');
   if (versionBadgeEl) {
     versionBadgeEl.addEventListener('click', () => {
-      refreshGithubVaultUI();
+      refreshCloudSyncUI();
     });
   }
 
-  // Refresh version & vault status on initial load
+  // Refresh version & cloud vault status on initial load
   refreshOtaModalInfo();
-  refreshGithubVaultUI();
+  refreshCloudSyncUI();
 });

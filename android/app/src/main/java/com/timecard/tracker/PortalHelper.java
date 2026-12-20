@@ -65,6 +65,8 @@ final class PortalHelper {
     static final String PREF_LAST_TIMEOFF_SYNC_MS = "last_timeoff_bg_sync_ms";
     static final String PREF_LAST_TIMEOFF_FINGERPRINT = "last_timeoff_fingerprint_v1";
     static final String PREF_LAST_ROLLOVER_SYNC_MS = "last_rollover_bg_sync_ms";
+    static final String PREF_BG_CONSECUTIVE_FAILURES = "bg_consecutive_failures_v1";
+    static final String PREF_BG_COOLDOWN_UNTIL_MS = "bg_cooldown_until_ms_v1";
     static final String PREF_AUTH_SESSION_EXPIRED = "auth_session_expired_v1";
     static final String PREF_NOTIFIED_SIGNATURES = "notified_shift_signatures_v2";
     static final String PREF_LAST_NOTIF_KEY = "last_notif_dedup_key_v1";
@@ -1030,6 +1032,8 @@ final class PortalHelper {
                         .remove(PREF_LAST_TIMEOFF_SYNC_MS)
                         .remove(PREF_LAST_TIMEOFF_FINGERPRINT)
                         .remove(PREF_LAST_ROLLOVER_SYNC_MS)
+                        .remove(PREF_BG_CONSECUTIVE_FAILURES)
+                        .remove(PREF_BG_COOLDOWN_UNTIL_MS)
                         .remove(PREF_NOTIFIED_SIGNATURES)
                         .remove(PREF_LAST_NOTIF_KEY)
                         .remove(PREF_LAST_NOTIF_BODY_HASH)

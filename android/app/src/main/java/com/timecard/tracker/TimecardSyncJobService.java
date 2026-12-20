@@ -70,6 +70,8 @@ public class TimecardSyncJobService extends JobService {
     private static final long TIMEOFF_CHECK_INTERVAL_MS = 30 * 60 * 1000L;
     private static final int LOW_BATTERY_SKIP_PCT = 15;
     private static final long WATCHDOG_TIMEOUT_MS = 55_000L;
+    private static final int FAILURE_COOLDOWN_THRESHOLD = 3;
+    private static final long FAILURE_COOLDOWN_MS = 60L * 60L * 1000L;
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private WebView headlessWebView;
@@ -199,7 +201,10 @@ public class TimecardSyncJobService extends JobService {
         capturedTimeoffHtml = "";
         preStoreJson = storeSnapshot;
 
-        watchdogRunnable = () -> finishJobCleanly(params, false);
+        watchdogRunnable = () -> {
+            recordJobOutcome(false);
+            finishJobCleanly(params, false);
+        };
         mainHandler.postDelayed(watchdogRunnable, WATCHDOG_TIMEOUT_MS);
 
         mainHandler.post(() -> runHeadlessCheck(params));
@@ -228,6 +233,10 @@ public class TimecardSyncJobService extends JobService {
             }
 
             SharedPreferences prefs = getSharedPreferences(PortalHelper.PREFS_NAME, MODE_PRIVATE);
+            long cooldownUntil = prefs.getLong(PortalHelper.PREF_BG_COOLDOWN_UNTIL_MS, 0L);
+            if (cooldownUntil > System.currentTimeMillis()) {
+                return true;
+            }
             long lastSyncMs = Math.max(
                     prefs.getLong(PortalHelper.PREF_LAST_BG_SYNC_MS, 0L),
                     PortalHelper.getStoreLastModified(this)
@@ -592,7 +601,27 @@ public class TimecardSyncJobService extends JobService {
         });
     }
 
+    private void recordJobOutcome(boolean succeeded) {
+        try {
+            SharedPreferences prefs = getSharedPreferences(PortalHelper.PREFS_NAME, MODE_PRIVATE);
+            if (succeeded) {
+                prefs.edit()
+                        .putInt(PortalHelper.PREF_BG_CONSECUTIVE_FAILURES, 0)
+                        .remove(PortalHelper.PREF_BG_COOLDOWN_UNTIL_MS)
+                        .apply();
+            } else {
+                int fails = prefs.getInt(PortalHelper.PREF_BG_CONSECUTIVE_FAILURES, 0) + 1;
+                SharedPreferences.Editor ed = prefs.edit().putInt(PortalHelper.PREF_BG_CONSECUTIVE_FAILURES, fails);
+                if (fails >= FAILURE_COOLDOWN_THRESHOLD) {
+                    ed.putLong(PortalHelper.PREF_BG_COOLDOWN_UNTIL_MS, System.currentTimeMillis() + FAILURE_COOLDOWN_MS);
+                }
+                ed.apply();
+            }
+        } catch (Exception ignored) {}
+    }
+
     private void proceedAfterTimeOffCheck(final JobParameters params) {
+        recordJobOutcome(true);
         if (capturedWeeks.isEmpty() && (capturedTimeoffHtml == null || capturedTimeoffHtml.isEmpty())) {
             CookieManager.getInstance().flush();
             finishJobCleanly(params, false);

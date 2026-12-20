@@ -57,6 +57,32 @@ LEGACY_SYNCED_MARKER_FILE = os.path.join(SESSION_DIR, ".legacy_paychecks_synced"
 DAYFORCE_HISTORY_MARKER_FILE = os.path.join(SESSION_DIR, ".dayforce_history_synced")
 
 
+def _goto_with_retry(
+    page: Page,
+    url: str,
+    timeout: int = 60000,
+    retries: int = 2,
+    notify_fn: Optional[Callable[[int, str, str, bool], None]] = None,
+    percent: int = 15,
+    stage: str = "Connecting",
+):
+    """Navigates to url with exponential backoff on transient network/timeout hiccups."""
+    last_err: Optional[Exception] = None
+    for attempt in range(retries + 1):
+        try:
+            page.goto(url, wait_until="domcontentloaded", timeout=timeout)
+            return
+        except Exception as ex:
+            last_err = ex
+            if attempt >= retries:
+                raise
+            if notify_fn:
+                notify_fn(percent, stage, f"Retrying connection ({attempt + 1}/{retries})...", False)
+            time.sleep(1.5 * (2 ** attempt))
+    if last_err:
+        raise last_err
+
+
 def _is_within_dayforce_cooldown() -> bool:
     try:
         if not os.path.isfile(DAYFORCE_HISTORY_MARKER_FILE):
@@ -414,7 +440,7 @@ def run_timecard_sync(
 
         try:
             notify(15, "Connecting", "Navigating to Time Card Viewer...")
-            page.goto(TIMECARD_PORTAL_URL, wait_until="domcontentloaded", timeout=60000)
+            _goto_with_retry(page, TIMECARD_PORTAL_URL, timeout=60000, retries=2, notify_fn=notify, percent=15, stage="Connecting")
 
             # Check if login is required
             notify(20, "Authenticating", "Checking active login session...")
@@ -559,34 +585,42 @@ def run_timecard_sync(
                     continue
 
                 notify(current_percent, f"Syncing Week {idx + 1} of {len(weeks_to_process)}", f"Loading punches for week ending {week_date}...")
-                try:
-                    page.select_option(".timecard-date-dropdown select", value=week_date)
-                    # State-driven synchronization: wait for AJAX loader to clear & cards to populate
+                week_ok = False
+                for wk_attempt in range(2):
                     try:
-                        page.wait_for_selector("#tcvLoader", state="hidden", timeout=4000)
-                    except Exception:
-                        pass
-                    try:
-                        page.wait_for_selector("tr.timecard-card", timeout=3000)
-                    except Exception:
-                        pass
+                        if wk_attempt > 0:
+                            notify(current_percent, f"Retrying Week {idx + 1} of {len(weeks_to_process)}", f"Retrying week ending {week_date}...")
+                            time.sleep(1.2)
+                        page.select_option(".timecard-date-dropdown select", value=week_date)
+                        # State-driven synchronization: wait for AJAX loader to clear & cards to populate
+                        try:
+                            page.wait_for_selector("#tcvLoader", state="hidden", timeout=4000)
+                        except Exception:
+                            pass
+                        try:
+                            page.wait_for_selector("tr.timecard-card", timeout=3000)
+                        except Exception:
+                            pass
 
-                    expand_all_accordions_fast()
+                        expand_all_accordions_fast()
 
-                    week_html = page.content()
-                    parsed = parse_timecard_html(week_html, selected_week_end=week_date)
-                    new_timecards.extend(save_parsed_week(parsed, new_audits_out=new_audits))
+                        week_html = page.content()
+                        parsed = parse_timecard_html(week_html, selected_week_end=week_date)
+                        new_timecards.extend(save_parsed_week(parsed, new_audits_out=new_audits))
 
-                    weeks_synced += 1
-                    synced_summaries.append(parsed["week_summary"])
-                except Exception as ex:
-                    print(f"Warning: Failed to process week {week_date}: {_scrub_portal_url(ex)}")
+                        weeks_synced += 1
+                        synced_summaries.append(parsed["week_summary"])
+                        week_ok = True
+                        break
+                    except Exception as ex:
+                        if wk_attempt == 1:
+                            print(f"Warning: Failed to process week {week_date}: {_scrub_portal_url(ex)}")
 
             # Also sync Time Off Viewer if requested
             if sync_timeoff:
                 notify(90, "Time Off Viewer", "Fetching leave balances & Entitlement Bank...")
                 try:
-                    page.goto(TIMEOFF_PORTAL_URL, wait_until="domcontentloaded", timeout=30000)
+                    _goto_with_retry(page, TIMEOFF_PORTAL_URL, timeout=30000, retries=1, notify_fn=notify, percent=90, stage="Time Off Viewer")
                     page.wait_for_selector(".timeoff-wrapper", timeout=15000)
                     try:
                         page.wait_for_selector("#toLoader, .loading-spinner", state="hidden", timeout=3000)
@@ -720,7 +754,7 @@ def run_paycheck_sync(
 
         try:
             notify(15, "Connecting", "Opening Dayforce SSO portal...")
-            page.goto(PAYCHECK_PORTAL_URL, wait_until="domcontentloaded", timeout=60000)
+            _goto_with_retry(page, PAYCHECK_PORTAL_URL, timeout=60000, retries=2, notify_fn=notify, percent=15, stage="Connecting")
 
             # Wait for SSO redirect to Dayforce MyDayforce session URL
             deadline = time.time() + 45.0
@@ -1045,7 +1079,7 @@ def run_legacy_paycheck_sync(
 
         try:
             notify(12, "Connecting", "Opening Legacy Paycheck Archive...")
-            page.goto(LEGACY_PAYCHECK_PORTAL_URL, wait_until="domcontentloaded", timeout=60000)
+            _goto_with_retry(page, LEGACY_PAYCHECK_PORTAL_URL, timeout=60000, retries=2, notify_fn=notify, percent=12, stage="Connecting")
 
             deadline = time.time() + 45.0
             list_ready = False

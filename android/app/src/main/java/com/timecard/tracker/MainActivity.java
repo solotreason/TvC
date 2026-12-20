@@ -74,8 +74,8 @@ public class MainActivity extends Activity {
     private static final String PREF_DAYFORCE_HISTORY_SYNCED = "dayforce_history_synced_v4";
     private static final String PREF_LAST_DAYFORCE_CHECK_MS = "last_dayforce_check_ms_v4";
     private static final long DAYFORCE_RECHECK_COOLDOWN_MS = 12L * 60L * 60L * 1000L;
-    private static final long APP_BASE_BUILD = 2026122001L;
-    private static final String APP_BASE_VERSION = "2.17.0";
+    private static final long APP_BASE_BUILD = 2026122002L;
+    private static final String APP_BASE_VERSION = "2.17.1";
 
     private static final int MAX_ZIP_ENTRIES = 256;
     private static final long MAX_ZIP_TOTAL_BYTES = 50L * 1024L * 1024L;
@@ -225,10 +225,26 @@ public class MainActivity extends Activity {
         return PortalHelper.isPortalDestinationUrl(this, url);
     }
 
+    private void setScraperOverlayInteractive(boolean interactive) {
+        if (loginOverlayContainer != null) {
+            loginOverlayContainer.setClickable(interactive);
+            loginOverlayContainer.setFocusable(interactive);
+            loginOverlayContainer.setImportantForAccessibility(
+                    interactive ? View.IMPORTANT_FOR_ACCESSIBILITY_YES : View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+            );
+        }
+        if (scraperWebView != null) {
+            scraperWebView.setFocusable(interactive);
+            scraperWebView.setFocusableInTouchMode(interactive);
+            scraperWebView.setClickable(interactive);
+        }
+    }
+
     private void hidePortalOverlayImmediately(WebView view) {
         if (view != null) {
             view.setAlpha(1f);
         }
+        setScraperOverlayInteractive(false);
         if (loginOverlayContainer != null) {
             loginOverlayContainer.setVisibility(View.GONE);
         }
@@ -243,6 +259,7 @@ public class MainActivity extends Activity {
      * View.VISIBLE so Chromium WebView runs requestAnimationFrame and PDF.js renders canvases.
      */
     private void hideOverlayKeepLayoutBehindDashboard() {
+        setScraperOverlayInteractive(false);
         if (loginOverlayContainer != null) {
             loginOverlayContainer.setVisibility(View.VISIBLE);
         }
@@ -268,11 +285,14 @@ public class MainActivity extends Activity {
             return;
         }
         if (isTimecardOrTimeoffViewerUrl(lower) || lower.contains("mysignins.microsoft.com")) {
+            setScraperOverlayInteractive(false);
             loginOverlayContainer.setVisibility(View.GONE);
         } else if (isInteractiveLoginMode && (lower.startsWith("http://") || lower.startsWith("https://"))) {
+            setScraperOverlayInteractive(true);
             loginOverlayContainer.setVisibility(View.VISIBLE);
             loginOverlayContainer.bringToFront();
         } else if (!isInteractiveLoginMode) {
+            setScraperOverlayInteractive(false);
             loginOverlayContainer.setVisibility(View.GONE);
         }
     }
@@ -1356,7 +1376,9 @@ public class MainActivity extends Activity {
                 wrapperLoadedPolls = 0;
                 if (isInteractiveLoginMode) {
                     if (scraperWebView != null) scraperWebView.setAlpha(1f);
+                    setScraperOverlayInteractive(true);
                     loginOverlayContainer.setVisibility(View.VISIBLE);
+                    loginOverlayContainer.bringToFront();
                     sendProgressToDashboard(15, "Login Required", "Please sign in and complete 2FA in the window...", false);
                     mainHandler.postDelayed(() -> pollForTimecardWrapper(attempt + 1, generation), 800);
                 } else {

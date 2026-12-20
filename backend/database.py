@@ -35,6 +35,19 @@ def get_connection() -> sqlite3.Connection:
         raise
 
 
+def optimize_db():
+    """Runs SQLite query-planner optimization after sync writes."""
+    conn = None
+    try:
+        conn = get_connection()
+        conn.execute("PRAGMA optimize;")
+    except Exception:
+        pass
+    finally:
+        if conn is not None:
+            conn.close()
+
+
 def init_db():
     conn = get_connection()
     try:
@@ -171,23 +184,27 @@ def init_db():
         conn.close()
 
 
-def upsert_week(week_data: Dict[str, Any]):
-    """Insert or update week record."""
-    conn = get_connection()
+def upsert_week(week_data: Dict[str, Any], conn: Optional[sqlite3.Connection] = None):
+    """Insert or update week record (reuses caller's transaction connection when provided)."""
+    sql = """
+        INSERT INTO weeks (week_end_date, status, gross_pay, total_hours, last_updated_source, synced_at)
+        VALUES (:week_end_date, :status, :gross_pay, :total_hours, :last_updated_source, CURRENT_TIMESTAMP)
+        ON CONFLICT(week_end_date) DO UPDATE SET
+            status = excluded.status,
+            gross_pay = excluded.gross_pay,
+            total_hours = excluded.total_hours,
+            last_updated_source = excluded.last_updated_source,
+            synced_at = CURRENT_TIMESTAMP
+    """
+    if conn is not None:
+        conn.execute(sql, week_data)
+        return
+    local_conn = get_connection()
     try:
-        with conn:
-            conn.execute("""
-                INSERT INTO weeks (week_end_date, status, gross_pay, total_hours, last_updated_source, synced_at)
-                VALUES (:week_end_date, :status, :gross_pay, :total_hours, :last_updated_source, CURRENT_TIMESTAMP)
-                ON CONFLICT(week_end_date) DO UPDATE SET
-                    status = excluded.status,
-                    gross_pay = excluded.gross_pay,
-                    total_hours = excluded.total_hours,
-                    last_updated_source = excluded.last_updated_source,
-                    synced_at = CURRENT_TIMESTAMP
-            """, week_data)
+        with local_conn:
+            local_conn.execute(sql, week_data)
     finally:
-        conn.close()
+        local_conn.close()
 
 
 def is_excluded_alert_pay_code(pay_code: Optional[str], details: Optional[List[Dict[str, Any]]] = None) -> bool:
@@ -247,134 +264,78 @@ def is_shift_completed(shift_row: Optional[Dict[str, Any]]) -> bool:
     )
 
 
-def upsert_shift(shift_data: Dict[str, Any], new_audits_out: Optional[List[Dict[str, Any]]] = None) -> bool:
+def upsert_shift(
+    shift_data: Dict[str, Any],
+    new_audits_out: Optional[List[Dict[str, Any]]] = None,
+    conn: Optional[sqlite3.Connection] = None,
+) -> bool:
     """
-    Insert or update daily shift record.
-    Audits ONLY punch changes: Start Time, End Time, and Meal/Unpaid.
+    Insert or update daily shift record (reuses caller's transaction connection when provided).
+    Audits punch & pay-code changes: Start Time, End Time, Meal/Unpaid, and Pay Code.
     Returns True if this shift represents a newly completed daily timecard
     or a newly posted Option Day for a week that already had shift records.
     """
-    conn = get_connection()
+    owns_conn = conn is None
+    if owns_conn:
+        conn = get_connection()
     is_newly_added_timecard = False
     is_excluded = is_excluded_alert_pay_code(shift_data.get("pay_code"), shift_data.get("details"))
-    try:
-        with conn:
-            week_shift_count = conn.execute(
-                "SELECT COUNT(*) FROM shifts WHERE week_end_date = ?",
-                (shift_data["week_end_date"],)
-            ).fetchone()[0]
 
-            existing = conn.execute(
-                "SELECT * FROM shifts WHERE week_end_date = ? AND date = ?",
-                (shift_data["week_end_date"], shift_data["date"])
-            ).fetchone()
+    def _run(c: sqlite3.Connection) -> bool:
+        newly_added = False
+        week_shift_count = c.execute(
+            "SELECT COUNT(*) FROM shifts WHERE week_end_date = ?",
+            (shift_data["week_end_date"],)
+        ).fetchone()[0]
 
-            existing_dict = dict(existing) if existing else None
-            existing_details: List[Dict[str, Any]] = []
-            if existing_dict is not None:
-                existing_details = [
-                    dict(r) for r in conn.execute(
-                        "SELECT trans_type, activity FROM shift_details WHERE shift_date = ?",
-                        (shift_data["date"],)
-                    ).fetchall()
-                ]
-                existing_dict["details"] = existing_details
+        existing = c.execute(
+            "SELECT * FROM shifts WHERE week_end_date = ? AND date = ?",
+            (shift_data["week_end_date"], shift_data["date"])
+        ).fetchone()
 
-            was_excluded = (
+        existing_dict = dict(existing) if existing else None
+        existing_details: List[Dict[str, Any]] = []
+        if existing_dict is not None:
+            existing_details = [
+                dict(r) for r in c.execute(
+                    "SELECT trans_type, activity FROM shift_details WHERE shift_date = ?",
+                    (shift_data["date"],)
+                ).fetchall()
+            ]
+            existing_dict["details"] = existing_details
+
+        was_excluded = (
+            existing_dict is not None
+            and is_excluded_alert_pay_code(existing_dict.get("pay_code"), existing_details)
+        )
+        was_complete_or_opt = (not was_excluded) and (
+            is_shift_completed(existing_dict) or (
                 existing_dict is not None
-                and is_excluded_alert_pay_code(existing_dict.get("pay_code"), existing_details)
+                and is_option_day_pay_code(existing_dict.get("pay_code"), existing_details)
             )
-            was_complete_or_opt = (not was_excluded) and (
-                is_shift_completed(existing_dict) or (
-                    existing_dict is not None
-                    and is_option_day_pay_code(existing_dict.get("pay_code"), existing_details)
-                )
+        )
+        is_complete_or_opt_now = (not is_excluded) and (
+            is_shift_completed(shift_data) or is_option_day_pay_code(
+                shift_data.get("pay_code"), shift_data.get("details")
             )
-            is_complete_or_opt_now = (not is_excluded) and (
-                is_shift_completed(shift_data) or is_option_day_pay_code(
-                    shift_data.get("pay_code"), shift_data.get("details")
-                )
-            )
-            if week_shift_count > 0 and (not was_complete_or_opt) and is_complete_or_opt_now:
-                is_newly_added_timecard = True
+        )
+        if week_shift_count > 0 and (not was_complete_or_opt) and is_complete_or_opt_now:
+            newly_added = True
 
-            if existing and not is_excluded and not was_excluded:
-                # 1. Start Time check
-                old_start_dec = existing["start_time_dec"]
-                new_start_dec = shift_data.get("start_time_dec")
-                if old_start_dec is not None and new_start_dec is not None:
-                    if abs(old_start_dec - new_start_dec) > 0.005:
-                        old_clock = existing["start_time_clock"] or f"{old_start_dec:.2f}"
-                        new_clock = shift_data.get("start_time_clock") or f"{new_start_dec:.2f}"
-                        diff_mins = round((new_start_dec - old_start_dec) * 60)
-                        old_val_str = f"{old_clock} ({old_start_dec:.2f})"
-                        new_val_str = f"{new_clock} ({new_start_dec:.2f})"
-                        conn.execute("""
-                            INSERT INTO shift_audit_log (week_end_date, date, field_name, old_value, new_value, diff_num)
-                            VALUES (?, ?, 'Start Time', ?, ?, ?)
-                        """, (
-                            shift_data["week_end_date"],
-                            shift_data["date"],
-                            old_val_str,
-                            new_val_str,
-                            diff_mins
-                        ))
-                        if new_audits_out is not None:
-                            new_audits_out.append({
-                                "week_end_date": shift_data["week_end_date"],
-                                "date": shift_data["date"],
-                                "field_name": "Start Time",
-                                "old_value": old_val_str,
-                                "new_value": new_val_str,
-                                "diff_num": diff_mins
-                            })
-
-                # 2. End Time check
-                old_end_dec = existing["end_time_dec"]
-                new_end_dec = shift_data.get("end_time_dec")
-                if old_end_dec is not None and new_end_dec is not None:
-                    if abs(old_end_dec - new_end_dec) > 0.005:
-                        old_clock = existing["end_time_clock"] or f"{old_end_dec:.2f}"
-                        new_clock = shift_data.get("end_time_clock") or f"{new_end_dec:.2f}"
-                        diff_mins = round((new_end_dec - old_end_dec) * 60)
-                        old_val_str = f"{old_clock} ({old_end_dec:.2f})"
-                        new_val_str = f"{new_clock} ({new_end_dec:.2f})"
-                        conn.execute("""
-                            INSERT INTO shift_audit_log (week_end_date, date, field_name, old_value, new_value, diff_num)
-                            VALUES (?, ?, 'End Time', ?, ?, ?)
-                        """, (
-                            shift_data["week_end_date"],
-                            shift_data["date"],
-                            old_val_str,
-                            new_val_str,
-                            diff_mins
-                        ))
-                        if new_audits_out is not None:
-                            new_audits_out.append({
-                                "week_end_date": shift_data["week_end_date"],
-                                "date": shift_data["date"],
-                                "field_name": "End Time",
-                                "old_value": old_val_str,
-                                "new_value": new_val_str,
-                                "diff_num": diff_mins
-                            })
-
-                # 3. Meal / Unpaid check (only when both old and new records are completed shifts, matching android_bridge.js)
-                old_meal = existing["meal_unpaid_hours"] or 0.0
-                new_meal = shift_data.get("meal_unpaid_hours") or 0.0
-                if (
-                    old_start_dec is not None
-                    and new_start_dec is not None
-                    and old_end_dec is not None
-                    and new_end_dec is not None
-                    and abs(old_meal - new_meal) > 0.005
-                ):
-                    diff_mins = round((new_meal - old_meal) * 60)
-                    old_val_str = f"{old_meal:.2f}h ({round(old_meal*60)}m)"
-                    new_val_str = f"{new_meal:.2f}h ({round(new_meal*60)}m)"
-                    conn.execute("""
+        if existing and not is_excluded and not was_excluded:
+            # 1. Start Time check
+            old_start_dec = existing["start_time_dec"]
+            new_start_dec = shift_data.get("start_time_dec")
+            if old_start_dec is not None and new_start_dec is not None:
+                if abs(old_start_dec - new_start_dec) > 0.005:
+                    old_clock = existing["start_time_clock"] or f"{old_start_dec:.2f}"
+                    new_clock = shift_data.get("start_time_clock") or f"{new_start_dec:.2f}"
+                    diff_mins = round((new_start_dec - old_start_dec) * 60)
+                    old_val_str = f"{old_clock} ({old_start_dec:.2f})"
+                    new_val_str = f"{new_clock} ({new_start_dec:.2f})"
+                    c.execute("""
                         INSERT INTO shift_audit_log (week_end_date, date, field_name, old_value, new_value, diff_num)
-                        VALUES (?, ?, 'Meal/Unpaid', ?, ?, ?)
+                        VALUES (?, ?, 'Start Time', ?, ?, ?)
                     """, (
                         shift_data["week_end_date"],
                         shift_data["date"],
@@ -386,95 +347,177 @@ def upsert_shift(shift_data: Dict[str, Any], new_audits_out: Optional[List[Dict[
                         new_audits_out.append({
                             "week_end_date": shift_data["week_end_date"],
                             "date": shift_data["date"],
-                            "field_name": "Meal/Unpaid",
+                            "field_name": "Start Time",
                             "old_value": old_val_str,
                             "new_value": new_val_str,
                             "diff_num": diff_mins
                         })
 
-                # 4. Pay Code modification on an already-active shift (e.g. PAY ACTUAL -> SICK / GUARANTEE)
-                inactive_codes = {"", "NO WORK", "NO CARD", "PENDING"}
-                old_code = str(existing["pay_code"] or "").strip()
-                new_code = str(shift_data.get("pay_code") or "").strip()
-                old_had_work = (old_start_dec is not None) or float(existing["total_hours"] or 0.0) > 0.0
-                new_has_work = (new_start_dec is not None) or float(shift_data.get("total_hours") or 0.0) > 0.0
-                if (
-                    old_had_work
-                    and new_has_work
-                    and old_code.upper() not in inactive_codes
-                    and new_code.upper() not in inactive_codes
-                    and old_code.upper() != new_code.upper()
-                ):
-                    conn.execute("""
+            # 2. End Time check
+            old_end_dec = existing["end_time_dec"]
+            new_end_dec = shift_data.get("end_time_dec")
+            if old_end_dec is not None and new_end_dec is not None:
+                if abs(old_end_dec - new_end_dec) > 0.005:
+                    old_clock = existing["end_time_clock"] or f"{old_end_dec:.2f}"
+                    new_clock = shift_data.get("end_time_clock") or f"{new_end_dec:.2f}"
+                    diff_mins = round((new_end_dec - old_end_dec) * 60)
+                    old_val_str = f"{old_clock} ({old_end_dec:.2f})"
+                    new_val_str = f"{new_clock} ({new_end_dec:.2f})"
+                    c.execute("""
                         INSERT INTO shift_audit_log (week_end_date, date, field_name, old_value, new_value, diff_num)
-                        VALUES (?, ?, 'Pay Code', ?, ?, 0)
+                        VALUES (?, ?, 'End Time', ?, ?, ?)
                     """, (
                         shift_data["week_end_date"],
                         shift_data["date"],
-                        old_code,
-                        new_code,
+                        old_val_str,
+                        new_val_str,
+                        diff_mins
                     ))
                     if new_audits_out is not None:
                         new_audits_out.append({
                             "week_end_date": shift_data["week_end_date"],
                             "date": shift_data["date"],
-                            "field_name": "Pay Code",
-                            "old_value": old_code,
-                            "new_value": new_code,
-                            "diff_num": 0,
+                            "field_name": "End Time",
+                            "old_value": old_val_str,
+                            "new_value": new_val_str,
+                            "diff_num": diff_mins
                         })
 
-            conn.execute("""
-                INSERT INTO shifts (
-                    week_end_date, date, day_name, pay_code,
-                    start_time_dec, start_time_clock, is_late,
-                    end_time_dec, end_time_clock, meal_unpaid_hours,
-                    pay_rate, total_hours, gross_pay
-                ) VALUES (
-                    :week_end_date, :date, :day_name, :pay_code,
-                    :start_time_dec, :start_time_clock, :is_late,
-                    :end_time_dec, :end_time_clock, :meal_unpaid_hours,
-                    :pay_rate, :total_hours, :gross_pay
-                )
-                ON CONFLICT(week_end_date, date) DO UPDATE SET
-                    day_name = excluded.day_name,
-                    pay_code = excluded.pay_code,
-                    start_time_dec = excluded.start_time_dec,
-                    start_time_clock = excluded.start_time_clock,
-                    is_late = excluded.is_late,
-                    end_time_dec = excluded.end_time_dec,
-                    end_time_clock = excluded.end_time_clock,
-                    meal_unpaid_hours = excluded.meal_unpaid_hours,
-                    pay_rate = excluded.pay_rate,
-                    total_hours = excluded.total_hours,
-                    gross_pay = excluded.gross_pay
-            """, shift_data)
+            # 3. Meal / Unpaid check (only when both old and new records are completed shifts, matching android_bridge.js)
+            old_meal = existing["meal_unpaid_hours"] or 0.0
+            new_meal = shift_data.get("meal_unpaid_hours") or 0.0
+            if (
+                old_start_dec is not None
+                and new_start_dec is not None
+                and old_end_dec is not None
+                and new_end_dec is not None
+                and abs(old_meal - new_meal) > 0.005
+            ):
+                diff_mins = round((new_meal - old_meal) * 60)
+                old_val_str = f"{old_meal:.2f}h ({round(old_meal*60)}m)"
+                new_val_str = f"{new_meal:.2f}h ({round(new_meal*60)}m)"
+                c.execute("""
+                    INSERT INTO shift_audit_log (week_end_date, date, field_name, old_value, new_value, diff_num)
+                    VALUES (?, ?, 'Meal/Unpaid', ?, ?, ?)
+                """, (
+                    shift_data["week_end_date"],
+                    shift_data["date"],
+                    old_val_str,
+                    new_val_str,
+                    diff_mins
+                ))
+                if new_audits_out is not None:
+                    new_audits_out.append({
+                        "week_end_date": shift_data["week_end_date"],
+                        "date": shift_data["date"],
+                        "field_name": "Meal/Unpaid",
+                        "old_value": old_val_str,
+                        "new_value": new_val_str,
+                        "diff_num": diff_mins
+                    })
+
+            # 4. Pay Code modification on an already-active shift (e.g. PAY ACTUAL -> SICK / GUARANTEE)
+            inactive_codes = {"", "NO WORK", "NO CARD", "PENDING"}
+            old_code = str(existing["pay_code"] or "").strip()
+            new_code = str(shift_data.get("pay_code") or "").strip()
+            old_had_work = (old_start_dec is not None) or float(existing["total_hours"] or 0.0) > 0.0
+            new_has_work = (new_start_dec is not None) or float(shift_data.get("total_hours") or 0.0) > 0.0
+            if (
+                old_had_work
+                and new_has_work
+                and old_code.upper() not in inactive_codes
+                and new_code.upper() not in inactive_codes
+                and old_code.upper() != new_code.upper()
+            ):
+                c.execute("""
+                    INSERT INTO shift_audit_log (week_end_date, date, field_name, old_value, new_value, diff_num)
+                    VALUES (?, ?, 'Pay Code', ?, ?, 0)
+                """, (
+                    shift_data["week_end_date"],
+                    shift_data["date"],
+                    old_code,
+                    new_code,
+                ))
+                if new_audits_out is not None:
+                    new_audits_out.append({
+                        "week_end_date": shift_data["week_end_date"],
+                        "date": shift_data["date"],
+                        "field_name": "Pay Code",
+                        "old_value": old_code,
+                        "new_value": new_code,
+                        "diff_num": 0,
+                    })
+
+        c.execute("""
+            INSERT INTO shifts (
+                week_end_date, date, day_name, pay_code,
+                start_time_dec, start_time_clock, is_late,
+                end_time_dec, end_time_clock, meal_unpaid_hours,
+                pay_rate, total_hours, gross_pay
+            ) VALUES (
+                :week_end_date, :date, :day_name, :pay_code,
+                :start_time_dec, :start_time_clock, :is_late,
+                :end_time_dec, :end_time_clock, :meal_unpaid_hours,
+                :pay_rate, :total_hours, :gross_pay
+            )
+            ON CONFLICT(week_end_date, date) DO UPDATE SET
+                day_name = excluded.day_name,
+                pay_code = excluded.pay_code,
+                start_time_dec = excluded.start_time_dec,
+                start_time_clock = excluded.start_time_clock,
+                is_late = excluded.is_late,
+                end_time_dec = excluded.end_time_dec,
+                end_time_clock = excluded.end_time_clock,
+                meal_unpaid_hours = excluded.meal_unpaid_hours,
+                pay_rate = excluded.pay_rate,
+                total_hours = excluded.total_hours,
+                gross_pay = excluded.gross_pay
+        """, shift_data)
+        return newly_added
+
+    try:
+        if owns_conn:
+            with conn:
+                is_newly_added_timecard = _run(conn)
+        else:
+            is_newly_added_timecard = _run(conn)
     finally:
-        conn.close()
+        if owns_conn:
+            conn.close()
     return is_newly_added_timecard
 
 
-def replace_shift_details(shift_date: str, details_list: List[Dict[str, Any]]):
+def replace_shift_details(
+    shift_date: str,
+    details_list: List[Dict[str, Any]],
+    conn: Optional[sqlite3.Connection] = None,
+):
     """Replaces shift breakdowns for a specific date using a single batch insert."""
-    conn = get_connection()
+    def _run(c: sqlite3.Connection):
+        c.execute("DELETE FROM shift_details WHERE shift_date = ?", (shift_date,))
+        if details_list:
+            rows = [{**item, "shift_date": shift_date} for item in details_list]
+            c.executemany("""
+                INSERT INTO shift_details (
+                    shift_date, trans_type, op_type, center, sort,
+                    activity, rate, st_hrs, st_amt, ot_hrs, ot_amt,
+                    dt_hrs, dt_amt, eq_type, griev_num, flat_amt
+                ) VALUES (
+                    :shift_date, :trans_type, :op_type, :center, :sort,
+                    :activity, :rate, :st_hrs, :st_amt, :ot_hrs, :ot_amt,
+                    :dt_hrs, :dt_amt, :eq_type, :griev_num, :flat_amt
+                )
+            """, rows)
+
+    if conn is not None:
+        _run(conn)
+        return
+    local_conn = get_connection()
     try:
-        with conn:
-            conn.execute("DELETE FROM shift_details WHERE shift_date = ?", (shift_date,))
-            if details_list:
-                rows = [{**item, "shift_date": shift_date} for item in details_list]
-                conn.executemany("""
-                    INSERT INTO shift_details (
-                        shift_date, trans_type, op_type, center, sort,
-                        activity, rate, st_hrs, st_amt, ot_hrs, ot_amt,
-                        dt_hrs, dt_amt, eq_type, griev_num, flat_amt
-                    ) VALUES (
-                        :shift_date, :trans_type, :op_type, :center, :sort,
-                        :activity, :rate, :st_hrs, :st_amt, :ot_hrs, :ot_amt,
-                        :dt_hrs, :dt_amt, :eq_type, :griev_num, :flat_amt
-                    )
-                """, rows)
+        with local_conn:
+            _run(local_conn)
     finally:
-        conn.close()
+        local_conn.close()
 
 
 def save_parsed_week(
@@ -482,7 +525,8 @@ def save_parsed_week(
     new_audits_out: Optional[List[Dict[str, Any]]] = None
 ) -> List[Dict[str, Any]]:
     """
-    Persists a parsed week summary, its shifts, shift details, and corrections.
+    Persists a parsed week summary, its shifts, shift details, and corrections
+    inside a single atomic SQLite transaction.
     Returns any newly detected daily timecard shifts for notifications.
     """
     new_timecards: List[Dict[str, Any]] = []
@@ -491,28 +535,28 @@ def save_parsed_week(
     if week_end_date == "unknown":
         return new_timecards
 
-    upsert_week(week_summary)
-    for shift in parsed.get("shifts", []):
-        if upsert_shift(shift, new_audits_out=new_audits_out):
-            new_timecards.append({
-                "week_end_date": shift.get("week_end_date") or week_end_date,
-                "date": shift.get("date"),
-                "day_name": shift.get("day_name"),
-                "pay_code": shift.get("pay_code", ""),
-                "is_option_day": is_option_day_pay_code(shift.get("pay_code"), shift.get("details")),
-                "start_time_clock": shift.get("start_time_clock"),
-                "end_time_clock": shift.get("end_time_clock"),
-                "total_hours": shift.get("total_hours", 0.0),
-                "gross_pay": shift.get("gross_pay", 0.0)
-            })
-        if shift.get("details"):
-            replace_shift_details(shift["date"], shift["details"])
+    conn = get_connection()
+    try:
+        with conn:
+            upsert_week(week_summary, conn=conn)
+            for shift in parsed.get("shifts", []):
+                if upsert_shift(shift, new_audits_out=new_audits_out, conn=conn):
+                    new_timecards.append({
+                        "week_end_date": shift.get("week_end_date") or week_end_date,
+                        "date": shift.get("date"),
+                        "day_name": shift.get("day_name"),
+                        "pay_code": shift.get("pay_code", ""),
+                        "is_option_day": is_option_day_pay_code(shift.get("pay_code"), shift.get("details")),
+                        "start_time_clock": shift.get("start_time_clock"),
+                        "end_time_clock": shift.get("end_time_clock"),
+                        "total_hours": shift.get("total_hours", 0.0),
+                        "gross_pay": shift.get("gross_pay", 0.0)
+                    })
+                if shift.get("details"):
+                    replace_shift_details(shift["date"], shift["details"], conn=conn)
 
-    corrections_list = parsed.get("corrections") or []
-    if corrections_list:
-        conn = get_connection()
-        try:
-            with conn:
+            corrections_list = parsed.get("corrections") or []
+            if corrections_list:
                 conn.executemany("""
                     INSERT OR IGNORE INTO corrections (
                         timestamp, card_type, action, item, old_val, new_val, edited_by, reason_code
@@ -520,8 +564,8 @@ def save_parsed_week(
                         :timestamp, :card_type, :action, :item, :old_val, :new_val, :edited_by, :reason_code
                     )
                 """, corrections_list)
-        finally:
-            conn.close()
+    finally:
+        conn.close()
 
     return new_timecards
 
@@ -796,8 +840,8 @@ def load_archive_vault() -> Dict[str, Any]:
                     _ARCHIVE_VAULT_CACHE["key"] = cache_key
                     _ARCHIVE_VAULT_CACHE["data"] = data
                     return data
-        except Exception:
-            pass
+        except Exception as ex:
+            print(f"[ArchiveVault] Failed reading local archive vault: {type(ex).__name__}")
 
     if "test_timecard.db" not in DB_FILE:
         try:
@@ -809,8 +853,8 @@ def load_archive_vault() -> Dict[str, Any]:
                 if cloud_doc and cloud_doc.get("archived_weeks"):
                     _write_archive_vault_atomic(cloud_doc)
                     return cloud_doc
-        except Exception:
-            pass
+        except Exception as ex:
+            print(f"[ArchiveVault] Cloud fallback unavailable: {type(ex).__name__}")
 
     return {"archived_weeks": [], "week_details": {}, "audit_logs": [], "corrections": [], "paychecks": []}
 
@@ -903,6 +947,8 @@ def trigger_full_vault_sync(emp_id: Optional[str] = None) -> Dict[str, Any]:
         _write_archive_vault_atomic(archive_payload)
     except Exception as ex:
         print(f"[Archive] Warning writing local vault: {type(ex).__name__}")
+
+    optimize_db()
 
     # Synchronize with MongoDB Atlas Cloud Vault (only when a real emp_id is present)
     cloud_result = {"success": False}

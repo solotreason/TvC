@@ -1,12 +1,12 @@
 {
-  "version": "2.17.0",
-  "build": 2026122001,
+  "version": "2.17.1",
+  "build": 2026122002,
   "min_apk_version": 1,
-  "release_notes": "Restore CSP-blocked FontAwesome icons, lock exact Archive total count, remove legacy unused sync routes/bridge methods, harden atomic I/O + network retries + WebView/API security, and upgrade punch audit tracking & supervisor attribution.",
+  "release_notes": "Harden Android background WebView focus/touch/accessibility isolation, add 60m JobService failure cooldown, batch per-week SQLite writes in a single atomic transaction with PRAGMA optimize, add non-PII vault load error logging, and add retry/backoff on flaky portal navigation.",
   "github_repo": "solotreason/TvC",
   "ota_bundle_url": "https://github.com/solotreason/TvC/releases/latest/download/ota_bundle.zip",
   "apk_url": "https://github.com/solotreason/TvC/releases/latest/download/Timecard-Tracker.apk",
-  "apk_build": 2026122001,
-  "ota_sha256": "e1008538cf3dfe25fe431dc6fcb384801abccf320edcdb6e8407aee36b333086",
-  "apk_sha256": "c0bc27679610c20df9344582f22551331e5041d30ba72c59a8b22e1a5afacbe2"
+  "apk_build": 2026122002,
+  "ota_sha256": "e0dea0fc5a94ecc34586e819eb8d98add03c8d14b054fe02f7d58e23653cc3c8",
+  "apk_sha256": "8d312a6708fb519143d9dc2ba121f4bd498a6050f5bb387f61a7a1051b5bb913"
 }

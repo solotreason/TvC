@@ -23,6 +23,7 @@ def get_connection() -> sqlite3.Connection:
     conn = sqlite3.connect(DB_FILE, timeout=15.0)
     try:
         conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA busy_timeout = 15000;")
         conn.execute("PRAGMA foreign_keys = ON;")
         conn.execute("PRAGMA journal_mode = WAL;")
         conn.execute("PRAGMA synchronous = NORMAL;")
@@ -358,10 +359,16 @@ def upsert_shift(shift_data: Dict[str, Any], new_audits_out: Optional[List[Dict[
                                 "diff_num": diff_mins
                             })
 
-                # 3. Meal / Unpaid check (only when both old and new records are active punch cards)
+                # 3. Meal / Unpaid check (only when both old and new records are completed shifts, matching android_bridge.js)
                 old_meal = existing["meal_unpaid_hours"] or 0.0
                 new_meal = shift_data.get("meal_unpaid_hours") or 0.0
-                if old_start_dec is not None and new_start_dec is not None and abs(old_meal - new_meal) > 0.005:
+                if (
+                    old_start_dec is not None
+                    and new_start_dec is not None
+                    and old_end_dec is not None
+                    and new_end_dec is not None
+                    and abs(old_meal - new_meal) > 0.005
+                ):
                     diff_mins = round((new_meal - old_meal) * 60)
                     old_val_str = f"{old_meal:.2f}h ({round(old_meal*60)}m)"
                     new_val_str = f"{new_meal:.2f}h ({round(new_meal*60)}m)"
@@ -383,6 +390,38 @@ def upsert_shift(shift_data: Dict[str, Any], new_audits_out: Optional[List[Dict[
                             "old_value": old_val_str,
                             "new_value": new_val_str,
                             "diff_num": diff_mins
+                        })
+
+                # 4. Pay Code modification on an already-active shift (e.g. PAY ACTUAL -> SICK / GUARANTEE)
+                inactive_codes = {"", "NO WORK", "NO CARD", "PENDING"}
+                old_code = str(existing["pay_code"] or "").strip()
+                new_code = str(shift_data.get("pay_code") or "").strip()
+                old_had_work = (old_start_dec is not None) or float(existing["total_hours"] or 0.0) > 0.0
+                new_has_work = (new_start_dec is not None) or float(shift_data.get("total_hours") or 0.0) > 0.0
+                if (
+                    old_had_work
+                    and new_has_work
+                    and old_code.upper() not in inactive_codes
+                    and new_code.upper() not in inactive_codes
+                    and old_code.upper() != new_code.upper()
+                ):
+                    conn.execute("""
+                        INSERT INTO shift_audit_log (week_end_date, date, field_name, old_value, new_value, diff_num)
+                        VALUES (?, ?, 'Pay Code', ?, ?, 0)
+                    """, (
+                        shift_data["week_end_date"],
+                        shift_data["date"],
+                        old_code,
+                        new_code,
+                    ))
+                    if new_audits_out is not None:
+                        new_audits_out.append({
+                            "week_end_date": shift_data["week_end_date"],
+                            "date": shift_data["date"],
+                            "field_name": "Pay Code",
+                            "old_value": old_code,
+                            "new_value": new_code,
+                            "diff_num": 0,
                         })
 
             conn.execute("""
@@ -469,8 +508,20 @@ def save_parsed_week(
         if shift.get("details"):
             replace_shift_details(shift["date"], shift["details"])
 
-    for corr in parsed.get("corrections", []):
-        insert_correction(corr)
+    corrections_list = parsed.get("corrections") or []
+    if corrections_list:
+        conn = get_connection()
+        try:
+            with conn:
+                conn.executemany("""
+                    INSERT OR IGNORE INTO corrections (
+                        timestamp, card_type, action, item, old_val, new_val, edited_by, reason_code
+                    ) VALUES (
+                        :timestamp, :card_type, :action, :item, :old_val, :new_val, :edited_by, :reason_code
+                    )
+                """, corrections_list)
+        finally:
+            conn.close()
 
     return new_timecards
 
@@ -711,6 +762,8 @@ def _write_archive_vault_atomic(payload: Dict[str, Any]) -> None:
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as f:
                 json.dump(payload, f, indent=2)
+                f.flush()
+                os.fsync(f.fileno())
         except Exception:
             try:
                 os.unlink(tmp_path)
@@ -986,10 +1039,30 @@ def _merge_paycheck_records(existing: Optional[Dict[str, Any]], incoming: Dict[s
         base_val = str(base.get(field) or "").strip()
         return inc_val or base_val or default
 
+    def _is_plausible_pay_date(val: str) -> bool:
+        m = re.match(r"^(\d{4})-\d{2}-\d{2}$", (val or "").strip())
+        return bool(m and 2000 <= int(m.group(1)) <= 2100)
+
+    def _pick_pay_date() -> str:
+        iv = str(inc.get("pay_date") or "").strip()
+        bv = str(base.get("pay_date") or "").strip()
+        if _is_plausible_pay_date(iv):
+            return iv
+        if _is_plausible_pay_date(bv):
+            return bv
+        return iv or bv
+
+    def _pick_pay_period() -> str:
+        iv = str(inc.get("pay_period") or "").strip()
+        bv = str(base.get("pay_period") or "").strip()
+        clean_i = "" if iv in ("", "0", "-") else iv
+        clean_b = "" if bv in ("", "0", "-") else bv
+        return clean_i or clean_b
+
     return {
         "statement_id": _pick_str("statement_id"),
-        "pay_date": _pick_str("pay_date"),
-        "pay_period": _pick_str("pay_period"),
+        "pay_date": _pick_pay_date(),
+        "pay_period": _pick_pay_period(),
         "check_type": _pick_str("check_type", "Normal"),
         "gross_pay": _pick_num("gross_pay"),
         "pre_tax_deductions": _pick_num("pre_tax_deductions"),
@@ -1092,8 +1165,29 @@ def get_all_paychecks(include_vault: bool = True) -> List[Dict[str, Any]]:
         sid = str(sp["statement_id"])
         merged_map[sid] = _merge_paycheck_records(merged_map.get(sid), sp)
 
+    # Filter out < 2000 epoch-zero ghosts and deduplicate synthetic DF-* IDs against real numeric IDs
+    by_fp: Dict[str, Dict[str, Any]] = {}
+    for p in merged_map.values():
+        pd = str(p.get("pay_date") or "").strip()
+        m_yr = re.match(r"^(\d{4})-\d{2}-\d{2}$", pd)
+        if not m_yr or not (2000 <= int(m_yr.group(1)) <= 2100):
+            continue
+        fp = f"{pd}|{str(p.get('check_type') or 'Normal').lower()}|{float(p.get('net_pay') or 0.0):.2f}"
+        is_syn = str(p.get("statement_id") or "").startswith("DF-")
+        if fp not in by_fp:
+            by_fp[fp] = p
+        else:
+            prev = by_fp[fp]
+            prev_syn = str(prev.get("statement_id") or "").startswith("DF-")
+            if prev_syn and not is_syn:
+                by_fp[fp] = _merge_paycheck_records(prev, p)
+            elif not prev_syn and is_syn:
+                by_fp[fp] = _merge_paycheck_records(p, prev)
+            else:
+                by_fp[f"{fp}|{p.get('statement_id')}"] = p
+
     return sorted(
-        merged_map.values(),
+        by_fp.values(),
         key=lambda x: (str(x.get("pay_date") or ""), str(x.get("statement_id") or "")),
         reverse=True,
     )

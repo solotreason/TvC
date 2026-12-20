@@ -74,8 +74,8 @@ public class MainActivity extends Activity {
     private static final String PREF_DAYFORCE_HISTORY_SYNCED = "dayforce_history_synced_v4";
     private static final String PREF_LAST_DAYFORCE_CHECK_MS = "last_dayforce_check_ms_v4";
     private static final long DAYFORCE_RECHECK_COOLDOWN_MS = 12L * 60L * 60L * 1000L;
-    private static final long APP_BASE_BUILD = 2026121804L;
-    private static final String APP_BASE_VERSION = "2.16.5";
+    private static final long APP_BASE_BUILD = 2026122001L;
+    private static final String APP_BASE_VERSION = "2.17.0";
 
     private static final int MAX_ZIP_ENTRIES = 256;
     private static final long MAX_ZIP_TOTAL_BYTES = 50L * 1024L * 1024L;
@@ -108,6 +108,8 @@ public class MainActivity extends Activity {
     private String lastDayforceDiag = "";
     private String lastSnapDiag = "";
     private volatile String pendingDayforceSnapshot = "";
+    private final AtomicBoolean isOtaCheckRunning = new AtomicBoolean(false);
+    private android.window.OnBackInvokedCallback predictiveBackCallback = null;
     private String chainedFullSyncDoneMsg = null;
     private int chainedFullSyncCount = 0;
     private static final String USER_AGENT_DESKTOP =
@@ -184,10 +186,6 @@ public class MainActivity extends Activity {
      * Completes Dayforce sync — or, if this is a full Sync and the one-time 2020-2025 legacy
      * paycheck archive has not been synced yet, seamlessly runs it once before finishing.
      */
-    private void finishDayforceOrChainLegacy(String doneMsg, int syncCount, int generation) {
-        finishDayforceOrChainLegacy(doneMsg, syncCount, generation, syncCount > 0);
-    }
-
     private void finishDayforceOrChainLegacy(String doneMsg, int syncCount, int generation, boolean markDayforceComplete) {
         if (markDayforceComplete) {
             markDayforceHistorySynced();
@@ -502,6 +500,17 @@ public class MainActivity extends Activity {
         setupNotificationChannel();
         TimecardSyncJobService.schedule(this);
         dashboardWebView.loadUrl("https://" + APP_HOST + "/index.html");
+        if (Build.VERSION.SDK_INT >= 33) {
+            predictiveBackCallback = () -> {
+                if (!handleBackNavigation()) {
+                    finish();
+                }
+            };
+            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                    android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,
+                    predictiveBackCallback
+            );
+        }
         mainHandler.postDelayed(() -> handleNotificationIntent(getIntent()), 900);
         mainHandler.postDelayed(() -> performOtaCheckAndDownload(false), 3500);
     }
@@ -806,27 +815,37 @@ public class MainActivity extends Activity {
     private String fetchJsonWithFailover(String[] urls, int timeoutMs) {
         final int maxJsonBytes = 256 * 1024;
         for (String urlStr : urls) {
-            HttpURLConnection conn = null;
-            try {
-                conn = openValidatedOtaConnection(urlStr, timeoutMs, timeoutMs + 1000);
-                if (conn != null && conn.getResponseCode() == 200) {
-                    try (InputStream in = conn.getInputStream();
-                         ByteArrayOutputStream baos = new ByteArrayOutputStream()) {
-                        byte[] buf = new byte[8192];
-                        int r;
-                        int total = 0;
-                        while ((r = in.read(buf)) > 0) {
-                            total += r;
-                            if (total > maxJsonBytes) throw new IOException("JSON response exceeded size limit");
-                            baos.write(buf, 0, r);
+            for (int attempt = 0; attempt < 2; attempt++) {
+                HttpURLConnection conn = null;
+                try {
+                    conn = openValidatedOtaConnection(urlStr, timeoutMs, timeoutMs + 1000);
+                    if (conn != null) {
+                        int code = conn.getResponseCode();
+                        if (code == 200) {
+                            try (InputStream in = conn.getInputStream();
+                                 ByteArrayOutputStream baos = new ByteArrayOutputStream()) {
+                                byte[] buf = new byte[8192];
+                                int r;
+                                int total = 0;
+                                while ((r = in.read(buf)) > 0) {
+                                    total += r;
+                                    if (total > maxJsonBytes) throw new IOException("JSON response exceeded size limit");
+                                    baos.write(buf, 0, r);
+                                }
+                                return baos.toString("UTF-8");
+                            }
                         }
-                        return baos.toString("UTF-8");
+                        // Only retry transient 5xx responses; move to next mirror on 4xx
+                        if (code < 500) break;
+                    }
+                } catch (Exception ignored) {
+                } finally {
+                    if (conn != null) {
+                        try { conn.disconnect(); } catch (Exception ignored) {}
                     }
                 }
-            } catch (Exception ignored) {
-            } finally {
-                if (conn != null) {
-                    try { conn.disconnect(); } catch (Exception ignored) {}
+                if (attempt == 0) {
+                    try { Thread.sleep(350); } catch (InterruptedException ie) { Thread.currentThread().interrupt(); break; }
                 }
             }
         }
@@ -873,6 +892,9 @@ public class MainActivity extends Activity {
     }
 
     private void performOtaCheckAndDownload(final boolean manual) {
+        if (!isOtaCheckRunning.compareAndSet(false, true)) {
+            return;
+        }
         new Thread(() -> {
             try {
                 String repo = getActiveGitHubRepo();
@@ -1123,6 +1145,8 @@ public class MainActivity extends Activity {
                         }
                     });
                 }
+            } finally {
+                isOtaCheckRunning.set(false);
             }
         }).start();
     }
@@ -2821,6 +2845,12 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        if (Build.VERSION.SDK_INT >= 33 && predictiveBackCallback != null) {
+            try {
+                getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(predictiveBackCallback);
+            } catch (Exception ignored) {}
+            predictiveBackCallback = null;
+        }
         cancelSyncWatchdog();
         mainHandler.removeCallbacksAndMessages(null);
         try {
@@ -2838,8 +2868,7 @@ public class MainActivity extends Activity {
         super.onDestroy();
     }
 
-    @Override
-    public void onBackPressed() {
+    private boolean handleBackNavigation() {
         if (isInteractiveLoginMode && loginOverlayContainer != null && loginOverlayContainer.getVisibility() == View.VISIBLE) {
             isInteractiveLoginMode = false;
             if (scraperWebView != null) scraperWebView.setAlpha(1f);
@@ -2847,6 +2876,15 @@ public class MainActivity extends Activity {
             if (!checkCookiesLoggedIn()) {
                 sendFinishToDashboard(false, "Sign-in cancelled. Tap Log In when ready.", weeksSyncedCount, true);
             }
+            return true;
+        }
+        return false;
+    }
+
+    @SuppressWarnings("deprecation")
+    @Override
+    public void onBackPressed() {
+        if (handleBackNavigation()) {
             return;
         }
         super.onBackPressed();
@@ -3016,61 +3054,6 @@ public class MainActivity extends Activity {
                     hideOverlayKeepLayoutBehindDashboard();
                     scraperWebView.loadUrl(getTimecardPortalUrl());
                     mainHandler.postDelayed(() -> pollForTimecardWrapper(0, gen), 900);
-                }, 120);
-            });
-        }
-
-        @JavascriptInterface
-        public void startPaycheckSync() {
-            mainHandler.post(() -> {
-                final int gen = ++syncGeneration;
-                isSyncRunning = true;
-                isInteractiveLoginMode = false;
-                weeksSyncedCount = 0;
-                wrapperLoadedPolls = 0;
-                lastDayforceDiag = "";
-                armSyncWatchdog(gen, 95_000L);
-                if (scraperWebView != null) {
-                    scraperWebView.onResume();
-                    scraperWebView.stopLoading();
-                    scraperWebView.setAlpha(1f);
-                    // Use Desktop Chrome UA so Dayforce serves its full Dojo #dgrid_0 + SlideOutPanel Summary UI
-                    scraperWebView.getSettings().setUserAgentString(USER_AGENT_DESKTOP);
-                }
-                hideOverlayKeepLayoutBehindDashboard();
-                sendProgressToDashboard(12, "Connecting to Dayforce", "Opening Dayforce Earnings portal in background...", false);
-                scraperWebView.loadUrl("about:blank");
-                mainHandler.postDelayed(() -> {
-                    if (!isSyncRunning || gen != syncGeneration) return;
-                    hideOverlayKeepLayoutBehindDashboard();
-                    scraperWebView.loadUrl(getPaycheckPortalUrl());
-                    mainHandler.postDelayed(() -> pollForDayforceEarnings(0, gen, false), 900);
-                }, 120);
-            });
-        }
-
-        @JavascriptInterface
-        public void startLegacyPaycheckSync() {
-            mainHandler.post(() -> {
-                final int gen = ++syncGeneration;
-                isSyncRunning = true;
-                isInteractiveLoginMode = false;
-                weeksSyncedCount = 0;
-                wrapperLoadedPolls = 0;
-                armSyncWatchdog(gen, 180_000L);
-                if (scraperWebView != null) {
-                    scraperWebView.onResume();
-                    scraperWebView.stopLoading();
-                    scraperWebView.setAlpha(1f);
-                }
-                hidePortalOverlayImmediately(scraperWebView);
-                sendProgressToDashboard(10, "Connecting to Legacy Archive", "Opening legacy paycheck portal in background...", false);
-                scraperWebView.loadUrl("about:blank");
-                mainHandler.postDelayed(() -> {
-                    if (!isSyncRunning || gen != syncGeneration) return;
-                    hidePortalOverlayImmediately(scraperWebView);
-                    scraperWebView.loadUrl(getLegacyPaycheckPortalUrl());
-                    mainHandler.postDelayed(() -> pollForLegacyPaychecksList(0, gen), 900);
                 }, 120);
             });
         }

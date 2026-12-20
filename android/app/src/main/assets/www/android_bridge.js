@@ -78,10 +78,9 @@
     }
     try {
       let raw = null;
-      if (typeof window.AndroidNative !== 'undefined' && window.AndroidNative.loadStateJson) {
+      if (isStandaloneAndroid() && window.AndroidNative.loadStateJson) {
         raw = window.AndroidNative.loadStateJson();
-      }
-      if (!raw) {
+      } else {
         raw = localStorage.getItem(STORAGE_KEY);
       }
       if (raw) {
@@ -114,11 +113,10 @@
     cachedDb = dbObj;
     try {
       const serialized = JSON.stringify(dbObj);
-      if (typeof window.AndroidNative !== 'undefined' && window.AndroidNative.saveStateJson) {
-        // Standalone Android: persist ONLY to hardware-encrypted native keystore file, never unencrypted WebView localStorage
+      if (isStandaloneAndroid() && window.AndroidNative.saveStateJson) {
+        // Standalone Android: persist strictly to hardware-encrypted native keystore file
         window.AndroidNative.saveStateJson(serialized);
         syncStoreMtimeFromNative();
-        try { localStorage.removeItem(STORAGE_KEY); } catch (e2) { }
       } else {
         localStorage.setItem(STORAGE_KEY, serialized);
       }
@@ -133,17 +131,10 @@
     if (cachedArchiveVault) return cachedArchiveVault;
     try {
       let raw = null;
-      const hasNative = (typeof window.AndroidNative !== 'undefined' && window.AndroidNative.loadArchiveJson);
-      if (hasNative) {
+      if (isStandaloneAndroid() && window.AndroidNative.loadArchiveJson) {
         raw = window.AndroidNative.loadArchiveJson();
-      }
-      if (!raw) {
+      } else {
         raw = localStorage.getItem('timecard_archive_vault_permanent');
-        if (raw && hasNative && window.AndroidNative.saveArchiveJson) {
-          // One-time migration from legacy WebView localStorage into encrypted native vault
-          window.AndroidNative.saveArchiveJson(raw);
-          try { localStorage.removeItem('timecard_archive_vault_permanent'); } catch (e2) { }
-        }
       }
       if (raw) {
         const parsed = JSON.parse(raw);
@@ -163,10 +154,9 @@
   function persistPermanentArchiveVault(archivePayload) {
     cachedArchiveVault = archivePayload;
     const serialized = JSON.stringify(archivePayload);
-    if (typeof window.AndroidNative !== 'undefined' && window.AndroidNative.saveArchiveJson) {
-      // Standalone Android: persist ONLY to hardware-encrypted native keystore file, never unencrypted WebView localStorage
+    if (isStandaloneAndroid() && window.AndroidNative.saveArchiveJson) {
+      // Standalone Android: persist strictly to hardware-encrypted native keystore file
       window.AndroidNative.saveArchiveJson(serialized);
-      try { localStorage.removeItem('timecard_archive_vault_permanent'); } catch (e2) { }
     } else {
       try {
         localStorage.setItem('timecard_archive_vault_permanent', serialized);
@@ -676,6 +666,31 @@
             shiftAudits.unshift(entry);
             syncState.new_audits.push(entry);
           }
+        }
+
+        // Check 4: Pay Code modification on an already-active shift (e.g. PAY ACTUAL -> SICK / GUARANTEE)
+        const inactiveCodes = new Set(['', 'NO WORK', 'NO CARD', 'PENDING']);
+        const oldCode = String(existing.pay_code || '').trim();
+        const newCode = String(newShift.pay_code || '').trim();
+        const oldHadWork = (existing.start_time_dec !== null && existing.start_time_dec !== undefined) || (Number(existing.total_hours) || 0) > 0;
+        const newHasWork = (newShift.start_time_dec !== null && newShift.start_time_dec !== undefined) || (Number(newShift.total_hours) || 0) > 0;
+        if (oldHadWork && newHasWork
+          && !inactiveCodes.has(oldCode.toUpperCase())
+          && !inactiveCodes.has(newCode.toUpperCase())
+          && oldCode.toUpperCase() !== newCode.toUpperCase()) {
+          const entry = {
+            id: Date.now() + Math.floor(Math.random() * 1000),
+            week_end_date: weekDate,
+            date: newShift.date,
+            field_name: 'Pay Code',
+            old_value: oldCode,
+            new_value: newCode,
+            diff_num: 0,
+            detected_at: nowStamp
+          };
+          db.audit_logs.unshift(entry);
+          shiftAudits.unshift(entry);
+          syncState.new_audits.push(entry);
         }
       }
 
@@ -1568,25 +1583,6 @@
         return JSON.stringify({ total: 0, withSnapshot: 0, latestAgeDays: 9999 });
       }
     },
-    getLatestDayforcePaycheckAgeDays: function () {
-      try {
-        const db = loadDatabase();
-        const vault = loadPermanentArchiveVault();
-        const merged = mergePaycheckLists(vault.paychecks || [], db.paychecks || []);
-        let newestMs = 0;
-        merged.forEach(p => {
-          if (!p || !p.pay_date) return;
-          if (p.details && p.details.source === 'legacy_vpaychk') return;
-          if (Number(p.gross_pay) <= 0.005) return;
-          const ms = parseIsoDateMs(p.pay_date);
-          if (ms !== null && ms > newestMs) newestMs = ms;
-        });
-        if (!newestMs) return 9999;
-        return Math.max(0, Math.floor((Date.now() - newestMs) / 86400000));
-      } catch (e) {
-        return 9999;
-      }
-    },
     getStoreSnapshot: function () {
       return loadDatabase();
     },
@@ -1903,11 +1899,12 @@
           }
         }
       });
+      const validPaychecks = mergedPaychecks.filter(p => p && isPlausiblePayDate(p.pay_date));
       const allWeeksMap = new Map();
       (vault.archived_weeks || []).concat(db.weeks || []).forEach(w => {
         if (w && w.week_end_date) allWeeksMap.set(w.week_end_date, w);
       });
-      const reconciled = reconcilePaychecksWithWeeks(mergedPaychecks, Array.from(allWeeksMap.values()));
+      const reconciled = reconcilePaychecksWithWeeks(validPaychecks, Array.from(allWeeksMap.values()));
       const totalNet = Number(reconciled.reduce((acc, p) => acc + (Number(p.net_pay) || 0), 0).toFixed(2));
       const totalGross = Number(reconciled.reduce((acc, p) => acc + ((Number(p.gross_pay) || 0) > 0 ? Number(p.gross_pay) : 0), 0).toFixed(2));
       const years = Array.from(new Set(reconciled.map(p => String(p.pay_date || '').slice(0, 4)).filter(y => y.length === 4))).sort((a, b) => b.localeCompare(a));
@@ -1921,34 +1918,6 @@
           years: years
         }
       });
-    }
-
-    if (url.endsWith('/api/paychecks/sync-legacy')) {
-      syncState.sync_in_progress = true;
-      syncState.percent = 5;
-      syncState.stage = 'Syncing Legacy Paychecks';
-      syncState.message = 'Connecting to legacy paycheck archive (2020-2025)...';
-      syncState.requires_login = false;
-      if (typeof window.AndroidNative !== 'undefined' && typeof window.AndroidNative.startLegacyPaycheckSync === 'function') {
-        window.AndroidNative.startLegacyPaycheckSync();
-        return makeJsonResponse({ message: 'Android legacy paycheck sync started' });
-      }
-      syncState.sync_in_progress = false;
-      return makeJsonResponse({ message: 'Legacy paycheck sync requires updated APK' }, 501);
-    }
-
-    if (url.endsWith('/api/paychecks/sync')) {
-      syncState.sync_in_progress = true;
-      syncState.percent = 5;
-      syncState.stage = 'Starting Paycheck Sync';
-      syncState.message = 'Connecting to Dayforce Earnings portal...';
-      syncState.requires_login = false;
-      if (typeof window.AndroidNative !== 'undefined' && typeof window.AndroidNative.startPaycheckSync === 'function') {
-        window.AndroidNative.startPaycheckSync();
-        return makeJsonResponse({ message: 'Android paycheck sync started' });
-      }
-      syncState.sync_in_progress = false;
-      return makeJsonResponse({ message: 'Paycheck sync requires updated APK' }, 501);
     }
 
     if (url.endsWith('/api/auth/status')) {

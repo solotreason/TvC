@@ -263,8 +263,9 @@ final class PortalHelper {
 
     /** Reads an entire file stream safely without mid-UTF-8 buffer splits. */
     static byte[] readFileFully(File file) throws IOException {
+        int initialCap = (int) Math.min(Math.max(file.length(), 1024L), 16L * 1024L * 1024L);
         try (FileInputStream fis = new FileInputStream(file);
-             ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
+             ByteArrayOutputStream bos = new ByteArrayOutputStream(initialCap)) {
             byte[] buf = new byte[8192];
             int n;
             while ((n = fis.read(buf)) != -1) {
@@ -299,18 +300,17 @@ final class PortalHelper {
             try (FileOutputStream fos = new FileOutputStream(tmp, false)) {
                 fos.write(bytes);
                 fos.flush();
+                try { fos.getFD().sync(); } catch (Exception ignoredSync) {}
             } catch (Exception ignored) {
-                // Fallback direct write if temp write fails
-                try (FileOutputStream fos = new FileOutputStream(target, false)) {
-                    fos.write(bytes);
-                    fos.flush();
-                } catch (Exception ignored2) {}
+                // Fail safe: never overwrite an existing good encrypted vault on temp write I/O error
+                try { tmp.delete(); } catch (Exception ignoredDel) {}
                 return;
             }
             if (!tmp.renameTo(target)) {
                 try (FileOutputStream fos = new FileOutputStream(target, false)) {
                     fos.write(bytes);
                     fos.flush();
+                    try { fos.getFD().sync(); } catch (Exception ignoredSync2) {}
                 } catch (Exception ignored) {}
                 tmp.delete();
             }
@@ -505,7 +505,9 @@ final class PortalHelper {
     private static WebResourceResponse buildHardenedAssetResponse(String mimeType, InputStream is) {
         java.util.Map<String, String> headers = new LinkedHashMap<>();
         headers.put("X-Content-Type-Options", "nosniff");
+        headers.put("X-Frame-Options", "DENY");
         headers.put("Referrer-Policy", "no-referrer");
+        headers.put("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
         if ("text/html".equals(mimeType)) {
             headers.put("Content-Security-Policy",
                     "default-src 'self'; "
@@ -914,7 +916,30 @@ final class PortalHelper {
         LinkedHashMap<String, JSONObject> map = new LinkedHashMap<>();
         putPaychecks(map, existing);
         putPaychecks(map, incoming);
-        List<JSONObject> list = new ArrayList<>(map.values());
+        // Deduplicate synthetic DF-* fallback IDs when a real numeric statement_id exists for the same pay_date + check_type + net_pay
+        LinkedHashMap<String, JSONObject> byFp = new LinkedHashMap<>();
+        for (JSONObject p : map.values()) {
+            String sid = p.optString("statement_id", "").trim();
+            String pd = p.optString("pay_date", "").trim();
+            String ct = p.optString("check_type", "Normal").trim().toLowerCase(Locale.US);
+            String net = String.format(Locale.US, "%.2f", p.optDouble("net_pay", 0.0));
+            String fp = pd + "|" + ct + "|" + net;
+            boolean isSyn = sid.startsWith("DF-");
+            if (!byFp.containsKey(fp)) {
+                byFp.put(fp, p);
+            } else {
+                JSONObject prev = byFp.get(fp);
+                boolean prevSyn = prev != null && prev.optString("statement_id", "").trim().startsWith("DF-");
+                if (prevSyn && !isSyn) {
+                    byFp.put(fp, p);
+                } else if (!prevSyn && isSyn) {
+                    // Keep real numeric statement ID
+                } else {
+                    byFp.put(fp + "|" + sid, p);
+                }
+            }
+        }
+        List<JSONObject> list = new ArrayList<>(byFp.values());
         Collections.sort(list, (a, b) -> {
             String ka = a.optString("pay_date", "") + "|" + a.optString("statement_id", "");
             String kb = b.optString("pay_date", "") + "|" + b.optString("statement_id", "");

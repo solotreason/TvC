@@ -6,7 +6,24 @@ let activeWeeksList = [];
 let allAuditLogs = [];
 let allCorrectionsList = [];
 let allPaychecksList = [];
+let hasLoadedArchiveWeeks = false;
+let hasLoadedPaychecks = false;
 let latestNotifiedTarget = null;
+
+async function fetchJsonWithTimeout(url, options = {}, timeoutMs = 12000) {
+  if (typeof AbortController === 'undefined') {
+    const res = await fetch(url, options);
+    return res.json();
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, Object.assign({}, options, { signal: controller.signal }));
+    return await res.json();
+  } finally {
+    clearTimeout(timer);
+  }
+}
 let pollStatusInterval = null;
 let isCheckingSyncStatus = false;
 let syncPollStartedAt = 0;
@@ -265,6 +282,7 @@ function formatDecimal(val) {
 
 // Format minutes diff for punch alterations
 function formatDiffMinutes(mins, fieldName) {
+  if (fieldName === 'Pay Code') return 'Changed';
   if (mins === 0 || mins === undefined || mins === null) return "—";
   const abs = Math.abs(mins);
   if (fieldName === 'Meal/Unpaid') {
@@ -324,9 +342,34 @@ function buildUnifiedArchiveEntries() {
   const entries = [];
   const usedWeekDates = new Set();
 
-  // 1. Add all synced paychecks (linking matched timecard week if available)
+  // Deduplicate paychecks by statement_id and collapse synthetic DF-* fallback IDs when a real numeric ID exists
+  const dedupById = new Map();
   (allPaychecksList || []).forEach(p => {
     if (!p || !isValidIsoYearDate(p.pay_date)) return;
+    const sid = String(p.statement_id || `${p.pay_date}|${p.check_type || 'Normal'}|${Number(p.net_pay || 0).toFixed(2)}`);
+    if (!dedupById.has(sid)) dedupById.set(sid, p);
+  });
+  const dedupByFp = new Map();
+  Array.from(dedupById.values()).forEach(p => {
+    const fp = `${p.pay_date}|${String(p.check_type || 'Normal').toLowerCase()}|${Number(p.net_pay || 0).toFixed(2)}`;
+    const isSynthetic = String(p.statement_id || '').startsWith('DF-');
+    if (!dedupByFp.has(fp)) {
+      dedupByFp.set(fp, p);
+    } else {
+      const prev = dedupByFp.get(fp);
+      const prevSynthetic = String(prev.statement_id || '').startsWith('DF-');
+      if (prevSynthetic && !isSynthetic) {
+        dedupByFp.set(fp, p);
+      } else if (!prevSynthetic && isSynthetic) {
+        // Keep real numeric statement ID
+      } else {
+        dedupByFp.set(`${fp}|${p.statement_id}`, p);
+      }
+    }
+  });
+
+  // 1. Add all synced paychecks (linking matched timecard week if available)
+  Array.from(dedupByFp.values()).forEach(p => {
     const matchedWeek = p.matched_week_end && knownWeeksByDate.has(p.matched_week_end)
       ? knownWeeksByDate.get(p.matched_week_end)
       : null;
@@ -372,14 +415,15 @@ function renderArchiveSection(preferredMonth = null, preferredYear = null) {
   const allEntries = buildUnifiedArchiveEntries();
 
   if (badge) {
-    const paycheckCount = (allPaychecksList || []).length;
-    const displayCount = paycheckCount > 0 ? paycheckCount : allEntries.length;
-    if (displayCount > 0) {
-      badge.textContent = String(displayCount);
-      badge.classList.remove('hidden');
-    } else {
-      badge.textContent = '0';
-      badge.classList.add('hidden');
+    const readyForExactBadge = (hasLoadedArchiveWeeks && hasLoadedPaychecks) || (hasLoadedPaychecks && allEntries.length > 0);
+    if (readyForExactBadge) {
+      if (allEntries.length > 0) {
+        badge.textContent = String(allEntries.length);
+        badge.classList.remove('hidden');
+      } else {
+        badge.textContent = '0';
+        badge.classList.add('hidden');
+      }
     }
   }
 
@@ -713,6 +757,7 @@ async function loadWeeks(preferredWeek = null, suppressNotify = false, fastIniti
     activeWeeksList = (Array.isArray(data.weeks) ? data.weeks : []).filter(w => w && isValidIsoYearDate(w.week_end_date));
     if (!fastInitial || (Array.isArray(data.archived_weeks) && data.archived_weeks.length > 0)) {
       archivedWeeksList = (Array.isArray(data.archived_weeks) ? data.archived_weeks : []).filter(w => w && isValidIsoYearDate(w.week_end_date));
+      if (!fastInitial) hasLoadedArchiveWeeks = true;
       renderArchiveSection();
     }
 
@@ -777,9 +822,10 @@ async function loadArchivedWeeksDeferred() {
     const data = await res.json();
     if (Array.isArray(data.archived_weeks)) {
       archivedWeeksList = data.archived_weeks.filter(w => w && isValidIsoYearDate(w.week_end_date));
-      renderArchiveSection();
     }
   } catch (e) { }
+  hasLoadedArchiveWeeks = true;
+  renderArchiveSection();
 }
 
 // In-Memory Week Details Cache for instant 0ms week toggling
@@ -1485,16 +1531,45 @@ function findModifierForAuditLog(auditLog) {
   const usDate = dateParts.length === 3 ? `${dateParts[1]}/${dateParts[2]}/${dateParts[0]}` : '';
   const usDateShort = dateParts.length === 3 ? `${parseInt(dateParts[1], 10)}/${parseInt(dateParts[2], 10)}/${dateParts[0]}` : '';
 
+  const shiftMs = dateParts.length === 3 ? Date.UTC(parseInt(dateParts[0], 10), parseInt(dateParts[1], 10) - 1, parseInt(dateParts[2], 10)) : null;
+  const weParts = String(auditLog.week_end_date || '').split('-');
+  const weekEndMs = weParts.length === 3 ? Date.UTC(parseInt(weParts[0], 10), parseInt(weParts[1], 10) - 1, parseInt(weParts[2], 10)) : shiftMs;
+
+  const parseCorrDateMs = (ts) => {
+    const s = String(ts || '');
+    const mIso = s.match(/(\d{4})-(\d{2})-(\d{2})/);
+    if (mIso) return Date.UTC(parseInt(mIso[1], 10), parseInt(mIso[2], 10) - 1, parseInt(mIso[3], 10));
+    const mUs = s.match(/(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+    if (mUs) return Date.UTC(parseInt(mUs[3], 10), parseInt(mUs[1], 10) - 1, parseInt(mUs[2], 10));
+    return null;
+  };
+
+  const isFieldMatch = (itemLower) =>
+    (fieldLower.includes('start') && (itemLower.includes('start') || itemLower.includes('in'))) ||
+    (fieldLower.includes('end') && (itemLower.includes('end') || itemLower.includes('out'))) ||
+    (fieldLower.includes('meal') && (itemLower.includes('meal') || itemLower.includes('unpaid') || itemLower.includes('lunch'))) ||
+    (fieldLower.includes('pay code') && (itemLower.includes('pay') || itemLower.includes('code')));
+
   const match = allCorrectionsList.find(c => {
     if (!c || !c.edited_by) return false;
     const itemLower = String(c.item || '').toLowerCase();
     const ts = String(c.timestamp || '');
-    const fieldMatches =
-      (fieldLower.includes('start') && (itemLower.includes('start') || itemLower.includes('in'))) ||
-      (fieldLower.includes('end') && (itemLower.includes('end') || itemLower.includes('out'))) ||
-      (fieldLower.includes('meal') && (itemLower.includes('meal') || itemLower.includes('unpaid') || itemLower.includes('lunch')));
     const dateMatches = (usDate && ts.includes(usDate)) || (usDateShort && ts.includes(usDateShort)) || (auditLog.date && ts.includes(auditLog.date));
-    return fieldMatches && dateMatches;
+    return isFieldMatch(itemLower) && dateMatches;
+  }) || allCorrectionsList.find(c => {
+    // Match next-morning supervisor edits by exact old/new punch value token within [shiftDate .. weekEnd + 3d]
+    if (!c || !c.edited_by) return false;
+    const oldAudit = String(auditLog.old_value || '').toLowerCase();
+    const newAudit = String(auditLog.new_value || '').toLowerCase();
+    const oldTok = String(c.old_val || '').trim().toLowerCase();
+    const newTok = String(c.new_val || '').trim().toLowerCase();
+    const valMatch = (oldTok.length >= 3 && oldAudit.includes(oldTok)) || (newTok.length >= 3 && newAudit.includes(newTok));
+    if (!valMatch) return false;
+    const corrMs = parseCorrDateMs(c.timestamp);
+    if (corrMs !== null && shiftMs !== null && weekEndMs !== null) {
+      return corrMs >= (shiftMs - 86400000) && corrMs <= (weekEndMs + 4 * 86400000);
+    }
+    return isFieldMatch(String(c.item || '').toLowerCase());
   }) || allCorrectionsList.find(c => {
     if (!c || !c.edited_by) return false;
     const ts = String(c.timestamp || '');
@@ -1511,17 +1586,26 @@ function renderAuditHistoryForCurrentWeek() {
     weekLabelEl.textContent = activeWeekEnd ? `Week Ending ${activeWeekEnd}` : 'Current Week';
   }
 
-  // Filter audit logs to ONLY the currently selected (affected) week
+  // Filter & deduplicate audit logs for ONLY the currently selected (affected) week
   let logs = [];
   if (activeWeekEnd) {
-    logs = allAuditLogs.filter(l => l.week_end_date === activeWeekEnd);
-    if (logs.length === 0 && currentWeekData && Array.isArray(currentWeekData.shifts)) {
+    const rawLogs = allAuditLogs.filter(l => l.week_end_date === activeWeekEnd);
+    if (rawLogs.length === 0 && currentWeekData && Array.isArray(currentWeekData.shifts)) {
       currentWeekData.shifts.forEach(s => {
         if (Array.isArray(s.audit_history)) {
-          s.audit_history.forEach(a => logs.push(a));
+          s.audit_history.forEach(a => rawLogs.push(a));
         }
       });
     }
+    const seenAuditKeys = new Set();
+    rawLogs.forEach(l => {
+      if (!l) return;
+      const k = `${l.week_end_date || activeWeekEnd}|${l.date || ''}|${l.field_name || ''}|${l.old_value || ''}|${l.new_value || ''}`;
+      if (!seenAuditKeys.has(k)) {
+        seenAuditKeys.add(k);
+        logs.push(l);
+      }
+    });
   }
 
   const badge = document.getElementById('auditBadge');
@@ -1841,8 +1925,7 @@ async function checkSyncStatus() {
         window.TimecardBridge.finishSync(false, 'Sync timed out. Please tap Sync or Log In to retry.', 0, false);
       }
     }
-    const res = await fetch('/api/status');
-    const data = await res.json();
+    const data = await fetchJsonWithTimeout('/api/status', {}, 12000);
     const banner = document.getElementById('statusBanner');
     const syncBtn = document.getElementById('syncBtn');
     const syncIcon = document.getElementById('syncIcon');
@@ -1957,10 +2040,11 @@ async function loadPaychecks() {
     if (!res.ok) return;
     const data = await res.json();
     allPaychecksList = (Array.isArray(data.paychecks) ? data.paychecks : []).filter(p => p && isValidIsoYearDate(p.pay_date));
-    renderArchiveSection();
   } catch (err) {
     console.warn('Could not load paychecks:', err);
   }
+  hasLoadedPaychecks = true;
+  renderArchiveSection();
 }
 
 // Tab navigation handler

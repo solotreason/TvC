@@ -42,6 +42,7 @@ STATIC_DIR = os.path.join(ROOT_DIR, "static")
 os.makedirs(STATIC_DIR, exist_ok=True)
 
 _DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+_STMT_ID_RE = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
 _GITHUB_REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 _DEFAULT_REPO = "solotreason/TvC"
 _ALLOWED_OTA_HOSTS = frozenset({
@@ -85,8 +86,8 @@ def _load_version_metadata() -> dict:
         except Exception:
             pass
     return {
-        "version": "2.5.4",
-        "build": 2026112601,
+        "version": "2.17.0",
+        "build": 2026122001,
         "github_repo": _DEFAULT_REPO,
         "ota_bundle_url": f"https://github.com/{_DEFAULT_REPO}/releases/latest/download/ota_bundle.zip",
         "apk_url": f"https://github.com/{_DEFAULT_REPO}/releases/latest/download/Timecard-Tracker.apk",
@@ -109,25 +110,27 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title="TvC - Timecard Viewer API",
-    version=str(_load_version_metadata().get("version", "2.5.2")),
+    version=str(_load_version_metadata().get("version", "2.17.0")),
     lifespan=lifespan,
 )
 
 
 @app.middleware("http")
 async def add_security_and_cache_headers(request, call_next):
-    # Origin-based CSRF protection on state-mutating requests
+    # Origin/Referer-based CSRF protection on state-mutating requests
     if request.method in ("POST", "PUT", "PATCH", "DELETE"):
+        req_host = (request.headers.get("host") or "").split(":")[0].lower()
+        allowed_hosts = {req_host, "localhost", "127.0.0.1"}
         origin = request.headers.get("origin")
-        if origin:
+        referer = request.headers.get("referer")
+        source_header = origin or referer
+        if source_header:
             try:
-                origin_host = (urllib.parse.urlparse(origin).hostname or "").lower()
-                req_host = (request.headers.get("host") or "").split(":")[0].lower()
-                allowed_hosts = {req_host, "localhost", "127.0.0.1"}
-                if not origin_host or origin_host not in allowed_hosts:
+                source_host = (urllib.parse.urlparse(source_header).hostname or "").lower()
+                if not source_host or source_host not in allowed_hosts:
                     return JSONResponse(status_code=403, content={"detail": "Cross-origin request blocked"})
             except Exception:
-                return JSONResponse(status_code=403, content={"detail": "Invalid Origin header"})
+                return JSONResponse(status_code=403, content={"detail": "Invalid Origin/Referer header"})
 
     response = await call_next(request)
     response.headers["X-Content-Type-Options"] = "nosniff"
@@ -407,11 +410,6 @@ def list_corrections():
     return {"corrections": corrections}
 
 
-class PaycheckSyncRequest(BaseModel):
-    headless: bool = True
-    max_details: int = Field(default=6, ge=0, le=52)
-
-
 @app.get("/api/paychecks")
 def list_paychecks():
     """Returns all synced & archived Dayforce paychecks reconciled against TvC timecard weeks."""
@@ -438,28 +436,11 @@ def list_paychecks():
     }
 
 
-def _execute_paycheck_sync(headless: bool, max_details: int):
-    global sync_in_progress
-    with sync_lock:
-        sync_in_progress = True
-        update_sync_progress(5, "Starting Paycheck Sync", "Connecting to Dayforce Earnings portal...")
-        try:
-            from .scraper import run_paycheck_sync
-            run_paycheck_sync(
-                headless=headless,
-                max_details=max_details,
-                progress_callback=update_sync_progress,
-            )
-        except Exception as e:
-            from .scraper import _scrub_portal_url
-            update_sync_progress(0, "Error", _scrub_portal_url(e), False)
-        finally:
-            sync_in_progress = False
-
-
 @app.get("/api/paychecks/{statement_id}/snapshot")
 def get_paycheck_snapshot(statement_id: str):
     """Returns the paycheck PDF snapshot image on-demand for a given statement_id."""
+    if not _STMT_ID_RE.match(statement_id or ""):
+        raise HTTPException(status_code=400, detail="Invalid statement ID")
     paychecks = get_all_paychecks(include_vault=True)
     for p in paychecks:
         if isinstance(p, dict) and str(p.get("statement_id") or "") == str(statement_id):
@@ -467,51 +448,6 @@ def get_paycheck_snapshot(statement_id: str):
             img = det.get("statement_image") if isinstance(det.get("statement_image"), str) else ""
             return {"statement_id": statement_id, "statement_image": img}
     return {"statement_id": statement_id, "statement_image": ""}
-
-
-@app.post("/api/paychecks/sync")
-def trigger_paycheck_sync(background_tasks: BackgroundTasks, req: Optional[PaycheckSyncRequest] = None):
-    if sync_in_progress:
-        return JSONResponse(status_code=409, content={"message": "A sync is already in progress"})
-    headless = True if req is None else req.headless
-    max_details = 6 if req is None else req.max_details
-    background_tasks.add_task(_execute_paycheck_sync, headless, max_details)
-    return {
-        "message": "Paycheck sync started in background",
-        "headless": headless,
-        "max_details": max_details,
-    }
-
-
-def _execute_legacy_paycheck_sync(headless: bool):
-    global sync_in_progress
-    with sync_lock:
-        sync_in_progress = True
-        update_sync_progress(5, "Starting Legacy Sync", "Connecting to Legacy Paycheck Archive...")
-        try:
-            from .scraper import run_legacy_paycheck_sync
-            run_legacy_paycheck_sync(
-                headless=headless,
-                batch_size=25,
-                progress_callback=update_sync_progress,
-            )
-        except Exception as e:
-            from .scraper import _scrub_portal_url
-            update_sync_progress(0, "Error", _scrub_portal_url(e), False)
-        finally:
-            sync_in_progress = False
-
-
-@app.post("/api/paychecks/sync-legacy")
-def trigger_legacy_paycheck_sync(background_tasks: BackgroundTasks, req: Optional[PaycheckSyncRequest] = None):
-    if sync_in_progress:
-        return JSONResponse(status_code=409, content={"message": "A sync is already in progress"})
-    headless = True if req is None else req.headless
-    background_tasks.add_task(_execute_legacy_paycheck_sync, headless)
-    return {
-        "message": "Legacy paycheck archive sync started in background",
-        "headless": headless,
-    }
 
 
 @app.get("/api/auth/status")

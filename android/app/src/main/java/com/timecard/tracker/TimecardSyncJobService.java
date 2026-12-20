@@ -40,6 +40,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Closed-app periodic JobService that scrapes updated timecard & time-off HTML in the background,
@@ -376,7 +377,17 @@ public class TimecardSyncJobService extends JobService {
                 "  } catch(e) { return JSON.stringify({ready: false}); }" +
                 "})();";
 
+        final AtomicBoolean portalAnswered = new AtomicBoolean(false);
+        final Runnable portalFallback = () -> {
+            if (!portalAnswered.compareAndSet(false, true)) return;
+            if (isFinished) return;
+            pollPortalReady(params, attempt + 1);
+        };
+        mainHandler.postDelayed(portalFallback, 3500);
+
         headlessWebView.evaluateJavascript(checkJs, raw -> {
+            if (!portalAnswered.compareAndSet(false, true)) return;
+            mainHandler.removeCallbacks(portalFallback);
             if (isFinished) return;
             try {
                 JSONObject res = new JSONObject(unquoteJsString(raw));
@@ -547,7 +558,17 @@ public class TimecardSyncJobService extends JobService {
                 "  } catch(e) { return JSON.stringify({ready: false}); }" +
                 "})();";
 
+        final AtomicBoolean timeOffAnswered = new AtomicBoolean(false);
+        final Runnable timeOffFallback = () -> {
+            if (!timeOffAnswered.compareAndSet(false, true)) return;
+            if (isFinished) return;
+            pollTimeOffReady(params, attempt + 1);
+        };
+        mainHandler.postDelayed(timeOffFallback, 3500);
+
         headlessWebView.evaluateJavascript(checkTimeOffJs, raw -> {
+            if (!timeOffAnswered.compareAndSet(false, true)) return;
+            mainHandler.removeCallbacks(timeOffFallback);
             if (isFinished) return;
             try {
                 JSONObject res = new JSONObject(unquoteJsString(raw));
@@ -650,7 +671,17 @@ public class TimecardSyncJobService extends JobService {
                 "  return JSON.stringify({ready: !loaderVis && !!cur && rows.length > 0, cur: cur});" +
                 "})();";
 
+        final AtomicBoolean rolloverAnswered = new AtomicBoolean(false);
+        final Runnable rolloverFallback = () -> {
+            if (!rolloverAnswered.compareAndSet(false, true)) return;
+            if (isFinished) return;
+            pollRolloverWeekReady(params, targetWeek, weekOptions, attempt + 1);
+        };
+        mainHandler.postDelayed(rolloverFallback, 3500);
+
         headlessWebView.evaluateJavascript(checkJs, raw -> {
+            if (!rolloverAnswered.compareAndSet(false, true)) return;
+            mainHandler.removeCallbacks(rolloverFallback);
             if (isFinished) return;
             try {
                 JSONObject obj = new JSONObject(unquoteJsString(raw));

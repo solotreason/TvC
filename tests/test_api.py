@@ -445,5 +445,73 @@ class TestAppEndpoints(unittest.TestCase):
         after_bytes = v_path.read_bytes() if v_path.exists() else None
         self.assertEqual(before_bytes, after_bytes)
 
+    def test_snapshot_endpoint_input_validation_and_csp_compliant_icons(self):
+        import os
+
+        # 1. Invalid statement_id (spaces/special chars) must be rejected with 400
+        res_bad = self.client.get("/api/paychecks/bad$id!script/snapshot")
+        self.assertEqual(res_bad.status_code, 400)
+
+        # Valid statement_id returns clean JSON
+        res_ok = self.client.get("/api/paychecks/394860150/snapshot")
+        self.assertEqual(res_ok.status_code, 200)
+        self.assertEqual(res_ok.json().get("statement_id"), "394860150")
+
+        # 2. FontAwesome stylesheet in static/index.html must NOT use CSP-blocked inline onload=
+        root_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        with open(os.path.join(root_dir, "static", "index.html"), "r", encoding="utf-8") as f:
+            html_src = f.read()
+        self.assertIn("font-awesome/6.5.1/css/all.min.css", html_src)
+        self.assertNotIn('onload="this.media=', html_src)
+
+    def test_pay_code_audit_and_no_false_meal_audit_on_clockout(self):
+        from backend.database import upsert_week, upsert_shift
+
+        upsert_week({
+            "week_end_date": "2026-12-26",
+            "status": "Pending",
+            "gross_pay": 0.0,
+            "total_hours": 0.0,
+            "last_updated_source": "AuditTest",
+        })
+        # 1. Clock-in-only shift (no end_time_dec yet, meal 0.0)
+        shift_in = {
+            "week_end_date": "2026-12-26",
+            "date": "2026-12-21",
+            "day_name": "Mon",
+            "pay_code": "PAY ACTUAL",
+            "start_time_dec": 8.0,
+            "start_time_clock": "8:00 AM",
+            "is_late": 0,
+            "end_time_dec": None,
+            "end_time_clock": None,
+            "meal_unpaid_hours": 0.0,
+            "pay_rate": 45.0,
+            "total_hours": 0.0,
+            "gross_pay": 0.0,
+        }
+        upsert_shift(shift_in)
+
+        # 2. Shift completes with normal 0.5h meal -> must NOT fire a false Meal/Unpaid audit
+        shift_done = dict(shift_in)
+        shift_done["end_time_dec"] = 17.5
+        shift_done["end_time_clock"] = "5:30 PM"
+        shift_done["meal_unpaid_hours"] = 0.5
+        shift_done["total_hours"] = 9.0
+        shift_done["gross_pay"] = 405.0
+        audits_clockout = []
+        upsert_shift(shift_done, new_audits_out=audits_clockout)
+        self.assertEqual([a["field_name"] for a in audits_clockout], [])
+
+        # 3. Retroactive supervisor Pay Code change -> MUST log Pay Code audit
+        shift_code_edit = dict(shift_done)
+        shift_code_edit["pay_code"] = "GUARANTEE"
+        audits_code = []
+        upsert_shift(shift_code_edit, new_audits_out=audits_code)
+        self.assertEqual(len(audits_code), 1)
+        self.assertEqual(audits_code[0]["field_name"], "Pay Code")
+        self.assertEqual(audits_code[0]["old_value"], "PAY ACTUAL")
+        self.assertEqual(audits_code[0]["new_value"], "GUARANTEE")
+
 if __name__ == "__main__":
     unittest.main()

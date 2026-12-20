@@ -3,20 +3,19 @@
  * Provides 100% offline capability for iPhone (iOS PWA), Android, and desktop browsers.
  * Caches core application shell, styles, scripts, brand icons, and recent API responses.
  */
-const CACHE_NAME = 'tvc-timecard-v1';
+const CACHE_NAME = 'tvc-timecard-v3';
 
 const STATIC_PRECACHE = [
   '/',
   '/static/manifest.json',
-  '/static/styles.css?v=12',
+  '/static/styles.css',
   '/static/tailwind.min.js',
-  '/static/app.js?v=14',
-  '/static/android_bridge.js?v=14',
+  '/static/app.js',
+  '/static/android_bridge.js',
   '/static/favicon.svg',
   '/static/favicon.png',
   '/static/icon-192.png',
-  '/static/icon-512.png',
-  '/static/logo.svg'
+  '/static/icon-512.png'
 ];
 
 // Install: Pre-cache core shell
@@ -47,6 +46,12 @@ self.addEventListener('activate', (event) => {
 
 // Fetch: Strategy depending on request type
 self.addEventListener('fetch', (event) => {
+  // Android standalone WebView serves local APK/OTA assets directly via shouldInterceptRequest;
+  // bypass Service Worker CacheStorage on appassets.local to prevent stale OTA shadowing and duplicate I/O.
+  if (self.location && self.location.hostname === 'appassets.local') {
+    return;
+  }
+
   const req = event.request;
   const url = new URL(req.url);
 
@@ -73,8 +78,8 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // 2. Dynamic status/auth/sync endpoints: Network-only (never stale-cache status)
-  if (url.pathname.startsWith('/api/status') || url.pathname.startsWith('/api/auth/') || url.pathname.startsWith('/api/ota/') || url.pathname.startsWith('/api/sync')) {
+  // 2. Dynamic status/auth/sync/snapshot endpoints: Network-only (never stale-cache status or unencrypted snapshots)
+  if (url.pathname.startsWith('/api/status') || url.pathname.startsWith('/api/auth/') || url.pathname.startsWith('/api/ota/') || url.pathname.startsWith('/api/sync') || url.pathname.endsWith('/snapshot')) {
     return;
   }
 

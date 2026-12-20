@@ -1,12 +1,12 @@
 {
   "version": "2.20.4",
-  "build": 2026122014,
+  "build": 2026122015,
   "min_apk_version": 1,
-  "release_notes": "Hide OTA update/APK rollback controls on Desktop, add clear X close button, and allow clicking backdrop or pressing Escape to close the modal.",
+  "release_notes": "Hide Check for Updates footer button on Web/Desktop (kept on native Android app only).",
   "github_repo": "solotreason/TvC",
   "ota_bundle_url": "https://github.com/solotreason/TvC/releases/latest/download/ota_bundle.zip",
   "apk_url": "https://github.com/solotreason/TvC/releases/latest/download/Timecard-Tracker.apk",
   "apk_build": 2026122013,
-  "ota_sha256": "1d67e05395bc2a47a7ab796c57aef0c2c11e894d6c6f92de6a290c445faaf130",
+  "ota_sha256": "13da8e8b2fa27bab6c01bb139add98424c9e7a41ea71581cf8945cc6bad3e9d5",
   "apk_sha256": "ea44a0a41cd538a6cc57c05d05e64c93f55758c25242f6228214cdaca7145158"
 }

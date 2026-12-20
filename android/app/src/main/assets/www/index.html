@@ -531,8 +531,8 @@
       <span class="font-semibold text-[#495057]" id="footerVersionBadge">v2.4.8</span>
       <span class="text-[#ced4da]">•</span>
       <span class="font-mono text-[#6c757d]" id="footerBuildBadge">Build 2026111407</span>
-      <span class="text-[#ced4da]">•</span>
-      <button id="checkOtaUpdateBtn" class="inline-flex items-center gap-1 text-[#0d6efd] hover:text-[#0b5ed7] font-semibold underline decoration-dotted cursor-pointer">
+      <span id="footerOtaSep" class="hidden text-[#ced4da]">•</span>
+      <button id="checkOtaUpdateBtn" class="hidden inline-flex items-center gap-1 text-[#0d6efd] hover:text-[#0b5ed7] font-semibold underline decoration-dotted cursor-pointer">
         <i class="fa-solid fa-cloud-arrow-down text-[10px]"></i> Check for Updates
       </button>
     </div>
@@ -561,10 +561,10 @@
       <div class="bg-[#1e293b] text-white px-4 py-3 flex items-center justify-between">
         <div class="flex items-center gap-2">
           <i class="fa-solid fa-cloud-arrow-down text-[#f59e0b]"></i>
-          <h3 id="otaModalTitle" class="font-bold text-sm">App Updates &amp; Live OTA</h3>
+          <h3 class="font-bold text-sm">App Updates &amp; Live OTA</h3>
         </div>
-        <button id="closeOtaModalBtn" type="button" aria-label="Close" class="text-white/80 hover:text-white hover:bg-white/10 w-7 h-7 rounded-md flex items-center justify-center text-sm font-bold leading-none transition cursor-pointer">
-          &#10005;
+        <button id="closeOtaModalBtn" class="text-slate-400 hover:text-white cursor-pointer">
+          <i class="fa-solid fa-xmark"></i>
         </button>
       </div>
       <div class="p-4 space-y-3.5 text-xs text-[#495057]">
@@ -575,9 +575,9 @@
           </div>
           <div class="flex justify-between">
             <span class="text-[#6c757d]">Web Bundle Build:</span>
-            <span class="font-mono text-[#1e293b]" id="otaModalBuild">2026122014</span>
+            <span class="font-mono text-[#1e293b]" id="otaModalBuild">2026122015</span>
           </div>
-          <div id="otaModalApkBuildRow" class="flex justify-between">
+          <div class="flex justify-between">
             <span class="text-[#6c757d]">Native APK Build:</span>
             <span class="font-mono text-[#1e293b]" id="otaModalApkBuild">2026122013</span>
           </div>
@@ -608,7 +608,7 @@
         </div>
         <div id="cloudSyncStatusMsg" class="hidden text-center text-[11px] text-slate-600"></div>
 
-        <div id="otaModalActions" class="flex flex-col gap-2 pt-1">
+        <div class="flex flex-col gap-2 pt-1">
           <button id="otaModalCheckBtn" class="w-full bg-[#1e293b] hover:bg-[#334155] text-white font-bold py-2 px-3 rounded-lg flex items-center justify-center gap-2 transition cursor-pointer">
             <i class="fa-solid fa-arrows-rotate"></i> Check GitHub for Updates
           </button>

@@ -16,7 +16,8 @@ A fast, private, personal web dashboard and standalone Android application for t
   - **Start Time**
   - **End Time**
   - **Meal / Unpaid Deduction**
-- **Minute-by-Minute Diffing**: Records the exact minute diff (e.g., `+4m later`, `-15m earlier`, `+15m meal added`) with timestamps.
+  - **Pay Code** (on already-worked active shifts)
+- **Minute-by-Minute Diffing & Supervisor Attribution**: Records the exact minute diff (e.g., `+4m later`, `-15m earlier`, `+15m meal added`) alongside who modified the punch and the portal reason code.
 - **Shift Highlighting**: Flags modified shifts with alert badges directly inside the Time Card table and the dedicated **Punch Change Audits** tab.
 
 ### 3. Clean Light Theme & Decimal Punch Format 🎨
@@ -37,17 +38,20 @@ A fast, private, personal web dashboard and standalone Android application for t
 ### 6. Smart Shift-Aware Closed-App Background Sync & Precision Notifications 🔔
 - **Closed-App Background Polling (`TimecardSyncJobService`)**: Runs automatically even when the app is completely closed:
   - **5–8m Prime Post-Shift Polling**: Checks rapidly around your typical shift end window or whenever an active clock-in punch is open.
-  - **10–12m Active Daytime Checks**: Keeps checking while today's shift is unposted, then throttles to **3h** once today's timecard or Option Day is posted (and **2h** overnight) with SHA-256 DOM fingerprint short-circuiting for near-zero battery usage.
-- **Precision Notifications**: Alerts strictly on:
+  - **10–12m Active Daytime Checks**: Keeps checking while today's shift is unposted, then throttles to **3h** once today's timecard or Option Day is posted (and **2h** overnight) with SHA-256 DOM fingerprint short-circuiting and a **60m failure backoff cooldown** after 3 consecutive errors for near-zero battery usage.
+- **Precision Notifications** (lock-screen redacted via `VISIBILITY_PRIVATE`): Alerts strictly on:
   1. **Completed Daily Timecards** (ignores clock-in-only punches until clock-out is posted).
-  2. **Supervisor Punch Modifications** (`Start Time`, `End Time`, `Meal/Unpaid`).
+  2. **Supervisor Punch Modifications** (`Start Time`, `End Time`, `Meal/Unpaid`, `Pay Code`).
   3. **Option Day Usage** (detected both when an `OPT`/`OPW` pay code posts on a daily timecard row and when your Time Off Viewer Option Day balance decreases).
 
-### 7. High-Performance Architecture ⚡
-- **Resource Blocking**: Automatically drops images, fonts, and heavy tracking pixels, speeding up page navigation by ~70%.
-- **Instant DOM Batch Expansion**: Expands all day accordions simultaneously in ~50ms via atomic DOM evaluation.
-- **Client-Side Week Caching & Shortcuts**: Switching between weeks in the dropdown is instantaneous ($0\text{ms}$ latency). Use `←` / `→` arrow keys to jump between consecutive weeks without touching your mouse.
-- **SQLite WAL Mode**: Write-Ahead Logging (`WAL`) allows concurrent reads during background sync writes with zero lock contention.
+### 7. Unified Historical Archive & Encrypted Paycheck Vault (2020–2026+) 🗄️
+- **Year → Month Archive**: Unifies historical timecard weeks with **2020–2025 legacy earnings statements** (monospace viewer) and **2026+ Dayforce official PDF statement snapshots** (zoomable viewer).
+- **Hardware-Backed Encryption at Rest (Android)**: `timecard_store_v4.json`, `timecard_archive_v1.json`, and each per-check PDF snapshot (`snap_<id>.enc`, loaded on-demand) are encrypted with fail-closed **Android Keystore AES-256-GCM** and written atomically with `fsync`.
+
+### 8. High-Performance & Hardened Architecture ⚡
+- **Resource Blocking & Fast First-Paint**: Drops non-essential trackers/assets during background scrapes and renders the active week from the lightweight store before deferring 6-year archive loading.
+- **Atomic SQLite & Vault I/O**: SQLite WAL mode with `busy_timeout`, single-transaction per-week writes, `PRAGMA optimize`, and `0600` atomic archive writes.
+- **Defense-in-Depth Security**: Strict CSP (`script-src 'self' 'unsafe-eval'`), `X-Frame-Options: DENY`, Origin/Referer CSRF validation, WebView focus/touch/origin isolation, and `assembleRelease` (`debuggable=false`) signed APKs with SHA-256 verification.
 
 ---
 
@@ -57,12 +61,11 @@ A fast, private, personal web dashboard and standalone Android application for t
 ```powershell
 python run.py
 ```
-Open **[http://localhost:8000](http://localhost:8000)** in your browser.
+Open **[http://127.0.0.1:8000](http://127.0.0.1:8000)** in your browser (binds to localhost by default).
 
 ### 2. Log In & Sync
 - **Single Auth Toggle**: Click **"Log In"** in the header to authenticate once; once signed in, the button switches to **"Log Out"**.
-- **Sync All Weeks**: Initial login automatically syncs your full multi-week history and leave bank.
-- **Current Week Sync**: Click **"Sync"** in the header to quickly refresh only the current pending week.
+- **Unified Sync**: Click **"Sync"** in the header to refresh current & past weeks, Time Off balances, Dayforce 2026+ PDF paycheck snapshots, and (one-time) 2020–2025 legacy paychecks.
 
 ### 3. Standalone Android App, Zero-Binary Git & SHA-256 GitHub Releases Pipeline 📱
 - **100% Standalone On-Phone Operation**: Runs natively without a background server (`com.timecard.tracker`).

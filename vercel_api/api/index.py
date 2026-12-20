@@ -76,6 +76,11 @@ class EncryptedSnapshotPayload(BaseModel):
     ciphertext: str = Field(..., min_length=32, max_length=_MAX_SNAP_BYTES)
 
 
+@app.get("/")
+def root():
+    return {"service": "TvC Cloud Vault API", "ok": True}
+
+
 @app.get("/health")
 def health():
     db = _get_db()

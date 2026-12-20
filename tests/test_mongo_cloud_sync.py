@@ -15,9 +15,13 @@ from backend.cloud_sync_client import (
     encrypt_e2e,
 )
 from backend.mongo_vault import (
+    PAYLOAD_ENC_PREFIX,
     decrypt_mongo_uri,
+    decrypt_payload_aes_gcm,
     encrypt_mongo_uri,
+    encrypt_payload_aes_gcm,
     generate_mongo_key,
+    generate_payload_key,
 )
 
 
@@ -45,6 +49,95 @@ class TestMongoUriEncryption(unittest.TestCase):
         enc = encrypt_mongo_uri("mongodb+srv://secret@host", k1)
         with self.assertRaises(Exception):
             decrypt_mongo_uri(enc, k2)
+
+    def test_aes_gcm_payload_roundtrip_and_tamper(self):
+        key_b64 = generate_payload_key()
+        key = base64.b64decode(key_b64)
+        self.assertEqual(len(key), 32)
+        payload = {"archived_weeks": [{"week_end_date": "2026-12-19", "gross_pay": 987.65}]}
+        blob = encrypt_payload_aes_gcm(payload, key)
+        self.assertTrue(blob.startswith(PAYLOAD_ENC_PREFIX))
+        self.assertEqual(decrypt_payload_aes_gcm(blob, key), payload)
+
+        wrong_key = base64.b64decode(generate_payload_key())
+        with self.assertRaises(Exception):
+            decrypt_payload_aes_gcm(blob, wrong_key)
+
+    def test_sync_cloud_archive_encrypts_vault_and_snapshots_and_upgrades_legacy_plaintext(self):
+        from unittest.mock import patch
+        import backend.mongo_vault as mv
+
+        class FakeColl:
+            def __init__(self, initial=None):
+                self.docs = list(initial or [])
+
+            def find_one(self, query):
+                for d in self.docs:
+                    if all(d.get(k) == v for k, v in query.items()):
+                        return dict(d)
+                return None
+
+            def update_one(self, query, update, upsert=False):
+                target = None
+                for d in self.docs:
+                    if all(d.get(k) == v for k, v in query.items()):
+                        target = d
+                        break
+                if target is None and upsert:
+                    target = dict(query)
+                    self.docs.append(target)
+                if target is not None:
+                    for k, v in (update.get("$set") or {}).items():
+                        target[k] = v
+                    for k in (update.get("$unset") or {}).keys():
+                        target.pop(k, None)
+
+        # Start with a legacy plaintext document in archive_vault
+        vault_coll = FakeColl([{
+            "emp_id": "E100",
+            "archived_weeks": [{"week_end_date": "2026-12-12", "gross_pay": 500.0}],
+            "week_details": {},
+            "audit_logs": [],
+            "corrections": [],
+            "paychecks": [],
+        }])
+        snaps_coll = FakeColl()
+        fake_db = {mv.COLLECTION_NAME: vault_coll, mv.SNAPSHOTS_COLLECTION: snaps_coll}
+        fake_client = {mv.DB_NAME: fake_db}
+
+        key_b64 = generate_payload_key()
+        with patch.dict(os.environ, {"MONGODB_ENCRYPTION_KEY": key_b64}), \
+             patch.object(mv, "get_mongo_client", return_value=fake_client):
+            res = mv.sync_cloud_archive(
+                emp_id="E100",
+                local_archived_weeks=[{"week_end_date": "2026-12-19", "gross_pay": 750.0}],
+                local_week_details={},
+                local_paychecks=[{
+                    "statement_id": "chk_999",
+                    "pay_date": "2026-12-19",
+                    "gross_pay": 750.0,
+                    "details": {"statement_image": "data:image/png;base64,AAAA"},
+                }],
+            )
+            self.assertTrue(res["success"])
+            # Merged legacy 2026-12-12 + new 2026-12-19
+            self.assertEqual(len(res["archived_weeks"]), 2)
+
+            # Stored vault doc must have encrypted_data and ZERO plaintext fields
+            stored_vault = vault_coll.docs[0]
+            self.assertTrue(stored_vault["encrypted_data"].startswith(PAYLOAD_ENC_PREFIX))
+            self.assertNotIn("archived_weeks", stored_vault)
+            self.assertNotIn("paychecks", stored_vault)
+
+            # Stored snapshot doc must have encrypted_data and NO plaintext statement_image
+            stored_snap = snaps_coll.docs[0]
+            self.assertTrue(stored_snap["encrypted_data"].startswith(PAYLOAD_ENC_PREFIX))
+            self.assertNotIn("statement_image", stored_snap)
+
+            # fetch_cloud_archive transparently decrypts
+            fetched = mv.fetch_cloud_archive("E100")
+            self.assertIsNotNone(fetched)
+            self.assertEqual(len(fetched["archived_weeks"]), 2)
 
 
 class TestE2ECrypto(unittest.TestCase):

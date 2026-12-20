@@ -99,3 +99,11 @@ Open **[http://127.0.0.1:8000](http://127.0.0.1:8000)** in your browser (binds t
 ```powershell
 python -m unittest discover tests
 ```
+
+### 5. MongoDB Encryption Configuration (`.env`, gitignored)
+- **Encrypted URI (`MONGODB_URI_ENC` + `MONGODB_KEY`)**: Fernet-encrypts your MongoDB connection string at rest.
+- **Direct Vault Payload & Snapshot Encryption (`MONGODB_ENCRYPTION_KEY`)**: When set to a 32-byte base64 key, `backend/mongo_vault.py` encrypts both `archive_vault` and `paycheck_snapshots` in MongoDB Atlas with **AES-256-GCM** (`TVC_GCM_V1:`), transparently upgrading any legacy plaintext documents on the next sync. Generate a key with:
+  ```powershell
+  python -c "import os, base64; print('MONGODB_ENCRYPTION_KEY=' + base64.b64encode(os.urandom(32)).decode())"
+  ```
+- **Android ↔ Desktop Cloud Sync (`TVC_E2E_V1:`)**: Android has no direct MongoDB driver and only syncs end-to-end encrypted (`PBKDF2-HMAC-SHA256` 150k + `AES-256-GCM`) blobs through `vercel_api/`.

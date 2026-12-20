@@ -3,6 +3,8 @@ MongoDB Cloud Vault Client for Timecard Tracker.
 Provides seamless cloud sync for multi-user historical timecard archives,
 ensuring past months and years are permanently preserved across phone switches (Android <-> iPhone).
 """
+import base64
+import json
 import os
 import re
 import threading
@@ -39,6 +41,82 @@ _load_env_file()
 DB_NAME = os.environ.get("MONGODB_DB_NAME", "timecard_tracker")
 COLLECTION_NAME = "archive_vault"
 SNAPSHOTS_COLLECTION = "paycheck_snapshots"
+PAYLOAD_ENC_PREFIX = "TVC_GCM_V1:"
+_GCM_NONCE_BYTES = 12
+
+
+def generate_payload_key() -> str:
+    """Generates a new 32-byte base64 AES-256-GCM key for MONGODB_ENCRYPTION_KEY."""
+    return base64.b64encode(os.urandom(32)).decode("ascii")
+
+
+def resolve_payload_key() -> Optional[bytes]:
+    """Resolves the 32-byte AES-256-GCM key from MONGODB_ENCRYPTION_KEY if configured."""
+    _load_env_file()
+    raw = (os.environ.get("MONGODB_ENCRYPTION_KEY") or "").strip()
+    if not raw:
+        return None
+    try:
+        key = base64.b64decode(raw)
+        if len(key) != 32:
+            print("[MongoDB] MONGODB_ENCRYPTION_KEY must decode to exactly 32 bytes")
+            return None
+        return key
+    except Exception:
+        print("[MongoDB] Invalid base64 in MONGODB_ENCRYPTION_KEY")
+        return None
+
+
+def encrypt_payload_aes_gcm(obj: Any, key: bytes) -> str:
+    """Encrypts a JSON-serializable object into TVC_GCM_V1:<nonce_b64>:<ct_b64> using AES-256-GCM."""
+    if not key or len(key) != 32:
+        raise ValueError("AES-256-GCM requires a 32-byte key")
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    nonce = os.urandom(_GCM_NONCE_BYTES)
+    plaintext = json.dumps(obj, separators=(",", ":")).encode("utf-8")
+    ct = AESGCM(key).encrypt(nonce, plaintext, None)
+    return (
+        PAYLOAD_ENC_PREFIX
+        + base64.b64encode(nonce).decode("ascii")
+        + ":"
+        + base64.b64encode(ct).decode("ascii")
+    )
+
+
+def decrypt_payload_aes_gcm(blob: str, key: bytes) -> Any:
+    """Decrypts a TVC_GCM_V1:<nonce_b64>:<ct_b64> blob back into the original Python object."""
+    if not blob or not blob.startswith(PAYLOAD_ENC_PREFIX):
+        raise ValueError("Invalid AES-GCM payload format")
+    if not key or len(key) != 32:
+        raise ValueError("AES-256-GCM requires a 32-byte key")
+    parts = blob[len(PAYLOAD_ENC_PREFIX):].split(":")
+    if len(parts) != 2:
+        raise ValueError("Malformed AES-GCM payload envelope")
+    nonce = base64.b64decode(parts[0])
+    ct = base64.b64decode(parts[1])
+    if len(nonce) != _GCM_NONCE_BYTES or len(ct) < 17:
+        raise ValueError("Invalid AES-GCM nonce or ciphertext length")
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    pt = AESGCM(key).decrypt(nonce, ct, None)
+    return json.loads(pt.decode("utf-8"))
+
+
+def _unpack_archive_doc(doc: Dict[str, Any], payload_key: Optional[bytes]) -> Dict[str, Any]:
+    """Unpacks either an AES-GCM encrypted archive doc or a legacy plaintext doc."""
+    if not isinstance(doc, dict):
+        return {}
+    enc_blob = doc.get("encrypted_data")
+    if isinstance(enc_blob, str) and enc_blob.startswith(PAYLOAD_ENC_PREFIX):
+        if not payload_key:
+            raise ValueError("Encrypted MongoDB vault found but MONGODB_ENCRYPTION_KEY is not set")
+        unpacked = decrypt_payload_aes_gcm(enc_blob, payload_key)
+        if isinstance(unpacked, dict):
+            unpacked.setdefault("emp_id", doc.get("emp_id"))
+            if doc.get("last_synced_at"):
+                unpacked.setdefault("last_synced_at", doc.get("last_synced_at"))
+            return unpacked
+        return {}
+    return doc
 
 
 def generate_mongo_key() -> str:
@@ -148,8 +226,10 @@ def sync_cloud_archive(
         db = client[db_name]
         coll = db[COLLECTION_NAME]
 
-        # 1. Fetch existing cloud record for this employee
-        doc = coll.find_one({"emp_id": emp_id}) or {}
+        # 1. Fetch existing cloud record for this employee (supports encrypted & legacy plaintext docs)
+        payload_key = resolve_payload_key()
+        raw_doc = coll.find_one({"emp_id": emp_id}) or {}
+        doc = _unpack_archive_doc(raw_doc, payload_key)
         cloud_weeks = doc.get("archived_weeks", [])
         cloud_details = doc.get("week_details", {})
         cloud_audits = doc.get("audit_logs", [])
@@ -231,9 +311,10 @@ def sync_cloud_archive(
             reverse=True,
         )
 
-        # 4c. Store heavy per-check PDF snapshots in dedicated paycheck_snapshots collection
+        # 4c. Store heavy per-check PDF snapshots in dedicated paycheck_snapshots collection (encrypted when key is set)
         snaps_coll = db[SNAPSHOTS_COLLECTION]
         compact_paychecks: List[Dict[str, Any]] = []
+        now_iso = datetime.now(timezone.utc).isoformat()
         for p in merged_paychecks:
             pc = dict(p)
             sid = str(pc.get("statement_id") or "").strip()
@@ -241,18 +322,33 @@ def sync_cloud_archive(
             img = det.get("statement_image") if isinstance(det.get("statement_image"), str) else ""
             if sid and img.startswith("data:image/"):
                 try:
-                    snaps_coll.update_one(
-                        {"emp_id": emp_id, "statement_id": sid},
-                        {
-                            "$set": {
-                                "emp_id": emp_id,
-                                "statement_id": sid,
-                                "statement_image": img,
-                                "updated_at": datetime.now(timezone.utc).isoformat(),
-                            }
-                        },
-                        upsert=True,
-                    )
+                    if payload_key:
+                        snaps_coll.update_one(
+                            {"emp_id": emp_id, "statement_id": sid},
+                            {
+                                "$set": {
+                                    "emp_id": emp_id,
+                                    "statement_id": sid,
+                                    "encrypted_data": encrypt_payload_aes_gcm(img, payload_key),
+                                    "updated_at": now_iso,
+                                },
+                                "$unset": {"statement_image": ""},
+                            },
+                            upsert=True,
+                        )
+                    else:
+                        snaps_coll.update_one(
+                            {"emp_id": emp_id, "statement_id": sid},
+                            {
+                                "$set": {
+                                    "emp_id": emp_id,
+                                    "statement_id": sid,
+                                    "statement_image": img,
+                                    "updated_at": now_iso,
+                                }
+                            },
+                            upsert=True,
+                        )
                 except Exception:
                     pass
                 det["has_snapshot"] = True
@@ -260,22 +356,52 @@ def sync_cloud_archive(
             pc["details"] = det
             compact_paychecks.append(pc)
 
-        # 5. Upsert compact archive back to MongoDB (never exceeds 16 MB doc limit)
-        coll.update_one(
-            {"emp_id": emp_id},
-            {
-                "$set": {
-                    "emp_id": emp_id,
+        # 5. Upsert compact archive back to MongoDB (AES-256-GCM encrypted when MONGODB_ENCRYPTION_KEY is set)
+        if payload_key:
+            encrypted_blob = encrypt_payload_aes_gcm(
+                {
                     "archived_weeks": sorted_weeks,
                     "week_details": merged_details,
                     "audit_logs": merged_audits,
                     "corrections": merged_corrs,
                     "paychecks": compact_paychecks,
-                    "last_synced_at": datetime.now(timezone.utc).isoformat()
-                }
-            },
-            upsert=True
-        )
+                },
+                payload_key,
+            )
+            coll.update_one(
+                {"emp_id": emp_id},
+                {
+                    "$set": {
+                        "emp_id": emp_id,
+                        "encrypted_data": encrypted_blob,
+                        "last_synced_at": now_iso,
+                    },
+                    "$unset": {
+                        "archived_weeks": "",
+                        "week_details": "",
+                        "audit_logs": "",
+                        "corrections": "",
+                        "paychecks": "",
+                    },
+                },
+                upsert=True,
+            )
+        else:
+            coll.update_one(
+                {"emp_id": emp_id},
+                {
+                    "$set": {
+                        "emp_id": emp_id,
+                        "archived_weeks": sorted_weeks,
+                        "week_details": merged_details,
+                        "audit_logs": merged_audits,
+                        "corrections": merged_corrs,
+                        "paychecks": compact_paychecks,
+                        "last_synced_at": now_iso,
+                    }
+                },
+                upsert=True,
+            )
 
         return {
             "success": True,
@@ -302,7 +428,7 @@ def sync_cloud_archive(
 
 
 def fetch_cloud_archive(emp_id: str) -> Optional[Dict[str, Any]]:
-    """Fetches cloud archive records for emp_id if available."""
+    """Fetches cloud archive records for emp_id, transparently decrypting AES-256-GCM payloads."""
     if not emp_id:
         emp_id = "default_user"
     client = get_mongo_client()
@@ -315,7 +441,7 @@ def fetch_cloud_archive(emp_id: str) -> Optional[Dict[str, Any]]:
         doc = coll.find_one({"emp_id": emp_id})
         if doc:
             doc.pop("_id", None)
-            return doc
+            return _unpack_archive_doc(doc, resolve_payload_key())
     except Exception as e:
         print(f"[MongoDB] Fetch error: {_sanitize_error(e)}")
     return None

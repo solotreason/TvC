@@ -712,6 +712,18 @@ def check_ota_updates():
     }
 
 
+@app.get("/api/github-vault/status")
+def get_github_vault_status():
+    from .github_vault_sync import get_github_vault_config
+    return get_github_vault_config()
+
+
+@app.post("/api/github-vault/sync")
+def run_github_vault_sync():
+    from .github_vault_sync import sync_with_github_vault
+    return sync_with_github_vault()
+
+
 @app.get("/sw.js")
 def serve_service_worker():
     sw_file = os.path.join(STATIC_DIR, "sw.js")

@@ -2013,6 +2013,15 @@
       });
     }
 
+    if (url.endsWith('/api/github-vault/status')) {
+      try {
+        if (typeof window.AndroidNative !== 'undefined' && typeof window.AndroidNative.getGithubVaultConfigJson === 'function') {
+          return makeJsonResponse(JSON.parse(window.AndroidNative.getGithubVaultConfigJson() || '{}'));
+        }
+      } catch (e) {}
+      return makeJsonResponse({ configured: false, repo: '', has_token: false, has_passphrase: false });
+    }
+
     if (url.endsWith('/api/status')) {
       return makeJsonResponse({
         sync_in_progress: syncState.sync_in_progress,

@@ -74,8 +74,8 @@ public class MainActivity extends Activity {
     private static final String PREF_DAYFORCE_HISTORY_SYNCED = "dayforce_history_synced_v4";
     private static final String PREF_LAST_DAYFORCE_CHECK_MS = "last_dayforce_check_ms_v4";
     private static final long DAYFORCE_RECHECK_COOLDOWN_MS = 12L * 60L * 60L * 1000L;
-    private static final long APP_BASE_BUILD = 2026122007L;
-    private static final String APP_BASE_VERSION = "2.18.1";
+    private static final long APP_BASE_BUILD = 2026122009L;
+    private static final String APP_BASE_VERSION = "2.19.0";
 
     private static final int MAX_ZIP_ENTRIES = 256;
     private static final long MAX_ZIP_TOTAL_BYTES = 50L * 1024L * 1024L;
@@ -1226,6 +1226,18 @@ public class MainActivity extends Activity {
                     scraperWebView.loadUrl("about:blank");
                 }
             } catch (Exception ignored) {}
+
+            // Silently mirror to Private GitHub E2E Vault after a successful sync when configured
+            if (success && weeksSynced > 0) {
+                new Thread(() -> {
+                    try {
+                        JSONObject cfg = new JSONObject(PortalHelper.getGithubVaultConfigPublicJson(MainActivity.this));
+                        if (cfg.optBoolean("configured", false)) {
+                            PortalHelper.syncWithGithubVault(MainActivity.this);
+                        }
+                    } catch (Exception ignored) {}
+                }).start();
+            }
         });
     }
 
@@ -3123,6 +3135,31 @@ public class MainActivity extends Activity {
                     dashboardWebView.reload();
                 }
             });
+        }
+
+        @JavascriptInterface
+        public String getGithubVaultConfigJson() {
+            return PortalHelper.getGithubVaultConfigPublicJson(MainActivity.this);
+        }
+
+        @JavascriptInterface
+        public String saveGithubVaultConfig(String repo, String token, String passphrase) {
+            return PortalHelper.saveGithubVaultConfig(MainActivity.this, repo, token, passphrase);
+        }
+
+        @JavascriptInterface
+        public void runGithubVaultSyncNow() {
+            new Thread(() -> {
+                String resJson = PortalHelper.syncWithGithubVault(MainActivity.this);
+                mainHandler.post(() -> {
+                    if (dashboardWebView != null) {
+                        dashboardWebView.evaluateJavascript(
+                                "if(window.onGithubVaultSyncResult){window.onGithubVaultSyncResult(" + resJson + ");}",
+                                null
+                        );
+                    }
+                });
+            }).start();
         }
     }
 }

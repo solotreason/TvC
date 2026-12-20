@@ -30,8 +30,12 @@ import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyStore;
+import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
@@ -44,7 +48,10 @@ import java.util.Set;
 import javax.crypto.Cipher;
 import javax.crypto.KeyGenerator;
 import javax.crypto.SecretKey;
+import javax.crypto.SecretKeyFactory;
 import javax.crypto.spec.GCMParameterSpec;
+import javax.crypto.spec.PBEKeySpec;
+import javax.crypto.spec.SecretKeySpec;
 
 /**
  * Shared portal URL resolution, synchronized atomic disk storage, WebView asset/auth helpers,
@@ -58,6 +65,7 @@ final class PortalHelper {
     static final String ARCHIVE_FILENAME = "timecard_archive_v1.json";
     static final String AUTH_MARKER_FILENAME = "portal_auth_v4.flag";
     static final String PORTAL_CFG_FILENAME = "portal_config.json";
+    static final String GITHUB_VAULT_CFG_FILENAME = "github_vault_cfg.json";
     static final String OTA_DIR_NAME = "ota_bundle";
     static final String PREFS_NAME = "tvc_prefs";
     static final String PREF_LAST_BG_SYNC_MS = "last_bg_sync_ms";
@@ -107,6 +115,7 @@ final class PortalHelper {
         if (filename == null) return false;
         return STORE_FILENAME.equals(filename)
                 || ARCHIVE_FILENAME.equals(filename)
+                || GITHUB_VAULT_CFG_FILENAME.equals(filename)
                 || (filename.startsWith(SNAPSHOT_PREFIX) && filename.endsWith(SNAPSHOT_SUFFIX));
     }
 
@@ -1072,6 +1081,480 @@ final class PortalHelper {
                 }
                 context.startActivity(fallback);
             } catch (Exception ignored) {}
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Zero-Knowledge Private GitHub Repo E2E Vault Sync (PBKDF2-HMAC-SHA256 + AES-256-GCM)
+    // -------------------------------------------------------------------------
+    private static final String E2E_PREFIX = "TVC_E2E_V1:";
+    private static final int E2E_PBKDF2_ITERS = 150_000;
+    private static final int E2E_SALT_BYTES = 16;
+    private static final int E2E_IV_BYTES = 12;
+    private static final String GITHUB_API_BASE = "https://api.github.com/repos";
+
+    static boolean isValidGithubRepo(String repo) {
+        if (repo == null) return false;
+        String r = repo.trim();
+        return r.matches("^[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}$");
+    }
+
+    private static SecretKeySpec deriveE2eKey(String passphrase, byte[] salt) throws Exception {
+        PBEKeySpec spec = new PBEKeySpec(passphrase.toCharArray(), salt, E2E_PBKDF2_ITERS, 256);
+        try {
+            SecretKeyFactory skf = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256");
+            byte[] raw = skf.generateSecret(spec).getEncoded();
+            return new SecretKeySpec(raw, "AES");
+        } finally {
+            spec.clearPassword();
+        }
+    }
+
+    static String encryptE2e(String plaintext, String passphrase) throws Exception {
+        if (passphrase == null || passphrase.isEmpty()) {
+            throw new IllegalArgumentException("Vault passphrase required");
+        }
+        SecureRandom rng = new SecureRandom();
+        byte[] salt = new byte[E2E_SALT_BYTES];
+        byte[] iv = new byte[E2E_IV_BYTES];
+        rng.nextBytes(salt);
+        rng.nextBytes(iv);
+        SecretKeySpec key = deriveE2eKey(passphrase, salt);
+        Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+        cipher.init(Cipher.ENCRYPT_MODE, key, new GCMParameterSpec(GCM_TAG_BITS, iv));
+        byte[] ct = cipher.doFinal(plaintext.getBytes(StandardCharsets.UTF_8));
+        return E2E_PREFIX
+                + Base64.encodeToString(salt, Base64.NO_WRAP)
+                + ":"
+                + Base64.encodeToString(iv, Base64.NO_WRAP)
+                + ":"
+                + Base64.encodeToString(ct, Base64.NO_WRAP);
+    }
+
+    static String decryptE2e(String blob, String passphrase) throws Exception {
+        if (blob == null || !blob.startsWith(E2E_PREFIX)) {
+            throw new IllegalArgumentException("Invalid E2E ciphertext format");
+        }
+        if (passphrase == null || passphrase.isEmpty()) {
+            throw new IllegalArgumentException("Vault passphrase required");
+        }
+        String[] parts = blob.substring(E2E_PREFIX.length()).split(":");
+        if (parts.length != 3) {
+            throw new IllegalArgumentException("Malformed E2E envelope");
+        }
+        byte[] salt = Base64.decode(parts[0], Base64.DEFAULT);
+        byte[] iv = Base64.decode(parts[1], Base64.DEFAULT);
+        byte[] ct = Base64.decode(parts[2], Base64.DEFAULT);
+        if (salt.length != E2E_SALT_BYTES || iv.length != E2E_IV_BYTES || ct.length < 17) {
+            throw new IllegalArgumentException("Invalid E2E parameters");
+        }
+        SecretKeySpec key = deriveE2eKey(passphrase, salt);
+        Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+        cipher.init(Cipher.DECRYPT_MODE, key, new GCMParameterSpec(GCM_TAG_BITS, iv));
+        byte[] pt = cipher.doFinal(ct);
+        return new String(pt, StandardCharsets.UTF_8);
+    }
+
+    static String getGithubVaultConfigPublicJson(Context context) {
+        try {
+            JSONObject out = new JSONObject();
+            String raw = readFileString(context, GITHUB_VAULT_CFG_FILENAME);
+            if (raw != null && !raw.trim().isEmpty()) {
+                JSONObject cfg = new JSONObject(raw);
+                String repo = cfg.optString("repo", "").trim();
+                String token = cfg.optString("token", "").trim();
+                String pass = cfg.optString("passphrase", "").trim();
+                out.put("configured", isValidGithubRepo(repo) && !token.isEmpty() && !pass.isEmpty());
+                out.put("repo", repo);
+                out.put("has_token", !token.isEmpty());
+                out.put("has_passphrase", !pass.isEmpty());
+                return out.toString();
+            }
+            out.put("configured", false);
+            out.put("repo", "");
+            out.put("has_token", false);
+            out.put("has_passphrase", false);
+            return out.toString();
+        } catch (Exception e) {
+            return "{\"configured\":false,\"repo\":\"\",\"has_token\":false,\"has_passphrase\":false}";
+        }
+    }
+
+    static String saveGithubVaultConfig(Context context, String repo, String token, String passphrase) {
+        try {
+            String cleanRepo = repo == null ? "" : repo.trim().replaceAll("^/+|/+$", "");
+            String cleanToken = token == null ? "" : token.trim();
+            String cleanPass = passphrase == null ? "" : passphrase.trim();
+
+            if (cleanRepo.isEmpty() && cleanToken.isEmpty() && cleanPass.isEmpty()) {
+                try { new File(context.getFilesDir(), GITHUB_VAULT_CFG_FILENAME).delete(); } catch (Exception ignored) {}
+                return "{\"success\":true,\"configured\":false,\"cleared\":true}";
+            }
+
+            // Preserve existing secret fields if user leaves them blank while editing repo
+            try {
+                String existingRaw = readFileString(context, GITHUB_VAULT_CFG_FILENAME);
+                if (existingRaw != null && !existingRaw.trim().isEmpty()) {
+                    JSONObject existing = new JSONObject(existingRaw);
+                    if (cleanToken.isEmpty()) cleanToken = existing.optString("token", "").trim();
+                    if (cleanPass.isEmpty()) cleanPass = existing.optString("passphrase", "").trim();
+                }
+            } catch (Exception ignored) {}
+
+            if (!isValidGithubRepo(cleanRepo)) {
+                return "{\"success\":false,\"error\":\"Repo must be in owner/repo format (e.g. solotreason/TvC-Vault)\"}";
+            }
+            if (cleanToken.isEmpty() || cleanPass.isEmpty()) {
+                return "{\"success\":false,\"error\":\"GitHub Token and Vault Passphrase are both required\"}";
+            }
+
+            JSONObject cfg = new JSONObject();
+            cfg.put("repo", cleanRepo);
+            cfg.put("token", cleanToken);
+            cfg.put("passphrase", cleanPass);
+            writeTextFileAtomic(context, GITHUB_VAULT_CFG_FILENAME, cfg.toString());
+            return "{\"success\":true,\"configured\":true}";
+        } catch (Exception e) {
+            return "{\"success\":false,\"error\":\"Failed to save config\"}";
+        }
+    }
+
+    private static final class HttpResult {
+        final int code;
+        final String body;
+        HttpResult(int code, String body) {
+            this.code = code;
+            this.body = body;
+        }
+    }
+
+    private static HttpResult githubApiRequest(String method, String urlStr, String token, String jsonBody) throws Exception {
+        HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
+        conn.setRequestMethod(method);
+        conn.setConnectTimeout(15_000);
+        conn.setReadTimeout(25_000);
+        conn.setInstanceFollowRedirects(false);
+        conn.setRequestProperty("Authorization", "Bearer " + token);
+        conn.setRequestProperty("Accept", "application/vnd.github+json");
+        conn.setRequestProperty("X-GitHub-Api-Version", "2022-11-28");
+        conn.setRequestProperty("User-Agent", "TvC-VaultSync-Android/2.19.0");
+        if (jsonBody != null) {
+            conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+            conn.setDoOutput(true);
+            byte[] outBytes = jsonBody.getBytes(StandardCharsets.UTF_8);
+            try (OutputStream os = conn.getOutputStream()) {
+                os.write(outBytes);
+            }
+        }
+        int code = conn.getResponseCode();
+        InputStream is = (code >= 200 && code < 300) ? conn.getInputStream() : conn.getErrorStream();
+        String body = "";
+        if (is != null) {
+            try {
+                ByteArrayOutputStream baos = new ByteArrayOutputStream();
+                byte[] buf = new byte[8192];
+                int n;
+                int total = 0;
+                while ((n = is.read(buf)) != -1) {
+                    total += n;
+                    if (total > 20 * 1024 * 1024) break;
+                    baos.write(buf, 0, n);
+                }
+                body = new String(baos.toByteArray(), StandardCharsets.UTF_8);
+            } finally {
+                try { is.close(); } catch (Exception ignored) {}
+            }
+        }
+        conn.disconnect();
+        return new HttpResult(code, body);
+    }
+
+    private static final class GithubFileRead {
+        final int status;
+        final String text;
+        final String sha;
+        GithubFileRead(int status, String text, String sha) {
+            this.status = status;
+            this.text = text;
+            this.sha = sha;
+        }
+    }
+
+    private static GithubFileRead readGithubTextFile(String repo, String path, String token) throws Exception {
+        HttpResult res = githubApiRequest("GET", GITHUB_API_BASE + "/" + repo + "/contents/" + path, token, null);
+        if (res.code == 404) return new GithubFileRead(404, null, null);
+        if (res.code != 200 || res.body == null || res.body.isEmpty()) {
+            return new GithubFileRead(res.code, null, null);
+        }
+        JSONObject obj = new JSONObject(res.body);
+        String sha = obj.optString("sha", "").trim();
+        String b64 = obj.optString("content", "").replaceAll("\\s+", "");
+        if (b64.isEmpty() && !sha.isEmpty()) {
+            HttpResult blobRes = githubApiRequest("GET", GITHUB_API_BASE + "/" + repo + "/git/blobs/" + sha, token, null);
+            if (blobRes.code == 200 && blobRes.body != null && !blobRes.body.isEmpty()) {
+                JSONObject bObj = new JSONObject(blobRes.body);
+                b64 = bObj.optString("content", "").replaceAll("\\s+", "");
+            }
+        }
+        if (b64.isEmpty()) return new GithubFileRead(200, "", sha);
+        String text = new String(Base64.decode(b64, Base64.DEFAULT), StandardCharsets.UTF_8);
+        return new GithubFileRead(200, text, sha);
+    }
+
+    private static int writeGithubTextFile(String repo, String path, String token, String textContent, String message, String sha) throws Exception {
+        JSONObject payload = new JSONObject();
+        payload.put("message", message);
+        payload.put("content", Base64.encodeToString(textContent.getBytes(StandardCharsets.UTF_8), Base64.NO_WRAP));
+        if (sha != null && !sha.isEmpty()) {
+            payload.put("sha", sha);
+        }
+        HttpResult res = githubApiRequest("PUT", GITHUB_API_BASE + "/" + repo + "/contents/" + path, token, payload.toString());
+        return res.code;
+    }
+
+    static String syncWithGithubVault(Context context) {
+        try {
+            String cfgRaw = readFileString(context, GITHUB_VAULT_CFG_FILENAME);
+            if (cfgRaw == null || cfgRaw.trim().isEmpty()) {
+                return "{\"success\":false,\"configured\":false,\"error\":\"Private GitHub Vault not configured\"}";
+            }
+            JSONObject cfg = new JSONObject(cfgRaw);
+            String repo = cfg.optString("repo", "").trim();
+            String token = cfg.optString("token", "").trim();
+            String passphrase = cfg.optString("passphrase", "").trim();
+            if (!isValidGithubRepo(repo) || token.isEmpty() || passphrase.isEmpty()) {
+                return "{\"success\":false,\"configured\":false,\"error\":\"Incomplete Private GitHub Vault settings\"}";
+            }
+
+            // 1. Pull remote vault.enc
+            JSONObject remoteVault = new JSONObject();
+            String vaultSha = null;
+            GithubFileRead vRead = readGithubTextFile(repo, "vault.enc", token);
+            if (vRead.status != 200 && vRead.status != 404) {
+                return "{\"success\":false,\"configured\":true,\"error\":\"GitHub read failed (HTTP " + vRead.status + ")\"}";
+            }
+            vaultSha = vRead.sha;
+            if (vRead.status == 200 && vRead.text != null && !vRead.text.trim().isEmpty()) {
+                try {
+                    remoteVault = new JSONObject(decryptE2e(vRead.text.trim(), passphrase));
+                } catch (Exception decEx) {
+                    return "{\"success\":false,\"configured\":true,\"error\":\"Decryption failed — check Vault Passphrase\"}";
+                }
+            }
+
+            // 2. List remote snapshots/ directory
+            Set<String> remoteSnapIds = new HashSet<>();
+            try {
+                HttpResult listRes = githubApiRequest("GET", GITHUB_API_BASE + "/" + repo + "/contents/snapshots", token, null);
+                if (listRes.code == 200 && listRes.body != null && listRes.body.trim().startsWith("[")) {
+                    JSONArray arr = new JSONArray(listRes.body);
+                    for (int i = 0; i < arr.length(); i++) {
+                        JSONObject item = arr.optJSONObject(i);
+                        if (item == null) continue;
+                        String name = item.optString("name", "");
+                        if (name.endsWith(".enc")) {
+                            String sid = name.substring(0, name.length() - 4);
+                            if (sid.matches("^[A-Za-z0-9_.-]{1,64}$")) {
+                                remoteSnapIds.add(sid);
+                            }
+                        }
+                    }
+                }
+            } catch (Exception ignored) {}
+
+            // 3. Load local archive vault
+            JSONObject localVault = new JSONObject();
+            String localArchRaw = readFileString(context, ARCHIVE_FILENAME);
+            if (localArchRaw != null && !localArchRaw.trim().isEmpty()) {
+                try {
+                    localVault = new JSONObject(localArchRaw);
+                } catch (Exception ignored) {}
+            }
+
+            // 4. Merge local + remote vaults
+            String empId = localVault.optString("emp_id", "").trim();
+            if (empId.isEmpty()) empId = remoteVault.optString("emp_id", "").trim();
+
+            // Weeks
+            LinkedHashMap<String, JSONObject> weeksMap = new LinkedHashMap<>();
+            JSONArray[] weekSources = new JSONArray[]{
+                    remoteVault.optJSONArray("archived_weeks"),
+                    localVault.optJSONArray("archived_weeks")
+            };
+            for (JSONArray src : weekSources) {
+                if (src == null) continue;
+                for (int i = 0; i < src.length(); i++) {
+                    JSONObject w = src.optJSONObject(i);
+                    if (w != null && !w.optString("week_end_date", "").isEmpty()) {
+                        weeksMap.put(w.optString("week_end_date"), w);
+                    }
+                }
+            }
+            List<JSONObject> weeksList = new ArrayList<>(weeksMap.values());
+            Collections.sort(weeksList, (a, b) -> b.optString("week_end_date", "").compareTo(a.optString("week_end_date", "")));
+            JSONArray mergedWeeks = new JSONArray();
+            for (JSONObject w : weeksList) mergedWeeks.put(w);
+
+            // Week details
+            JSONObject mergedDetails = new JSONObject();
+            JSONObject[] detailSources = new JSONObject[]{
+                    remoteVault.optJSONObject("week_details"),
+                    localVault.optJSONObject("week_details")
+            };
+            for (JSONObject ds : detailSources) {
+                if (ds == null) continue;
+                Iterator<String> it = ds.keys();
+                while (it.hasNext()) {
+                    String k = it.next();
+                    JSONObject val = ds.optJSONObject(k);
+                    if (val != null) mergedDetails.put(k, val);
+                }
+            }
+
+            // Audit logs
+            LinkedHashMap<String, JSONObject> auditsMap = new LinkedHashMap<>();
+            JSONArray[] auditSources = new JSONArray[]{
+                    remoteVault.optJSONArray("audit_logs"),
+                    localVault.optJSONArray("audit_logs")
+            };
+            for (JSONArray src : auditSources) {
+                if (src == null) continue;
+                for (int i = 0; i < src.length(); i++) {
+                    JSONObject a = src.optJSONObject(i);
+                    if (a == null) continue;
+                    String key = a.optString("week_end_date") + "|" + a.optString("date") + "|"
+                            + a.optString("field_name") + "|" + a.optString("old_value") + "|" + a.optString("new_value");
+                    auditsMap.put(key, a);
+                }
+            }
+            JSONArray mergedAudits = new JSONArray();
+            for (JSONObject a : auditsMap.values()) mergedAudits.put(a);
+
+            // Corrections
+            LinkedHashMap<String, JSONObject> corrsMap = new LinkedHashMap<>();
+            JSONArray[] corrSources = new JSONArray[]{
+                    remoteVault.optJSONArray("corrections"),
+                    localVault.optJSONArray("corrections")
+            };
+            for (JSONArray src : corrSources) {
+                if (src == null) continue;
+                for (int i = 0; i < src.length(); i++) {
+                    JSONObject c = src.optJSONObject(i);
+                    if (c == null) continue;
+                    String key = c.optString("timestamp") + "|" + c.optString("item") + "|"
+                            + c.optString("old_val") + "|" + c.optString("new_val");
+                    corrsMap.put(key, c);
+                }
+            }
+            JSONArray mergedCorrs = new JSONArray();
+            for (JSONObject c : corrsMap.values()) mergedCorrs.put(c);
+
+            // Paychecks
+            LinkedHashMap<String, JSONObject> pcMap = new LinkedHashMap<>();
+            JSONArray[] pcSources = new JSONArray[]{
+                    remoteVault.optJSONArray("paychecks"),
+                    localVault.optJSONArray("paychecks")
+            };
+            for (JSONArray src : pcSources) {
+                if (src == null) continue;
+                for (int i = 0; i < src.length(); i++) {
+                    JSONObject p = src.optJSONObject(i);
+                    if (p == null) continue;
+                    String sid = p.optString("statement_id", "").trim();
+                    if (sid.isEmpty()) continue;
+                    JSONObject existing = pcMap.get(sid);
+                    if (existing == null || p.optDouble("gross_pay", 0.0) >= existing.optDouble("gross_pay", 0.0)) {
+                        pcMap.put(sid, p);
+                    }
+                }
+            }
+            List<JSONObject> pcList = new ArrayList<>(pcMap.values());
+            Collections.sort(pcList, (a, b) -> {
+                int cmp = b.optString("pay_date", "").compareTo(a.optString("pay_date", ""));
+                return cmp != 0 ? cmp : b.optString("statement_id", "").compareTo(a.optString("statement_id", ""));
+            });
+
+            // 5. Sync per-check PDF snapshots (snap_<id>.enc <-> GitHub snapshots/<id>.enc)
+            int snapsUploaded = 0;
+            int snapsDownloaded = 0;
+            for (JSONObject p : pcList) {
+                String sid = p.optString("statement_id", "").trim();
+                if (!sid.matches("^[A-Za-z0-9_.-]{1,64}$")) continue;
+                String snapFile = SNAPSHOT_PREFIX + sid + SNAPSHOT_SUFFIX;
+                String localImg = readFileString(context, snapFile);
+                boolean hasLocalSnap = localImg != null && localImg.startsWith("data:image/");
+                if (hasLocalSnap && !remoteSnapIds.contains(sid)) {
+                    try {
+                        String encSnap = encryptE2e(localImg, passphrase);
+                        int st = writeGithubTextFile(repo, "snapshots/" + sid + ".enc", token, encSnap, "Sync snapshot " + sid, null);
+                        if (st == 200 || st == 201) {
+                            snapsUploaded++;
+                            remoteSnapIds.add(sid);
+                        }
+                    } catch (Exception ignored) {}
+                } else if (!hasLocalSnap && remoteSnapIds.contains(sid)) {
+                    try {
+                        GithubFileRead sRead = readGithubTextFile(repo, "snapshots/" + sid + ".enc", token);
+                        if (sRead.status == 200 && sRead.text != null && !sRead.text.trim().isEmpty()) {
+                            String imgPlain = decryptE2e(sRead.text.trim(), passphrase);
+                            if (imgPlain.startsWith("data:image/")) {
+                                writeTextFileAtomic(context, snapFile, imgPlain);
+                                snapsDownloaded++;
+                                JSONObject det = p.optJSONObject("details");
+                                if (det == null) det = new JSONObject();
+                                det.put("has_snapshot", true);
+                                p.put("details", det);
+                            }
+                        }
+                    } catch (Exception ignored) {}
+                }
+            }
+
+            JSONArray mergedPaychecks = new JSONArray();
+            for (JSONObject p : pcList) {
+                JSONObject pcCopy = new JSONObject(p.toString());
+                JSONObject det = pcCopy.optJSONObject("details");
+                if (det != null && det.has("statement_image")) {
+                    String img = det.optString("statement_image", "");
+                    if (img.startsWith("data:image/")) det.put("has_snapshot", true);
+                    det.remove("statement_image");
+                    pcCopy.put("details", det);
+                }
+                mergedPaychecks.put(pcCopy);
+            }
+
+            JSONObject mergedVault = new JSONObject();
+            mergedVault.put("emp_id", empId);
+            mergedVault.put("archived_weeks", mergedWeeks);
+            mergedVault.put("week_details", mergedDetails);
+            mergedVault.put("audit_logs", mergedAudits);
+            mergedVault.put("corrections", mergedCorrs);
+            mergedVault.put("paychecks", mergedPaychecks);
+
+            // 6. Save merged archive vault locally
+            writeTextFileAtomic(context, ARCHIVE_FILENAME, mergedVault.toString());
+
+            // 7. Encrypt & push vault.enc to GitHub (with 1 retry on 409 conflict)
+            String encVault = encryptE2e(mergedVault.toString(), passphrase);
+            int pushCode = writeGithubTextFile(repo, "vault.enc", token, encVault, "Sync encrypted timecard vault", vaultSha);
+            if (pushCode == 409) {
+                GithubFileRead fresh = readGithubTextFile(repo, "vault.enc", token);
+                pushCode = writeGithubTextFile(repo, "vault.enc", token, encVault, "Sync encrypted timecard vault", fresh.sha);
+            }
+            if (pushCode != 200 && pushCode != 201) {
+                return "{\"success\":false,\"configured\":true,\"error\":\"GitHub push failed (HTTP " + pushCode + ")\"}";
+            }
+
+            JSONObject res = new JSONObject();
+            res.put("success", true);
+            res.put("configured", true);
+            res.put("weeks", mergedWeeks.length());
+            res.put("paychecks", mergedPaychecks.length());
+            res.put("snapshots_uploaded", snapsUploaded);
+            res.put("snapshots_downloaded", snapsDownloaded);
+            return res.toString();
+        } catch (Exception e) {
+            return "{\"success\":false,\"configured\":true,\"error\":\"Sync error: " + e.getClass().getSimpleName() + "\"}";
         }
     }
 }

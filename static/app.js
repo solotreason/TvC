@@ -2507,6 +2507,119 @@ document.addEventListener('DOMContentLoaded', async () => {
     });
   }
 
-  // Refresh version on initial load
+  // Private GitHub Repo E2E Vault Sync UI
+  async function refreshGithubVaultUI() {
+    const badge = document.getElementById('ghVaultBadge');
+    const androidFields = document.getElementById('ghVaultAndroidFields');
+    const desktopHint = document.getElementById('ghVaultDesktopHint');
+    const repoInput = document.getElementById('ghVaultRepoInput');
+    const tokenInput = document.getElementById('ghVaultTokenInput');
+    const passInput = document.getElementById('ghVaultPassInput');
+    const btnText = document.getElementById('ghVaultSyncBtnText');
+    if (!badge) return;
+
+    const isAndroid = typeof window.AndroidNative !== 'undefined' && typeof window.AndroidNative.getGithubVaultConfigJson === 'function';
+    if (androidFields) androidFields.classList.toggle('hidden', !isAndroid);
+    if (desktopHint) desktopHint.classList.toggle('hidden', isAndroid);
+    if (btnText) btnText.textContent = isAndroid ? 'Save & Sync Private Vault' : 'Sync Private GitHub Vault Now';
+
+    try {
+      let cfg = { configured: false, repo: '', has_token: false, has_passphrase: false };
+      if (isAndroid) {
+        cfg = JSON.parse(window.AndroidNative.getGithubVaultConfigJson() || '{}');
+      } else {
+        const res = await fetch('/api/github-vault/status');
+        if (res.ok) cfg = await res.json();
+      }
+      if (cfg.configured) {
+        badge.textContent = 'Connected';
+        badge.className = 'text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700';
+      } else {
+        badge.textContent = 'Not Configured';
+        badge.className = 'text-[10px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600';
+      }
+      if (isAndroid) {
+        if (repoInput && cfg.repo && !repoInput.value) repoInput.value = cfg.repo;
+        if (tokenInput) tokenInput.placeholder = cfg.has_token ? 'GitHub Token saved (leave blank to keep)' : 'Fine-Grained GitHub Token (Contents R/W)';
+        if (passInput) passInput.placeholder = cfg.has_passphrase ? 'Vault Passphrase saved (leave blank to keep)' : 'Vault Encryption Passphrase (same on PC)';
+      } else if (desktopHint && cfg.configured && cfg.repo) {
+        desktopHint.textContent = `Connected to ${cfg.repo} (E2E encrypted via .env)`;
+      }
+    } catch (e) {}
+  }
+
+  window.onGithubVaultSyncResult = async function (res) {
+    const statusMsg = document.getElementById('ghVaultStatusMsg');
+    const btn = document.getElementById('ghVaultSyncBtn');
+    if (btn) btn.disabled = false;
+    if (!res || !res.success) {
+      if (statusMsg) {
+        statusMsg.innerHTML = `<span class="text-[#dc3545] font-semibold">${escapePaycheckHtml((res && res.error) || 'Private Vault sync failed')}</span>`;
+      }
+      return;
+    }
+    const up = res.snapshots_uploaded || 0;
+    const down = res.snapshots_downloaded || 0;
+    if (statusMsg) {
+      statusMsg.innerHTML = `<span class="text-[#198754] font-semibold"><i class="fa-solid fa-circle-check mr-1"></i> Synced ${res.weeks || 0} wks, ${res.paychecks || 0} paychecks (+${up}/-${down} PDFs)</span>`;
+    }
+    refreshGithubVaultUI();
+    try {
+      await Promise.all([loadWeeks(), loadAuditHistory(), loadPaychecks()]);
+    } catch (e) {}
+  };
+
+  const ghVaultSyncBtn = document.getElementById('ghVaultSyncBtn');
+  if (ghVaultSyncBtn) {
+    ghVaultSyncBtn.addEventListener('click', async () => {
+      const statusMsg = document.getElementById('ghVaultStatusMsg');
+      const isAndroid = typeof window.AndroidNative !== 'undefined' && typeof window.AndroidNative.runGithubVaultSyncNow === 'function';
+      ghVaultSyncBtn.disabled = true;
+
+      if (isAndroid) {
+        const repoVal = (document.getElementById('ghVaultRepoInput')?.value || '').trim();
+        const tokenVal = (document.getElementById('ghVaultTokenInput')?.value || '').trim();
+        const passVal = (document.getElementById('ghVaultPassInput')?.value || '').trim();
+        try {
+          const saveRes = JSON.parse(window.AndroidNative.saveGithubVaultConfig(repoVal, tokenVal, passVal) || '{}');
+          if (!saveRes.success) {
+            ghVaultSyncBtn.disabled = false;
+            if (statusMsg) statusMsg.innerHTML = `<span class="text-[#dc3545] font-semibold">${escapePaycheckHtml(saveRes.error || 'Invalid settings')}</span>`;
+            return;
+          }
+          if (saveRes.cleared) {
+            ghVaultSyncBtn.disabled = false;
+            if (statusMsg) statusMsg.innerHTML = '<span class="text-slate-600">Private GitHub Vault settings cleared.</span>';
+            refreshGithubVaultUI();
+            return;
+          }
+          if (statusMsg) statusMsg.innerHTML = '<span class="text-[#0d6efd] font-semibold"><i class="fa-solid fa-circle-notch fa-spin mr-1"></i> Encrypting &amp; syncing with GitHub...</span>';
+          window.AndroidNative.runGithubVaultSyncNow();
+        } catch (e) {
+          ghVaultSyncBtn.disabled = false;
+          if (statusMsg) statusMsg.innerHTML = '<span class="text-[#dc3545] font-semibold">Failed to trigger Android vault sync.</span>';
+        }
+      } else {
+        if (statusMsg) statusMsg.innerHTML = '<span class="text-[#0d6efd] font-semibold"><i class="fa-solid fa-circle-notch fa-spin mr-1"></i> Encrypting &amp; syncing with GitHub...</span>';
+        try {
+          const res = await fetch('/api/github-vault/sync', { method: 'POST' });
+          const data = await res.json();
+          await window.onGithubVaultSyncResult(data);
+        } catch (e) {
+          await window.onGithubVaultSyncResult({ success: false, error: 'Could not reach local server.' });
+        }
+      }
+    });
+  }
+
+  const versionBadgeEl = document.getElementById('appVersionBadge');
+  if (versionBadgeEl) {
+    versionBadgeEl.addEventListener('click', () => {
+      refreshGithubVaultUI();
+    });
+  }
+
+  // Refresh version & vault status on initial load
   refreshOtaModalInfo();
+  refreshGithubVaultUI();
 });

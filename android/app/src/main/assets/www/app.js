@@ -2429,89 +2429,9 @@ document.addEventListener('DOMContentLoaded', async () => {
     });
   }
 
-  async function refreshCloudSyncUI() {
-    const badge = document.getElementById('cloudSyncBadge');
-    const urlInp = document.getElementById('cloudSyncUrlInput');
-    const tokInp = document.getElementById('cloudSyncTokenInput');
-    const passInp = document.getElementById('cloudSyncPassInput');
-    const inputsBox = document.getElementById('cloudSyncInputsBox');
-    const statusEl = document.getElementById('cloudSyncStatusMsg');
-    try {
-      const res = await fetch('/api/cloud-sync/status');
-      if (!res.ok) return;
-      const cfg = await res.json();
-      const isAndroid = typeof window.AndroidNative !== 'undefined' && typeof window.AndroidNative.saveCloudSyncConfig === 'function';
-      if (inputsBox) inputsBox.classList.toggle('hidden', !isAndroid);
-      if (urlInp && cfg.url) urlInp.value = cfg.url;
-      if (tokInp) tokInp.placeholder = cfg.has_token ? 'Sync Bearer Token (saved — leave blank to keep)' : 'Sync Bearer Token';
-      if (passInp) passInp.placeholder = cfg.has_passphrase ? 'Vault Passphrase (saved — leave blank to keep)' : 'Vault Encryption Passphrase';
-      if (badge) {
-        badge.textContent = cfg.configured ? 'Active' : 'Off';
-        badge.className = cfg.configured
-          ? 'text-[10px] font-bold px-1.5 py-0.5 rounded bg-[#d1e7dd] text-[#0f5132]'
-          : 'text-[10px] font-semibold px-1.5 py-0.5 rounded bg-[#e9ecef] text-[#495057]';
-      }
-      if (statusEl && !isAndroid) {
-        statusEl.textContent = cfg.configured
-          ? `Configured via .env (${cfg.url}). Tap below to mirror with phone.`
-          : 'Set CLOUD_VAULT_URL, VAULT_SYNC_TOKEN, and VAULT_PASSPHRASE in .env to enable desktop cloud sync.';
-      }
-    } catch (e) { }
-  }
-
-  window.onCloudSyncResult = async function (res) {
-    const btn = document.getElementById('cloudSyncNowBtn');
-    const statusEl = document.getElementById('cloudSyncStatusMsg');
-    if (btn) btn.disabled = false;
-    if (res && res.success) {
-      if (statusEl) {
-        statusEl.innerHTML = `<span class="text-[#198754] font-semibold">Synced ${res.weeks || 0} weeks &amp; ${res.paychecks || 0} paychecks (+${res.snapshots_uploaded || 0}/-${res.snapshots_downloaded || 0} snapshots).</span>`;
-      }
-      await refreshCloudSyncUI();
-      await Promise.all([loadArchivedWeeksDeferred(), loadPaychecks()]);
-    } else if (statusEl) {
-      statusEl.innerHTML = `<span class="text-[#dc3545] font-semibold">${escapePaycheckHtml((res && res.error) || 'Cloud sync failed.')}</span>`;
-    }
-  };
-
-  const cloudSyncNowBtn = document.getElementById('cloudSyncNowBtn');
-  if (cloudSyncNowBtn) {
-    cloudSyncNowBtn.addEventListener('click', async () => {
-      const urlInp = document.getElementById('cloudSyncUrlInput');
-      const tokInp = document.getElementById('cloudSyncTokenInput');
-      const passInp = document.getElementById('cloudSyncPassInput');
-      const statusEl = document.getElementById('cloudSyncStatusMsg');
-      cloudSyncNowBtn.disabled = true;
-      if (statusEl) statusEl.innerHTML = '<span class="text-[#0d6efd] font-semibold"><i class="fa-solid fa-circle-notch fa-spin mr-1"></i> Encrypting &amp; syncing vault...</span>';
-      try {
-        if (typeof window.AndroidNative !== 'undefined' && typeof window.AndroidNative.saveCloudSyncConfig === 'function') {
-          const ok = window.AndroidNative.saveCloudSyncConfig(
-            (urlInp ? urlInp.value : '').trim(),
-            (tokInp ? tokInp.value : '').trim(),
-            (passInp ? passInp.value : '').trim()
-          );
-          if (!ok) {
-            window.onCloudSyncResult({ success: false, error: 'Sync URL must start with https://' });
-            return;
-          }
-          if (tokInp) tokInp.value = '';
-          if (passInp) passInp.value = '';
-          window.AndroidNative.runCloudVaultSyncNow();
-        } else {
-          const r = await fetch('/api/cloud-sync/run', { method: 'POST' });
-          const data = await r.json();
-          window.onCloudSyncResult(data);
-        }
-      } catch (e) {
-        window.onCloudSyncResult({ success: false, error: e.message || 'Cloud sync failed.' });
-      }
-    });
-  }
-
   if (checkOtaBtn) {
     checkOtaBtn.addEventListener('click', () => {
       refreshOtaModalInfo();
-      refreshCloudSyncUI();
       const msg = document.getElementById('otaModalStatusMsg');
       if (msg) msg.textContent = 'Updates download over-the-air from GitHub without reinstalling the APK.';
       if (otaModal) otaModal.classList.remove('hidden');

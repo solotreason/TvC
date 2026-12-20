@@ -30,12 +30,8 @@ import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.OutputStream;
-import java.net.HttpURLConnection;
-import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyStore;
-import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
@@ -48,10 +44,7 @@ import java.util.Set;
 import javax.crypto.Cipher;
 import javax.crypto.KeyGenerator;
 import javax.crypto.SecretKey;
-import javax.crypto.SecretKeyFactory;
 import javax.crypto.spec.GCMParameterSpec;
-import javax.crypto.spec.PBEKeySpec;
-import javax.crypto.spec.SecretKeySpec;
 
 /**
  * Shared portal URL resolution, synchronized atomic disk storage, WebView asset/auth helpers,
@@ -63,7 +56,6 @@ final class PortalHelper {
     static final String NOTIFICATION_CHANNEL_ID = "daily_timecard_channel";
     static final String STORE_FILENAME = "timecard_store_v4.json";
     static final String ARCHIVE_FILENAME = "timecard_archive_v1.json";
-    static final String CLOUD_CFG_FILENAME = "cloud_sync_cfg.json";
     static final String AUTH_MARKER_FILENAME = "portal_auth_v4.flag";
     static final String PORTAL_CFG_FILENAME = "portal_config.json";
     static final String OTA_DIR_NAME = "ota_bundle";
@@ -108,9 +100,6 @@ final class PortalHelper {
 
     private static final String SNAPSHOT_PREFIX = "snap_";
     private static final String SNAPSHOT_SUFFIX = ".enc";
-    private static final String E2E_PREFIX = "TVC_E2E_V1:";
-    private static final int E2E_PBKDF2_ITERS = 150_000;
-    private static final int E2E_SALT_BYTES = 16;
 
     private PortalHelper() {}
 
@@ -118,7 +107,6 @@ final class PortalHelper {
         if (filename == null) return false;
         return STORE_FILENAME.equals(filename)
                 || ARCHIVE_FILENAME.equals(filename)
-                || CLOUD_CFG_FILENAME.equals(filename)
                 || (filename.startsWith(SNAPSHOT_PREFIX) && filename.endsWith(SNAPSHOT_SUFFIX));
     }
 
@@ -1085,277 +1073,6 @@ final class PortalHelper {
                 context.startActivity(fallback);
             } catch (Exception ignored) {}
         }
-    }
-
-    // ---- Zero-Knowledge E2E Encrypted Cloud Vault Sync (Fly.io + MongoDB Atlas) ----
-
-    private static SecretKey deriveE2eKey(String passphrase, byte[] salt) throws Exception {
-        PBEKeySpec spec = new PBEKeySpec(passphrase.toCharArray(), salt, E2E_PBKDF2_ITERS, 256);
-        try {
-            SecretKeyFactory skf = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256");
-            byte[] keyBytes = skf.generateSecret(spec).getEncoded();
-            return new SecretKeySpec(keyBytes, "AES");
-        } finally {
-            spec.clearPassword();
-        }
-    }
-
-    static String encryptE2e(String plaintext, String passphrase) throws Exception {
-        if (passphrase == null || passphrase.isEmpty()) {
-            throw new IllegalArgumentException("Passphrase required");
-        }
-        SecureRandom rng = new SecureRandom();
-        byte[] salt = new byte[E2E_SALT_BYTES];
-        byte[] iv = new byte[GCM_IV_BYTES];
-        rng.nextBytes(salt);
-        rng.nextBytes(iv);
-        SecretKey key = deriveE2eKey(passphrase, salt);
-        Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
-        cipher.init(Cipher.ENCRYPT_MODE, key, new GCMParameterSpec(GCM_TAG_BITS, iv));
-        byte[] ct = cipher.doFinal(plaintext.getBytes(StandardCharsets.UTF_8));
-        return E2E_PREFIX
-                + Base64.encodeToString(salt, Base64.NO_WRAP)
-                + ":"
-                + Base64.encodeToString(iv, Base64.NO_WRAP)
-                + ":"
-                + Base64.encodeToString(ct, Base64.NO_WRAP);
-    }
-
-    static String decryptE2e(String blob, String passphrase) throws Exception {
-        if (blob == null || !blob.startsWith(E2E_PREFIX) || passphrase == null || passphrase.isEmpty()) {
-            throw new IllegalArgumentException("Invalid E2E envelope");
-        }
-        String[] parts = blob.substring(E2E_PREFIX.length()).split(":", 3);
-        if (parts.length != 3) {
-            throw new IllegalArgumentException("Malformed E2E envelope");
-        }
-        byte[] salt = Base64.decode(parts[0], Base64.NO_WRAP);
-        byte[] iv = Base64.decode(parts[1], Base64.NO_WRAP);
-        byte[] ct = Base64.decode(parts[2], Base64.NO_WRAP);
-        if (salt.length != E2E_SALT_BYTES || iv.length != GCM_IV_BYTES || ct.length < 17) {
-            throw new IllegalArgumentException("Invalid E2E crypto parameters");
-        }
-        SecretKey key = deriveE2eKey(passphrase, salt);
-        Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
-        cipher.init(Cipher.DECRYPT_MODE, key, new GCMParameterSpec(GCM_TAG_BITS, iv));
-        return new String(cipher.doFinal(ct), StandardCharsets.UTF_8);
-    }
-
-    static boolean saveCloudSyncConfig(Context context, String rawUrl, String token, String passphrase) {
-        try {
-            String url = stripTrailingSlash(rawUrl != null ? rawUrl.trim() : "");
-            if (!url.isEmpty() && !url.toLowerCase(Locale.US).startsWith("https://")) {
-                return false;
-            }
-            JSONObject existing = new JSONObject();
-            String prev = readFileString(context, CLOUD_CFG_FILENAME);
-            if (!prev.isEmpty()) {
-                try { existing = new JSONObject(prev); } catch (Exception ignored) {}
-            }
-            String finalToken = (token != null && !token.trim().isEmpty()) ? token.trim() : existing.optString("token", "");
-            String finalPass = (passphrase != null && !passphrase.trim().isEmpty()) ? passphrase.trim() : existing.optString("passphrase", "");
-            if (url.isEmpty()) {
-                File f = new File(context.getFilesDir(), CLOUD_CFG_FILENAME);
-                if (f.exists()) f.delete();
-                return true;
-            }
-            JSONObject cfg = new JSONObject();
-            cfg.put("url", url);
-            cfg.put("token", finalToken);
-            cfg.put("passphrase", finalPass);
-            writeTextFileAtomic(context, CLOUD_CFG_FILENAME, cfg.toString());
-            return true;
-        } catch (Exception ignored) {
-            return false;
-        }
-    }
-
-    static String getCloudSyncConfigPublicJson(Context context) {
-        JSONObject out = new JSONObject();
-        try {
-            String raw = readFileString(context, CLOUD_CFG_FILENAME);
-            if (!raw.isEmpty()) {
-                JSONObject cfg = new JSONObject(raw);
-                String url = cfg.optString("url", "").trim();
-                boolean hasTok = !cfg.optString("token", "").trim().isEmpty();
-                boolean hasPass = !cfg.optString("passphrase", "").trim().isEmpty();
-                out.put("configured", !url.isEmpty() && hasTok && hasPass);
-                out.put("url", url);
-                out.put("has_token", hasTok);
-                out.put("has_passphrase", hasPass);
-                return out.toString();
-            }
-            out.put("configured", false);
-            out.put("url", "");
-            out.put("has_token", false);
-            out.put("has_passphrase", false);
-        } catch (Exception ignored) {}
-        return out.toString();
-    }
-
-    private static String httpCloudRequest(String method, String urlStr, String token, String jsonBody) throws IOException {
-        HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
-        try {
-            conn.setRequestMethod(method);
-            conn.setInstanceFollowRedirects(false);
-            conn.setUseCaches(false);
-            conn.setConnectTimeout(12_000);
-            conn.setReadTimeout(20_000);
-            conn.setRequestProperty("Authorization", "Bearer " + token);
-            conn.setRequestProperty("User-Agent", "TvC-Android-CloudSync/2.18.0");
-            conn.setRequestProperty("Accept", "application/json");
-            if (jsonBody != null) {
-                conn.setDoOutput(true);
-                conn.setRequestProperty("Content-Type", "application/json");
-                byte[] outBytes = jsonBody.getBytes(StandardCharsets.UTF_8);
-                try (OutputStream os = conn.getOutputStream()) {
-                    os.write(outBytes);
-                    os.flush();
-                }
-            }
-            int code = conn.getResponseCode();
-            if (code != 200) {
-                throw new IOException("HTTP " + code);
-            }
-            try (InputStream is = conn.getInputStream();
-                 ByteArrayOutputStream baos = new ByteArrayOutputStream()) {
-                byte[] buf = new byte[8192];
-                int n;
-                int total = 0;
-                while ((n = is.read(buf)) != -1) {
-                    total += n;
-                    if (total > 14 * 1024 * 1024) throw new IOException("Response too large");
-                    baos.write(buf, 0, n);
-                }
-                return baos.toString("UTF-8");
-            }
-        } finally {
-            conn.disconnect();
-        }
-    }
-
-    static JSONObject syncWithCloudVault(Context context) {
-        JSONObject result = new JSONObject();
-        try {
-            String rawCfg = readFileString(context, CLOUD_CFG_FILENAME);
-            if (rawCfg.isEmpty()) {
-                result.put("success", false);
-                result.put("configured", false);
-                result.put("error", "Cloud sync not configured");
-                return result;
-            }
-            JSONObject cfg = new JSONObject(rawCfg);
-            String baseUrl = stripTrailingSlash(cfg.optString("url", "").trim());
-            String token = cfg.optString("token", "").trim();
-            String passphrase = cfg.optString("passphrase", "").trim();
-            if (baseUrl.isEmpty() || !baseUrl.toLowerCase(Locale.US).startsWith("https://") || token.isEmpty() || passphrase.isEmpty()) {
-                result.put("success", false);
-                result.put("configured", false);
-                result.put("error", "Incomplete Cloud Sync settings (HTTPS URL, Token, and Passphrase required)");
-                return result;
-            }
-
-            // 1. Pull remote encrypted vault + remote snapshot ID list
-            String getResp = httpCloudRequest("GET", baseUrl + "/api/v1/vault", token, null);
-            JSONObject remoteObj = new JSONObject(getResp);
-            String remoteCt = remoteObj.optString("ciphertext", "").trim();
-            Set<String> remoteSnapIds = new HashSet<>();
-            JSONArray snapArr = remoteObj.optJSONArray("snapshot_ids");
-            if (snapArr != null) {
-                for (int i = 0; i < snapArr.length(); i++) {
-                    String sid = snapArr.optString(i, "").trim();
-                    if (!sid.isEmpty()) remoteSnapIds.add(sid);
-                }
-            }
-
-            // 2. Decrypt remote vault (if any) & merge into local timecard_archive_v1.json
-            if (!remoteCt.isEmpty()) {
-                String remotePlain = decryptE2e(remoteCt, passphrase);
-                mergeAndSaveArchiveJsonSync(context, remotePlain);
-            }
-
-            // 3. Re-read merged local archive vault & push slim encrypted vault back to cloud
-            String mergedLocalStr = readFileString(context, ARCHIVE_FILENAME);
-            if (mergedLocalStr.isEmpty()) {
-                mergedLocalStr = "{\"emp_id\":\"\",\"archived_weeks\":[],\"week_details\":{},\"audit_logs\":[],\"corrections\":[],\"paychecks\":[]}";
-            }
-            JSONObject mergedVault = new JSONObject(mergedLocalStr);
-            JSONArray pcs = mergedVault.optJSONArray("paychecks");
-            if (pcs != null) {
-                for (int i = 0; i < pcs.length(); i++) {
-                    JSONObject pc = pcs.optJSONObject(i);
-                    if (pc == null) continue;
-                    JSONObject det = pc.optJSONObject("details");
-                    if (det != null && det.has("statement_image")) {
-                        String img = det.optString("statement_image", "");
-                        if (img.startsWith("data:image/")) {
-                            savePaycheckSnapshot(context, pc.optString("statement_id", ""), img);
-                            det.put("has_snapshot", true);
-                        }
-                        det.remove("statement_image");
-                    }
-                }
-            }
-            JSONObject putBody = new JSONObject();
-            putBody.put("ciphertext", encryptE2e(mergedVault.toString(), passphrase));
-            httpCloudRequest("PUT", baseUrl + "/api/v1/vault", token, putBody.toString());
-
-            // 4. Sync per-check encrypted PDF snapshots (snap_<id>.enc) bidirectionally
-            int uploaded = 0;
-            int downloaded = 0;
-            Set<String> localSnapIds = new HashSet<>();
-            File[] files = context.getFilesDir().listFiles();
-            if (files != null) {
-                for (File f : files) {
-                    String name = f.getName();
-                    if (name.startsWith(SNAPSHOT_PREFIX) && name.endsWith(SNAPSHOT_SUFFIX) && f.length() > 32) {
-                        String sid = name.substring(SNAPSHOT_PREFIX.length(), name.length() - SNAPSHOT_SUFFIX.length());
-                        localSnapIds.add(sid);
-                        if (!remoteSnapIds.contains(sid)) {
-                            try {
-                                String imgDataUrl = loadPaycheckSnapshot(context, sid);
-                                if (imgDataUrl.startsWith("data:image/")) {
-                                    JSONObject sb = new JSONObject();
-                                    sb.put("ciphertext", encryptE2e(imgDataUrl, passphrase));
-                                    httpCloudRequest("PUT", baseUrl + "/api/v1/snapshots/" + Uri.encode(sid), token, sb.toString());
-                                    uploaded++;
-                                    remoteSnapIds.add(sid);
-                                }
-                            } catch (Exception ignoredSnapUp) {}
-                        }
-                    }
-                }
-            }
-            for (String rsid : remoteSnapIds) {
-                if (!localSnapIds.contains(rsid)) {
-                    try {
-                        String sResp = httpCloudRequest("GET", baseUrl + "/api/v1/snapshots/" + Uri.encode(rsid), token, null);
-                        JSONObject sObj = new JSONObject(sResp);
-                        String sCt = sObj.optString("ciphertext", "").trim();
-                        if (!sCt.isEmpty()) {
-                            String imgPlain = decryptE2e(sCt, passphrase);
-                            if (imgPlain.startsWith("data:image/") && savePaycheckSnapshot(context, rsid, imgPlain)) {
-                                downloaded++;
-                            }
-                        }
-                    } catch (Exception ignoredSnapDown) {}
-                }
-            }
-
-            result.put("success", true);
-            result.put("configured", true);
-            result.put("weeks", mergedVault.optJSONArray("archived_weeks") != null ? mergedVault.optJSONArray("archived_weeks").length() : 0);
-            result.put("paychecks", mergedVault.optJSONArray("paychecks") != null ? mergedVault.optJSONArray("paychecks").length() : 0);
-            result.put("snapshots_uploaded", uploaded);
-            result.put("snapshots_downloaded", downloaded);
-        } catch (Exception e) {
-            try {
-                result.put("success", false);
-                result.put("configured", true);
-                result.put("error", e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName());
-            } catch (Exception ignored) {}
-        }
-        return result;
     }
 }
 

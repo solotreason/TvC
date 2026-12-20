@@ -571,15 +571,15 @@
         <div class="bg-[#f8f9fa] rounded-lg p-3 border border-[#dee2e6] space-y-1.5">
           <div class="flex justify-between">
             <span class="text-[#6c757d]">Installed Version:</span>
-            <span class="font-bold text-[#1e293b]" id="otaModalVersion">v2.18.0</span>
+            <span class="font-bold text-[#1e293b]" id="otaModalVersion">v2.18.1</span>
           </div>
           <div class="flex justify-between">
             <span class="text-[#6c757d]">Web Bundle Build:</span>
-            <span class="font-mono text-[#1e293b]" id="otaModalBuild">2026122006</span>
+            <span class="font-mono text-[#1e293b]" id="otaModalBuild">2026122007</span>
           </div>
           <div class="flex justify-between">
             <span class="text-[#6c757d]">Native APK Build:</span>
-            <span class="font-mono text-[#1e293b]" id="otaModalApkBuild">2026122006</span>
+            <span class="font-mono text-[#1e293b]" id="otaModalApkBuild">2026122007</span>
           </div>
           <div class="flex justify-between">
             <span class="text-[#6c757d]">GitHub Repository:</span>
@@ -600,31 +600,6 @@
           </button>
           <button id="otaModalRollbackBtn" class="w-full bg-white hover:bg-[#fff5f5] text-[#dc3545] border border-[#f8d7da] font-semibold py-1.5 px-3 rounded-lg text-[11px] transition cursor-pointer">
             Revert to Factory APK Bundle
-          </button>
-        </div>
-
-        <!-- Zero-Knowledge E2E Cloud Vault Sync (Fly.io + MongoDB Atlas) -->
-        <div class="border-t border-[#dee2e6] pt-3 space-y-2">
-          <div class="flex items-center justify-between">
-            <span class="font-bold text-[#1e293b] text-[11px] flex items-center gap-1.5">
-              <i class="fa-solid fa-shield-halved text-[#0f766e]"></i> Cloud Vault Sync (Fly.io E2E)
-            </span>
-            <span id="cloudSyncBadge" class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-[#e9ecef] text-[#495057]">Off</span>
-          </div>
-          <div id="cloudSyncInputsBox" class="space-y-1.5">
-            <input id="cloudSyncUrlInput" type="url" placeholder="https://your-app.fly.dev"
-              class="w-full px-2.5 py-1.5 text-[11px] rounded border border-[#ced4da] bg-white text-[#212529] focus:border-[#0f766e] focus:outline-none" />
-            <input id="cloudSyncTokenInput" type="password" placeholder="Sync Bearer Token"
-              class="w-full px-2.5 py-1.5 text-[11px] rounded border border-[#ced4da] bg-white text-[#212529] focus:border-[#0f766e] focus:outline-none" />
-            <input id="cloudSyncPassInput" type="password" placeholder="Vault Encryption Passphrase"
-              class="w-full px-2.5 py-1.5 text-[11px] rounded border border-[#ced4da] bg-white text-[#212529] focus:border-[#0f766e] focus:outline-none" />
-          </div>
-          <div id="cloudSyncStatusMsg" class="text-[10px] text-[#6c757d]">
-            Encrypts vault &amp; PDF snapshots on-device (AES-256-GCM) before syncing.
-          </div>
-          <button id="cloudSyncNowBtn" type="button"
-            class="w-full bg-[#0f766e] hover:bg-[#115e59] text-white font-bold py-1.5 px-3 rounded-lg text-[11px] flex items-center justify-center gap-1.5 transition cursor-pointer">
-            <i class="fa-solid fa-cloud-arrow-up"></i> Save &amp; Sync Cloud Vault
           </button>
         </div>
       </div>

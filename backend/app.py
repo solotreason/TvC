@@ -575,20 +575,6 @@ def trigger_sync(req: SyncRequest, background_tasks: BackgroundTasks):
     }
 
 
-@app.get("/api/cloud-sync/status")
-def cloud_sync_status():
-    """Returns whether Fly.io E2E Cloud Vault Sync is configured in .env."""
-    from .cloud_sync_client import get_cloud_sync_config
-    return get_cloud_sync_config()
-
-
-@app.post("/api/cloud-sync/run")
-def run_cloud_sync():
-    """Triggers a bidirectional E2E encrypted sync with the Fly.io Cloud Vault API."""
-    from .cloud_sync_client import sync_with_cloud_vault
-    return sync_with_cloud_vault()
-
-
 @app.get("/api/ota/status")
 def get_ota_status():
     return _load_version_metadata()

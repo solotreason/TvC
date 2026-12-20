@@ -950,21 +950,6 @@ def trigger_full_vault_sync(emp_id: Optional[str] = None) -> Dict[str, Any]:
 
     optimize_db()
 
-    # If Fly.io E2E Cloud Vault Sync is configured in .env, mirror bidirectionally
-    if "test_timecard.db" not in DB_FILE:
-        try:
-            from .cloud_sync_client import get_cloud_sync_config, sync_with_cloud_vault
-            if get_cloud_sync_config().get("configured"):
-                e2e_res = sync_with_cloud_vault()
-                if e2e_res.get("success"):
-                    print(
-                        f"[CloudVault] E2E synced {e2e_res.get('weeks', 0)} weeks, "
-                        f"{e2e_res.get('paychecks', 0)} paychecks "
-                        f"(+{e2e_res.get('snapshots_uploaded', 0)}/-{e2e_res.get('snapshots_downloaded', 0)} snapshots)"
-                    )
-        except Exception as ex:
-            print(f"[CloudVault] E2E sync notice: {type(ex).__name__}")
-
     # Synchronize with MongoDB Atlas Cloud Vault (only when a real emp_id is present)
     cloud_result = {"success": False}
     if "test_timecard.db" not in DB_FILE and emp_id and emp_id != "default_user":

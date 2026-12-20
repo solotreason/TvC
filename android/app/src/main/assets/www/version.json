@@ -1,12 +1,12 @@
 {
-  "version": "2.18.0",
-  "build": 2026122006,
+  "version": "2.18.1",
+  "build": 2026122007,
   "min_apk_version": 1,
-  "release_notes": "Add Zero-Knowledge E2E Encrypted Cloud Vault Sync (Fly.io + MongoDB Atlas): ready-to-deploy cloud_sync/ microservice, Desktop & Android PBKDF2+AES-256-GCM sync clients with per-check PDF snapshot sync, and in-app Cloud Sync settings.",
+  "release_notes": "Remove Fly.io Cloud Vault Sync microservice, Desktop/Android cloud sync clients, and Cloud Sync settings UI.",
   "github_repo": "solotreason/TvC",
   "ota_bundle_url": "https://github.com/solotreason/TvC/releases/latest/download/ota_bundle.zip",
   "apk_url": "https://github.com/solotreason/TvC/releases/latest/download/Timecard-Tracker.apk",
-  "apk_build": 2026122006,
-  "ota_sha256": "111772c0c7d3d3b0e8584bcfc3050a9107ed13add4c5a1e7b3210807e1981b11",
-  "apk_sha256": "260dc343668101510ed6a525d886a8328b6c555b1aec0336900ea14d4ac08fda"
+  "apk_build": 2026122007,
+  "ota_sha256": "4991fdda35299ae53d7e8df45334accf1bcf5ee103e0002ec1cb46c29b93acc1",
+  "apk_sha256": "f1e2e0af93d4b409bbee660fdd4efa5ecf704fd81e296ce3dbc3f2c43bb07194"
 }

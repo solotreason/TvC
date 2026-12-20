@@ -74,8 +74,8 @@ public class MainActivity extends Activity {
     private static final String PREF_DAYFORCE_HISTORY_SYNCED = "dayforce_history_synced_v4";
     private static final String PREF_LAST_DAYFORCE_CHECK_MS = "last_dayforce_check_ms_v4";
     private static final long DAYFORCE_RECHECK_COOLDOWN_MS = 12L * 60L * 60L * 1000L;
-    private static final long APP_BASE_BUILD = 2026122006L;
-    private static final String APP_BASE_VERSION = "2.18.0";
+    private static final long APP_BASE_BUILD = 2026122007L;
+    private static final String APP_BASE_VERSION = "2.18.1";
 
     private static final int MAX_ZIP_ENTRIES = 256;
     private static final long MAX_ZIP_TOTAL_BYTES = 50L * 1024L * 1024L;
@@ -1226,18 +1226,6 @@ public class MainActivity extends Activity {
                     scraperWebView.loadUrl("about:blank");
                 }
             } catch (Exception ignored) {}
-
-            // Silently mirror to Fly.io E2E Cloud Vault after a successful sync when configured
-            if (success && weeksSynced > 0) {
-                new Thread(() -> {
-                    try {
-                        JSONObject cfg = new JSONObject(PortalHelper.getCloudSyncConfigPublicJson(MainActivity.this));
-                        if (cfg.optBoolean("configured", false)) {
-                            PortalHelper.syncWithCloudVault(MainActivity.this);
-                        }
-                    } catch (Exception ignored) {}
-                }).start();
-            }
         });
     }
 
@@ -3090,32 +3078,6 @@ public class MainActivity extends Activity {
                     mainHandler.postDelayed(() -> pollForTimecardWrapper(0, gen), 900);
                 }, 120);
             });
-        }
-
-        @JavascriptInterface
-        public String getCloudSyncConfigJson() {
-            return PortalHelper.getCloudSyncConfigPublicJson(MainActivity.this);
-        }
-
-        @JavascriptInterface
-        public boolean saveCloudSyncConfig(String url, String token, String passphrase) {
-            return PortalHelper.saveCloudSyncConfig(MainActivity.this, url, token, passphrase);
-        }
-
-        @JavascriptInterface
-        public void runCloudVaultSyncNow() {
-            new Thread(() -> {
-                JSONObject res = PortalHelper.syncWithCloudVault(MainActivity.this);
-                final String payload = res.toString();
-                mainHandler.post(() -> {
-                    if (dashboardWebView != null) {
-                        dashboardWebView.evaluateJavascript(
-                                "if(window.onCloudSyncResult){window.onCloudSyncResult(" + payload + ");}",
-                                null
-                        );
-                    }
-                });
-            }).start();
         }
 
         @JavascriptInterface

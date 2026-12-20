@@ -1675,15 +1675,6 @@
       });
     };
 
-    if (url.endsWith('/api/cloud-sync/status')) {
-      if (typeof window.AndroidNative !== 'undefined' && typeof window.AndroidNative.getCloudSyncConfigJson === 'function') {
-        try {
-          return makeJsonResponse(JSON.parse(window.AndroidNative.getCloudSyncConfigJson() || '{}'));
-        } catch (e) { }
-      }
-      return makeJsonResponse({ configured: false, url: '', has_token: false, has_passphrase: false });
-    }
-
     if (url.endsWith('/api/ota/status')) {
       if (typeof window.AndroidNative !== 'undefined' && window.AndroidNative.getOtaStatusJson) {
         try {

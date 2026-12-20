@@ -259,42 +259,62 @@ def _wait_for_timecard_with_bypass(page: Page, timeout_seconds: int = 180) -> bo
     """
     start_time = time.time()
     security_screen_hits = 0
+    portal_non_viewer_hits = 0
+    portal_host = _DEFAULT_PORTAL_BASE.replace("https://", "").replace("http://", "").split("/")[0].lower()
 
     while time.time() - start_time < timeout_seconds:
-        # Check if Time Card Viewer wrapper is loaded
+        # Check if Time Card Viewer wrapper is loaded (also check any newly opened SSO popup tab)
         try:
-            if page.locator(".timecard-wrapper").count() > 0:
-                return True
+            for pg in (page.context.pages if page.context else [page]):
+                if pg.locator(".timecard-wrapper").count() > 0:
+                    return True
         except Exception:
             pass
 
-        # 1. Bypass Microsoft "Stay signed in?"
+        # 1. Bypass Microsoft "Stay signed in?" ONLY on the actual KMSI screen (never while typing username/password!)
         try:
-            kmsi_btn = page.locator("#idSIButton9")
-            if kmsi_btn.count() > 0 and kmsi_btn.first.is_visible():
-                print("[Auth] Auto-clicking Microsoft 'Stay signed in?' (Yes)...")
-                kmsi_btn.first.click()
-                time.sleep(1.0)
-                continue
+            curr_url_l = (page.url or "").lower()
+            is_ms_login = "login.microsoftonline.com" in curr_url_l or "login.live.com" in curr_url_l
+            if is_ms_login:
+                has_cred_input = False
+                for sel in ("#i0116", "#i0118", "input[name='loginfmt']", "input[type='password']", "input[name='otc']"):
+                    loc = page.locator(sel)
+                    if loc.count() > 0 and loc.first.is_visible():
+                        has_cred_input = True
+                        break
+                if not has_cred_input:
+                    kmsi_btn = page.locator("#idSIButton9")
+                    has_kmsi_marker = (
+                        page.locator("#KmsiDescription").count() > 0
+                        or page.locator("#idBtn_Back").count() > 0
+                        or "stay signed in?" in (page.locator("body").inner_text().lower() if page.locator("body").count() > 0 else "")
+                    )
+                    if has_kmsi_marker and kmsi_btn.count() > 0 and kmsi_btn.first.is_visible():
+                        print("[Auth] Auto-clicking Microsoft 'Stay signed in?' (Yes)...")
+                        kmsi_btn.first.click()
+                        time.sleep(1.2)
+                        continue
         except Exception:
             pass
 
-        # 2. Bypass Microsoft "Skip for now" / "Ask later" / "Skip setup" / "No thanks"
+        # 2. Bypass Microsoft "Skip for now" / "Ask later" / "Skip setup" / "No thanks" (on Microsoft SSO hosts only)
         try:
-            skip_locator = page.locator(
-                "#btnAskLater, #skipLink, a:has-text('Skip for now'), button:has-text('Skip for now'), "
-                "a:has-text('Ask later'), button:has-text('Ask later'), a:has-text('Skip setup'), "
-                "button:has-text('Skip setup'), a:has-text('No thanks'), button:has-text('No thanks')"
-            )
-            if skip_locator.count() > 0 and skip_locator.first.is_visible():
-                print("[Auth] Auto-clicking Microsoft 'Skip for now' / 'Ask later' security bypass...")
-                skip_locator.first.click()
-                time.sleep(1.5)
-                continue
+            curr_url_l = (page.url or "").lower()
+            if "microsoftonline.com" in curr_url_l or "mysignins.microsoft.com" in curr_url_l:
+                skip_locator = page.locator(
+                    "#btnAskLater, #skipLink, a:has-text('Skip for now'), button:has-text('Skip for now'), "
+                    "a:has-text('Ask later'), button:has-text('Ask later'), a:has-text('Skip setup'), "
+                    "button:has-text('Skip setup'), a:has-text('No thanks'), button:has-text('No thanks')"
+                )
+                if skip_locator.count() > 0 and skip_locator.first.is_visible():
+                    print("[Auth] Auto-clicking Microsoft 'Skip for now' / 'Ask later' security bypass...")
+                    skip_locator.first.click()
+                    time.sleep(1.5)
+                    continue
         except Exception:
             pass
 
-        # 3. Detect if diverted to Microsoft security enrollment ("More information required" / "Keep your account secure")
+        # 3. Detect if diverted to Microsoft security enrollment OR landed on authenticated portal home page after SSO
         try:
             curr_url = (page.url or "").lower()
             page_text = page.locator("body").inner_text().lower() if page.locator("body").count() > 0 else ""
@@ -315,6 +335,26 @@ def _wait_for_timecard_with_bypass(page: Page, timeout_seconds: int = 180) -> bo
                     continue
             else:
                 security_screen_hits = 0
+
+            # If SSO finished and redirected to portal home/landing page instead of time-card-viewer, navigate directly
+            path_only = curr_url.split("?")[0].split("#")[0]
+            on_portal_home = (
+                portal_host in curr_url
+                and "/welcome" not in path_only
+                and "/login" not in path_only
+                and "/signin" not in path_only
+                and "/time-card-viewer" not in path_only
+            )
+            if on_portal_home:
+                portal_non_viewer_hits += 1
+                if portal_non_viewer_hits >= 2:
+                    print("[Auth] Signed in on portal home -> Navigating to Time Card Viewer...")
+                    page.goto(TIMECARD_PORTAL_URL, wait_until="domcontentloaded", timeout=30000)
+                    portal_non_viewer_hits = 0
+                    time.sleep(1.5)
+                    continue
+            else:
+                portal_non_viewer_hits = 0
         except Exception:
             pass
 

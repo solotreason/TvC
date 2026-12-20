@@ -1,12 +1,12 @@
 {
-  "version": "2.20.2",
-  "build": 2026122012,
+  "version": "2.20.3",
+  "build": 2026122013,
   "min_apk_version": 1,
-  "release_notes": "Move Encrypted Cloud Vault status into Installed Version card and remove Edit toggle on both Desktop and Android.",
+  "release_notes": "Remove separate Sync Cloud Vault button once connected and integrate bidirectional Desktop <-> Android encrypted cloud sync directly into the main Sync button.",
   "github_repo": "solotreason/TvC",
   "ota_bundle_url": "https://github.com/solotreason/TvC/releases/latest/download/ota_bundle.zip",
   "apk_url": "https://github.com/solotreason/TvC/releases/latest/download/Timecard-Tracker.apk",
-  "apk_build": 2026122010,
-  "ota_sha256": "305680da73f5bf01a66f07c65ffbf16c4c2fa9201d4df3e1c290bf133c2c6ffc",
-  "apk_sha256": "a2792b03e0f2bf0808f7000a58fb60d552c3d1deacf6c13f4fa57fad246c6a15"
+  "apk_build": 2026122013,
+  "ota_sha256": "2507bb3ba54cbb0ee8fdc5bc6268c083099814e6f08e81a9c42db21b58744818",
+  "apk_sha256": "ea44a0a41cd538a6cc57c05d05e64c93f55758c25242f6228214cdaca7145158"
 }

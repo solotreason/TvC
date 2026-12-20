@@ -74,8 +74,8 @@ public class MainActivity extends Activity {
     private static final String PREF_DAYFORCE_HISTORY_SYNCED = "dayforce_history_synced_v4";
     private static final String PREF_LAST_DAYFORCE_CHECK_MS = "last_dayforce_check_ms_v4";
     private static final long DAYFORCE_RECHECK_COOLDOWN_MS = 12L * 60L * 60L * 1000L;
-    private static final long APP_BASE_BUILD = 2026122010L;
-    private static final String APP_BASE_VERSION = "2.20.0";
+    private static final long APP_BASE_BUILD = 2026122013L;
+    private static final String APP_BASE_VERSION = "2.20.3";
 
     private static final int MAX_ZIP_ENTRIES = 256;
     private static final long MAX_ZIP_TOTAL_BYTES = 50L * 1024L * 1024L;
@@ -1227,13 +1227,21 @@ public class MainActivity extends Activity {
                 }
             } catch (Exception ignored) {}
 
-            // Silently mirror to MongoDB Cloud Vault (via Vercel API) after a successful sync when configured
-            if (success && weeksSynced > 0) {
+            // Bidirectional Cloud Vault sync (Android <-> Desktop) integrated into main Sync
+            if (success) {
                 new Thread(() -> {
                     try {
                         JSONObject cfg = new JSONObject(PortalHelper.getCloudSyncConfigPublicJson(MainActivity.this));
                         if (cfg.optBoolean("configured", false)) {
-                            PortalHelper.syncWithCloudVault(MainActivity.this);
+                            String resJson = PortalHelper.syncWithCloudVault(MainActivity.this);
+                            mainHandler.post(() -> {
+                                if (dashboardWebView != null) {
+                                    dashboardWebView.evaluateJavascript(
+                                            "if(window.onCloudSyncResult){window.onCloudSyncResult(" + resJson + ");}",
+                                            null
+                                    );
+                                }
+                            });
                         }
                     } catch (Exception ignored) {}
                 }).start();

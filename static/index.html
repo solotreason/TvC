@@ -571,15 +571,15 @@
         <div class="bg-[#f8f9fa] rounded-lg p-3 border border-[#dee2e6] space-y-1.5">
           <div class="flex justify-between">
             <span class="text-[#6c757d]">Installed Version:</span>
-            <span class="font-bold text-[#1e293b]" id="otaModalVersion">v2.20.2</span>
+            <span class="font-bold text-[#1e293b]" id="otaModalVersion">v2.20.3</span>
           </div>
           <div class="flex justify-between">
             <span class="text-[#6c757d]">Web Bundle Build:</span>
-            <span class="font-mono text-[#1e293b]" id="otaModalBuild">2026122012</span>
+            <span class="font-mono text-[#1e293b]" id="otaModalBuild">2026122013</span>
           </div>
           <div class="flex justify-between">
             <span class="text-[#6c757d]">Native APK Build:</span>
-            <span class="font-mono text-[#1e293b]" id="otaModalApkBuild">2026122010</span>
+            <span class="font-mono text-[#1e293b]" id="otaModalApkBuild">2026122013</span>
           </div>
           <div class="flex justify-between">
             <span class="text-[#6c757d]">GitHub Repository:</span>
@@ -595,6 +595,9 @@
           <input id="cloudSyncUrlInput" type="password" autocomplete="off" placeholder="Sync API URL (https://...)" class="w-full border border-[#ced4da] rounded-lg px-2.5 py-1.5 text-[11px] font-mono text-[#1e293b] focus:outline-none focus:border-[#0d6efd]" />
           <input id="cloudSyncTokenInput" type="password" autocomplete="off" placeholder="Sync Bearer Token" class="w-full border border-[#ced4da] rounded-lg px-2.5 py-1.5 text-[11px] font-mono text-[#1e293b] focus:outline-none focus:border-[#0d6efd]" />
           <input id="cloudSyncPassInput" type="password" autocomplete="off" placeholder="Vault Encryption Passphrase" class="w-full border border-[#ced4da] rounded-lg px-2.5 py-1.5 text-[11px] font-mono text-[#1e293b] focus:outline-none focus:border-[#0d6efd]" />
+          <button id="cloudSyncNowBtn" class="w-full bg-[#0f172a] hover:bg-[#1e293b] text-white font-bold py-2 px-3 rounded-lg flex items-center justify-center gap-2 transition cursor-pointer">
+            <i class="fa-solid fa-lock"></i> <span id="cloudSyncNowBtnText">Connect Cloud Vault</span>
+          </button>
         </div>
         <div id="cloudSyncDesktopHint" class="hidden text-[11px] bg-[#f8f9fa] border border-[#e9ecef] rounded-lg p-2 text-[#6c757d]">
           Configure <span class="font-mono">CLOUD_VAULT_URL</span>, <span class="font-mono">VAULT_SYNC_TOKEN</span>, and <span class="font-mono">VAULT_PASSPHRASE</span> in <span class="font-mono">.env</span>.
@@ -608,9 +611,6 @@
         <div class="flex flex-col gap-2 pt-1">
           <button id="otaModalCheckBtn" class="w-full bg-[#1e293b] hover:bg-[#334155] text-white font-bold py-2 px-3 rounded-lg flex items-center justify-center gap-2 transition cursor-pointer">
             <i class="fa-solid fa-arrows-rotate"></i> Check GitHub for Updates
-          </button>
-          <button id="cloudSyncNowBtn" class="w-full bg-[#0f172a] hover:bg-[#1e293b] text-white font-bold py-2 px-3 rounded-lg flex items-center justify-center gap-2 transition cursor-pointer">
-            <i class="fa-solid fa-cloud-arrow-up"></i> <span id="cloudSyncNowBtnText">Sync Cloud Vault Now</span>
           </button>
           <button id="otaModalInstallApkBtn" class="hidden w-full bg-[#10b981] hover:bg-[#059669] text-[#0f172a] font-bold py-2 px-3 rounded-lg flex items-center justify-center gap-2 transition cursor-pointer shadow-sm">
             <i class="fa-brands fa-android text-sm"></i> <span id="otaModalInstallApkText">Install Native App Update (.APK)</span>

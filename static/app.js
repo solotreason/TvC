@@ -2543,14 +2543,13 @@ document.addEventListener('DOMContentLoaded', async () => {
       if (isAndroid) {
         if (androidFields) androidFields.classList.toggle('hidden', cloudSyncIsConfigured);
         if (desktopHint) desktopHint.classList.add('hidden');
-        if (btnText) btnText.textContent = cloudSyncIsConfigured ? 'Sync Cloud Vault Now' : 'Save & Sync Cloud Vault';
+        if (btnText) btnText.textContent = 'Connect Cloud Vault';
         if (urlInput) urlInput.value = '';
         if (tokenInput) tokenInput.value = '';
         if (passInput) passInput.value = '';
       } else {
         if (androidFields) androidFields.classList.add('hidden');
         if (desktopHint) desktopHint.classList.toggle('hidden', cloudSyncIsConfigured);
-        if (btnText) btnText.textContent = 'Sync Cloud Vault Now';
       }
     } catch (e) {}
   }

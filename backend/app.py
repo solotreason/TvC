@@ -546,6 +546,16 @@ def _execute_sync(max_weeks: int, headless: bool, sync_timeoff: bool):
                     sync_state["new_audits"] = res["new_audits"]
                 if res.get("option_day_alerts"):
                     sync_state["option_day_alerts"] = res["option_day_alerts"]
+            # Bidirectional Cloud Vault sync (Desktop <-> Android) integrated into main Sync
+            try:
+                from .cloud_sync_client import get_cloud_sync_config, sync_with_cloud_vault
+                if get_cloud_sync_config().get("configured"):
+                    update_sync_progress(95, "Cloud Sync", "Syncing encrypted cloud vault with Android...", False)
+                    c_res = sync_with_cloud_vault()
+                    if c_res.get("success"):
+                        update_sync_progress(100, "Sync Complete!", "Timecard & encrypted cloud vault synced.", False)
+            except Exception:
+                pass
         except Exception as e:
             from .scraper import _scrub_portal_url
             update_sync_progress(0, "Error", _scrub_portal_url(e), False)

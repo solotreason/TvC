@@ -1105,6 +1105,13 @@ def _merge_paycheck_records(existing: Optional[Dict[str, Any]], incoming: Dict[s
         clean_b = "" if bv in ("", "0", "-") else bv
         return clean_i or clean_b
 
+    def _pick_hours() -> float:
+        iv = float(inc.get("total_hours") or 0.0)
+        bv = float(base.get("total_hours") or 0.0)
+        valid_i = round(iv, 2) if 0.0001 < iv <= 200.0 else 0.0
+        valid_b = round(bv, 2) if 0.0001 < bv <= 200.0 else 0.0
+        return valid_i or valid_b
+
     return {
         "statement_id": _pick_str("statement_id"),
         "pay_date": _pick_pay_date(),
@@ -1115,7 +1122,7 @@ def _merge_paycheck_records(existing: Optional[Dict[str, Any]], incoming: Dict[s
         "taxes": _pick_num("taxes"),
         "deductions": _pick_num("deductions"),
         "net_pay": _pick_num("net_pay"),
-        "total_hours": _pick_num("total_hours"),
+        "total_hours": _pick_hours(),
         "ytd_gross": _pick_num("ytd_gross"),
         "ytd_net": _pick_num("ytd_net"),
         "details": merged_det,

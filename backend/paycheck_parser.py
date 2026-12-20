@@ -196,22 +196,27 @@ def parse_dayforce_statement_detail_html(
                 if ytd_val != 0 or ytd_net == 0.0:
                     ytd_net = ytd_val
             elif row_label == "hours":
-                if cur_val > 0 or total_hours == 0.0:
+                if 0.0 < cur_val <= 200.0:
                     total_hours = cur_val
 
     # Parse Earning details lines (Earning details | Hours/Units | Rate | Amount)
     earning_lines: List[Dict[str, Any]] = []
     for tbl in soup.find_all("table"):
+        if tbl.find("table"):
+            continue
         headers = [th.get_text(" ", strip=True).lower() for th in tbl.find_all("th")]
         if "earning details" in headers and "amount" in headers:
             for tr in tbl.find_all("tr"):
-                if "k-grid-norecords" in (tr.get("class") or []):
+                if "k-grid-norecords" in (tr.get("class") or []) or tr.find("table"):
                     continue
                 tds = [td.get_text(" ", strip=True) for td in tr.find_all("td")]
                 if len(tds) >= 4 and tds[0]:
+                    if tds[0].strip().lower() in ("total", "totals"):
+                        continue
+                    line_hrs = parse_float(tds[1])
                     earning_lines.append({
                         "description": tds[0],
-                        "hours": parse_float(tds[1]),
+                        "hours": line_hrs if 0.0 <= line_hrs <= 200.0 else 0.0,
                         "rate": parse_float(tds[2]),
                         "amount": parse_float(tds[3]),
                     })

@@ -368,11 +368,12 @@ function buildUnifiedArchiveEntries() {
     }
   });
 
-  // 1. Add all synced paychecks (linking matched timecard week if available)
+  // 1. Add all synced paychecks (linking matched timecard week at most once per week_end_date to avoid double-counting hours)
   Array.from(dedupByFp.values()).forEach(p => {
-    const matchedWeek = p.matched_week_end && knownWeeksByDate.has(p.matched_week_end)
-      ? knownWeeksByDate.get(p.matched_week_end)
-      : null;
+    const canAttachWeek = p.matched_week_end
+      && knownWeeksByDate.has(p.matched_week_end)
+      && !usedWeekDates.has(p.matched_week_end);
+    const matchedWeek = canAttachWeek ? knownWeeksByDate.get(p.matched_week_end) : null;
     if (matchedWeek) {
       usedWeekDates.add(matchedWeek.week_end_date);
     }
@@ -521,10 +522,16 @@ function renderArchivedWeeksForMonth(yyyyMmOrAllYear, prebuiltEntries = null) {
     return;
   }
 
-  const totalHours = entriesInMonth.reduce((sum, e) => {
-    const hrs = e.week ? Number(e.week.total_hours || 0) : Number((e.paycheck && e.paycheck.total_hours) || 0);
-    return sum + hrs;
-  }, 0);
+  const safeWeeklyHours = (val) => {
+    const n = Number(val);
+    return (Number.isFinite(n) && n > 0 && n <= 200) ? n : 0;
+  };
+  const getEntryHours = (e) => {
+    const wkHrs = e.week ? safeWeeklyHours(e.week.total_hours) : 0;
+    if (wkHrs > 0) return wkHrs;
+    return e.paycheck ? safeWeeklyHours(e.paycheck.total_hours) : 0;
+  };
+  const totalHours = entriesInMonth.reduce((sum, e) => sum + getEntryHours(e), 0);
   const totalGross = entriesInMonth.reduce((sum, e) => {
     const g = (e.paycheck && Number(e.paycheck.gross_pay) > 0)
       ? Number(e.paycheck.gross_pay)
@@ -565,7 +572,7 @@ function renderArchivedWeeksForMonth(yyyyMmOrAllYear, prebuiltEntries = null) {
       statusBadge += ` <span class="px-1.5 py-0.5 rounded bg-[#f8d7da] text-[#842029] text-[10px] font-bold">Diff ${sign}${formatCurrency(p.gross_diff)}</span>`;
     }
 
-    const hrsVal = w ? Number(w.total_hours || 0) : Number((p && p.total_hours) || 0);
+    const hrsVal = getEntryHours(entry);
     const hrsDisplay = hrsVal > 0 ? `${formatDecimal(hrsVal)}h` : '<span class="text-[#adb5bd]">—</span>';
 
     const grossVal = (p && Number(p.gross_pay) > 0) ? Number(p.gross_pay) : Number((w && w.gross_pay) || 0);

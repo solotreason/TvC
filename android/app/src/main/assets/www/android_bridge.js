@@ -168,8 +168,11 @@
   function parseFloatClean(val, def = 0.0) {
     if (val === null || val === undefined) return def;
     if (typeof val === 'number') return isNaN(val) ? def : val;
-    const cleaned = String(val).replace(/[^\d.-]/g, '');
-    const num = parseFloat(cleaned);
+    const raw = String(val).trim();
+    if (!raw || /^\d{1,2}\/\d{1,2}\/\d{2,4}$/.test(raw) || /^\d{4}-\d{2}-\d{2}$/.test(raw)) return def;
+    const m = raw.match(/-?\d[\d,]*(?:\.\d+)?/);
+    if (!m) return def;
+    const num = parseFloat(m[0].replace(/,/g, ''));
     return isNaN(num) ? def : num;
   }
 
@@ -967,21 +970,27 @@
         if (curVal !== 0 || netPay === 0.0) netPay = curVal;
         if (ytdVal !== 0 || ytdNet === 0.0) ytdNet = ytdVal;
       } else if (rowLabel === 'hours') {
-        if (curVal > 0 || totalHours === 0.0) totalHours = curVal;
+        if ((curVal > 0 && curVal <= 200) || totalHours === 0.0) {
+          totalHours = (curVal >= 0 && curVal <= 200) ? curVal : totalHours;
+        }
       }
     });
 
     const earningLines = [];
     doc.querySelectorAll('table').forEach(tbl => {
+      if (tbl.querySelector('table')) return;
       const headers = Array.from(tbl.querySelectorAll('th')).map(th => (th.textContent || '').trim().toLowerCase());
       if (headers.includes('earning details') && headers.includes('amount')) {
         tbl.querySelectorAll('tr').forEach(tr => {
-          if (tr.classList.contains('k-grid-norecords')) return;
+          if (tr.classList.contains('k-grid-norecords') || tr.querySelector('table')) return;
           const tds = Array.from(tr.querySelectorAll('td')).map(td => (td.textContent || '').trim());
           if (tds.length >= 4 && tds[0]) {
+            const descLower = tds[0].toLowerCase();
+            if (descLower === 'total' || descLower === 'totals') return;
+            const lineHrs = parseFloatClean(tds[1]);
             earningLines.push({
               description: tds[0],
-              hours: parseFloatClean(tds[1]),
+              hours: (lineHrs >= 0 && lineHrs <= 200) ? lineHrs : 0.0,
               rate: parseFloatClean(tds[2]),
               amount: parseFloatClean(tds[3])
             });
@@ -1144,6 +1153,13 @@
       const cleanB = (bv && bv !== '0' && bv !== '-') ? bv : '';
       return cleanI || cleanB || '';
     };
+    const pickHours = () => {
+      const iv = Number(inc.total_hours) || 0.0;
+      const bv = Number(base.total_hours) || 0.0;
+      const validI = (iv > 0.0001 && iv <= 200) ? Number(iv.toFixed(2)) : 0.0;
+      const validB = (bv > 0.0001 && bv <= 200) ? Number(bv.toFixed(2)) : 0.0;
+      return validI || validB;
+    };
     return {
       statement_id: pickStr('statement_id'),
       pay_date: pickPayDate(),
@@ -1154,7 +1170,7 @@
       taxes: pickNum('taxes'),
       deductions: pickNum('deductions'),
       net_pay: pickNum('net_pay'),
-      total_hours: pickNum('total_hours'),
+      total_hours: pickHours(),
       ytd_gross: pickNum('ytd_gross'),
       ytd_net: pickNum('ytd_net'),
       details: mergedDet,

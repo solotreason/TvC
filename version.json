@@ -1,12 +1,12 @@
 {
-  "version": "2.17.1",
-  "build": 2026122002,
+  "version": "2.17.2",
+  "build": 2026122003,
   "min_apk_version": 1,
-  "release_notes": "Harden Android background WebView focus/touch/accessibility isolation, add 60m JobService failure cooldown, batch per-week SQLite writes in a single atomic transaction with PRAGMA optimize, add non-PII vault load error logging, and add retry/backoff on flaky portal navigation.",
+  "release_notes": "Fix corrupt 9-digit 2026 Archive Hours total (603666714.51): fix parseFloatClean multi-number concatenation, skip nested layout tables and Total rows in Dayforce earning details, cap weekly hours <= 200h, and prevent double-counting matched weeks.",
   "github_repo": "solotreason/TvC",
   "ota_bundle_url": "https://github.com/solotreason/TvC/releases/latest/download/ota_bundle.zip",
   "apk_url": "https://github.com/solotreason/TvC/releases/latest/download/Timecard-Tracker.apk",
   "apk_build": 2026122002,
-  "ota_sha256": "e0dea0fc5a94ecc34586e819eb8d98add03c8d14b054fe02f7d58e23653cc3c8",
+  "ota_sha256": "2eaeaf66ee1ad5bd5721b388a4e6d1b812d10113007a552992db39bd464d41d8",
   "apk_sha256": "8d312a6708fb519143d9dc2ba121f4bd498a6050f5bb387f61a7a1051b5bb913"
 }

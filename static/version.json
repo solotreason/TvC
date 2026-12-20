@@ -1,12 +1,12 @@
 {
-  "version": "2.17.3",
-  "build": 2026122004,
+  "version": "2.18.0",
+  "build": 2026122006,
   "min_apk_version": 1,
-  "release_notes": "Fix desktop login auto-clicking Next (#idSIButton9) while typing username, auto-continue to Time Card Viewer when SSO lands on portal home, and keep Archive Year & Month selectors on a single line.",
+  "release_notes": "Add Zero-Knowledge E2E Encrypted Cloud Vault Sync (Fly.io + MongoDB Atlas): ready-to-deploy cloud_sync/ microservice, Desktop & Android PBKDF2+AES-256-GCM sync clients with per-check PDF snapshot sync, and in-app Cloud Sync settings.",
   "github_repo": "solotreason/TvC",
   "ota_bundle_url": "https://github.com/solotreason/TvC/releases/latest/download/ota_bundle.zip",
   "apk_url": "https://github.com/solotreason/TvC/releases/latest/download/Timecard-Tracker.apk",
-  "apk_build": 2026122002,
-  "ota_sha256": "7520691e34eddee25c2cf747267835d52562e4e3943902a374ceb6412064ac74",
-  "apk_sha256": "8d312a6708fb519143d9dc2ba121f4bd498a6050f5bb387f61a7a1051b5bb913"
+  "apk_build": 2026122006,
+  "ota_sha256": "111772c0c7d3d3b0e8584bcfc3050a9107ed13add4c5a1e7b3210807e1981b11",
+  "apk_sha256": "260dc343668101510ed6a525d886a8328b6c555b1aec0336900ea14d4ac08fda"
 }

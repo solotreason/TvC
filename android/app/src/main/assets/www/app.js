@@ -669,13 +669,19 @@ async function openPaycheckModal(p, linkedWeek = null) {
   if (statementImg) {
     mainStatementHtml = `
       <div class="space-y-2">
-        <div class="flex items-center justify-between text-[11px] font-bold text-[#1e293b]">
+        <div class="flex flex-wrap items-center justify-between gap-2 text-[11px] font-bold text-[#1e293b]">
           <span><i class="fa-solid fa-file-pdf text-[#dc3545] mr-1"></i>Official Paycheck Statement</span>
-          <span class="text-[10px] font-normal text-[#6c757d]">Pinch or tap image to zoom</span>
+          <div class="flex items-center gap-1.5">
+            <span class="text-[10px] font-normal text-[#6c757d] hidden sm:inline">Pinch or tap image to zoom</span>
+            <button type="button" id="stmtZoomOutBtn" class="px-2 py-0.5 rounded border border-[#ced4da] bg-white hover:bg-[#f1f5f9] text-[#1e293b] text-[11px] font-bold cursor-pointer" title="Zoom Out">−</button>
+            <button type="button" id="stmtZoomResetBtn" class="px-2 py-0.5 rounded border border-[#ced4da] bg-[#f8f9fa] hover:bg-[#e9ecef] text-[#1e293b] text-[10px] font-mono font-semibold cursor-pointer" title="Reset Zoom">100%</button>
+            <button type="button" id="stmtZoomInBtn" class="px-2 py-0.5 rounded border border-[#ced4da] bg-white hover:bg-[#f1f5f9] text-[#1e293b] text-[11px] font-bold cursor-pointer" title="Zoom In">+</button>
+          </div>
         </div>
-        <div class="border border-[#dee2e6] rounded-lg overflow-auto max-h-[72vh] bg-white p-1 shadow-inner">
+        <div id="paycheckStatementWrap" class="border border-[#dee2e6] rounded-lg overflow-auto max-h-[75vh] bg-white p-1.5 shadow-inner touch-pan-x touch-pan-y">
           <img id="paycheckStatementImg" src="${statementImg}" alt="Official Paycheck Statement"
-            class="w-full h-auto rounded cursor-zoom-in transition-transform origin-top-left" />
+            style="width: 100%; max-width: none;"
+            class="h-auto block rounded cursor-zoom-in select-none" draggable="false" />
         </div>
       </div>`;
   } else if (statementText) {
@@ -683,9 +689,9 @@ async function openPaycheckModal(p, linkedWeek = null) {
       <div class="space-y-1.5">
         <div class="flex items-center justify-between text-[11px] font-bold text-[#1e293b]">
           <span><i class="fa-solid fa-file-lines text-[#0f766e] mr-1"></i>Official Legacy Earnings Statement</span>
-          <span class="text-[10px] font-normal text-[#6c757d]">Scroll horizontally if needed</span>
+          <span class="text-[10px] font-normal text-[#6c757d]">Full statement view</span>
         </div>
-        <pre class="font-mono text-[10px] sm:text-[11px] leading-snug bg-[#f8f9fa] text-[#1e293b] border border-[#dee2e6] rounded-lg p-3 overflow-x-auto max-h-[68vh] whitespace-pre shadow-inner">${escapePaycheckHtml(statementText)}</pre>
+        <pre class="font-mono text-[11px] sm:text-xs leading-relaxed bg-[#f8f9fa] text-[#1e293b] border border-[#dee2e6] rounded-lg p-3 sm:p-4 overflow-x-auto max-h-[75vh] whitespace-pre shadow-inner">${escapePaycheckHtml(statementText)}</pre>
       </div>`;
   } else {
     mainStatementHtml = `
@@ -713,15 +719,82 @@ async function openPaycheckModal(p, linkedWeek = null) {
     ${reconcileHtml}
   `;
 
+  const stmtWrapEl = bodyEl.querySelector('#paycheckStatementWrap');
   const stmtImgEl = bodyEl.querySelector('#paycheckStatementImg');
-  if (stmtImgEl) {
-    stmtImgEl.addEventListener('click', () => {
-      const zoomed = stmtImgEl.dataset.zoomed === '1';
-      stmtImgEl.dataset.zoomed = zoomed ? '0' : '1';
-      stmtImgEl.style.width = zoomed ? '100%' : '185%';
-      stmtImgEl.classList.toggle('cursor-zoom-in', zoomed);
-      stmtImgEl.classList.toggle('cursor-zoom-out', !zoomed);
+  const zoomInBtn = bodyEl.querySelector('#stmtZoomInBtn');
+  const zoomOutBtn = bodyEl.querySelector('#stmtZoomOutBtn');
+  const zoomResetBtn = bodyEl.querySelector('#stmtZoomResetBtn');
+  if (stmtImgEl && stmtWrapEl) {
+    let zoomScale = 1;
+    let pinchStartDist = 0;
+    let pinchStartScale = 1;
+    let suppressNextClick = false;
+
+    const applyZoom = (nextScale, focalClientX = null, focalClientY = null) => {
+      const clamped = Math.max(1, Math.min(4, Math.round(nextScale * 100) / 100));
+      const prevScale = zoomScale;
+      zoomScale = clamped;
+      stmtImgEl.style.width = `${Math.round(clamped * 100)}%`;
+      stmtImgEl.classList.toggle('cursor-zoom-in', clamped <= 1.05);
+      stmtImgEl.classList.toggle('cursor-zoom-out', clamped > 1.05);
+      if (zoomResetBtn) zoomResetBtn.textContent = `${Math.round(clamped * 100)}%`;
+      if (focalClientX !== null && focalClientY !== null && prevScale > 0 && clamped !== prevScale) {
+        const rect = stmtWrapEl.getBoundingClientRect();
+        const relX = (focalClientX - rect.left) + stmtWrapEl.scrollLeft;
+        const relY = (focalClientY - rect.top) + stmtWrapEl.scrollTop;
+        const ratio = clamped / prevScale;
+        stmtWrapEl.scrollLeft = Math.max(0, relX * ratio - (focalClientX - rect.left));
+        stmtWrapEl.scrollTop = Math.max(0, relY * ratio - (focalClientY - rect.top));
+      }
+    };
+
+    stmtImgEl.addEventListener('click', (e) => {
+      if (suppressNextClick) {
+        suppressNextClick = false;
+        return;
+      }
+      applyZoom(zoomScale > 1.05 ? 1 : 2.1, e.clientX, e.clientY);
     });
+
+    stmtWrapEl.addEventListener('touchstart', (e) => {
+      if (e.touches && e.touches.length === 2) {
+        const dx = e.touches[0].clientX - e.touches[1].clientX;
+        const dy = e.touches[0].clientY - e.touches[1].clientY;
+        pinchStartDist = Math.hypot(dx, dy);
+        pinchStartScale = zoomScale;
+        suppressNextClick = true;
+      }
+    }, { passive: true });
+
+    stmtWrapEl.addEventListener('touchmove', (e) => {
+      if (e.touches && e.touches.length === 2 && pinchStartDist > 0) {
+        e.preventDefault();
+        const dx = e.touches[0].clientX - e.touches[1].clientX;
+        const dy = e.touches[0].clientY - e.touches[1].clientY;
+        const dist = Math.hypot(dx, dy);
+        const midX = (e.touches[0].clientX + e.touches[1].clientX) / 2;
+        const midY = (e.touches[0].clientY + e.touches[1].clientY) / 2;
+        applyZoom(pinchStartScale * (dist / pinchStartDist), midX, midY);
+      }
+    }, { passive: false });
+
+    stmtWrapEl.addEventListener('touchend', (e) => {
+      if (!e.touches || e.touches.length < 2) {
+        pinchStartDist = 0;
+      }
+    }, { passive: true });
+
+    stmtWrapEl.addEventListener('wheel', (e) => {
+      if (e.ctrlKey || e.metaKey) {
+        e.preventDefault();
+        const delta = e.deltaY < 0 ? 0.25 : -0.25;
+        applyZoom(zoomScale + delta, e.clientX, e.clientY);
+      }
+    }, { passive: false });
+
+    if (zoomInBtn) zoomInBtn.addEventListener('click', () => applyZoom(zoomScale + 0.5));
+    if (zoomOutBtn) zoomOutBtn.addEventListener('click', () => applyZoom(zoomScale - 0.5));
+    if (zoomResetBtn) zoomResetBtn.addEventListener('click', () => applyZoom(1));
   }
 
   const jumpBtn = bodyEl.querySelector('#modalJumpWeekBtn');
@@ -1879,6 +1952,10 @@ async function triggerSync(headless = true, maxWeeks = 0, syncTimeoff = true, si
   const syncPing = document.getElementById('syncPing');
 
   if (!isSilentSync) {
+    if (window._tvcBannerHideTimer) {
+      clearTimeout(window._tvcBannerHideTimer);
+      window._tvcBannerHideTimer = null;
+    }
     syncBtn.disabled = true;
     syncIcon.classList.add('fa-spin');
     banner.classList.remove('hidden');
@@ -1975,19 +2052,33 @@ async function checkSyncStatus() {
       if (syncPing) syncPing.classList.add('hidden');
 
       if (!wasSilent) {
-        if (data.latest_log && data.latest_log.status === 'SUCCESS') {
+        if (window._tvcBannerHideTimer) {
+          clearTimeout(window._tvcBannerHideTimer);
+          window._tvcBannerHideTimer = null;
+        }
+        const isCleanSuccess =
+          (data.latest_log && data.latest_log.status === 'SUCCESS') ||
+          (!data.requires_login && (data.percent >= 100 || String(data.stage || '').toLowerCase().includes('complete')));
+        if (isCleanSuccess) {
           progressBar.style.width = '100%';
           percentBadge.textContent = '100%';
           stageTitle.textContent = 'Sync Complete!';
-          statusMsg.textContent = data.latest_log.message;
-          setTimeout(() => {
+          statusMsg.textContent = (data.latest_log && data.latest_log.message) || data.message || 'Sync complete!';
+          window._tvcBannerHideTimer = setTimeout(() => {
             banner.classList.add('hidden');
-          }, 5000);
+            window._tvcBannerHideTimer = null;
+          }, 3500);
         } else if (data.requires_login) {
           stageTitle.textContent = 'Login Required';
-        } else if (data.latest_log) {
+        } else {
           stageTitle.textContent = 'Sync Ended';
-          statusMsg.textContent = `${data.latest_log.status}: ${data.latest_log.message}`;
+          if (data.latest_log && data.latest_log.message) {
+            statusMsg.textContent = `${data.latest_log.status}: ${data.latest_log.message}`;
+          }
+          window._tvcBannerHideTimer = setTimeout(() => {
+            banner.classList.add('hidden');
+            window._tvcBannerHideTimer = null;
+          }, 6000);
         }
       }
 

@@ -94,7 +94,30 @@ def _is_within_dayforce_cooldown() -> bool:
 
 
 def _has_dayforce_history_synced() -> bool:
-    return os.path.isfile(DAYFORCE_HISTORY_MARKER_FILE)
+    if os.path.isfile(DAYFORCE_HISTORY_MARKER_FILE):
+        return True
+    try:
+        from .database import get_all_paychecks
+        df_checks = [
+            p for p in get_all_paychecks(include_vault=True)
+            if isinstance(p, dict) and str(p.get("source") or "").lower() == "dayforce"
+        ]
+        if df_checks:
+            all_have_details = all(
+                float(p.get("gross_pay") or 0.0) > 0.005
+                or bool((p.get("details") or {}).get("has_snapshot"))
+                or (
+                    isinstance((p.get("details") or {}).get("statement_image"), str)
+                    and (p.get("details") or {}).get("statement_image", "").startswith("data:image/")
+                )
+                for p in df_checks
+            )
+            if all_have_details:
+                _mark_dayforce_history_synced()
+                return True
+    except Exception:
+        pass
+    return False
 
 
 def _mark_dayforce_history_synced():

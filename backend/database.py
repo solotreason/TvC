@@ -735,12 +735,25 @@ def get_synced_final_week_dates() -> set:
 
 
 def get_paycheck_ids_with_details() -> set:
-    """Returns statement_ids that already have non-zero gross_pay breakdown stored in SQLite or Permanent Vault."""
-    return {
-        str(p["statement_id"])
-        for p in get_all_paychecks(include_vault=True)
-        if p.get("statement_id") and float(p.get("gross_pay") or 0.0) > 0.005
-    }
+    """
+    Returns statement_ids that are already fully synced (have non-zero gross_pay breakdown
+    OR a saved PDF statement snapshot, or belong to a Finalized week with details/snapshot)
+    so finalized Dayforce paychecks are never re-fetched unnecessarily.
+    """
+    ids = set()
+    for p in get_all_paychecks(include_vault=True):
+        sid = str(p.get("statement_id") or "").strip()
+        if not sid:
+            continue
+        det = p.get("details") if isinstance(p.get("details"), dict) else {}
+        has_snap = bool(
+            det.get("has_snapshot") is True
+            or (isinstance(det.get("statement_image"), str) and det["statement_image"].startswith("data:image/"))
+        )
+        has_gross = float(p.get("gross_pay") or 0.0) > 0.005
+        if has_snap or has_gross:
+            ids.add(sid)
+    return ids
 
 
 def get_active_and_archived_weeks(limit: int = ACTIVE_WEEK_LIMIT) -> Dict[str, List[Dict[str, Any]]]:

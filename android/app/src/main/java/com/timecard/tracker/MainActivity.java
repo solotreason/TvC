@@ -74,8 +74,8 @@ public class MainActivity extends Activity {
     private static final String PREF_DAYFORCE_HISTORY_SYNCED = "dayforce_history_synced_v4";
     private static final String PREF_LAST_DAYFORCE_CHECK_MS = "last_dayforce_check_ms_v4";
     private static final long DAYFORCE_RECHECK_COOLDOWN_MS = 12L * 60L * 60L * 1000L;
-    private static final long APP_BASE_BUILD = 2026122013L;
-    private static final String APP_BASE_VERSION = "2.20.3";
+    private static final long APP_BASE_BUILD = 2026122017L;
+    private static final String APP_BASE_VERSION = "2.21.0";
 
     private static final int MAX_ZIP_ENTRIES = 256;
     private static final long MAX_ZIP_TOTAL_BYTES = 50L * 1024L * 1024L;
@@ -1684,7 +1684,10 @@ public class MainActivity extends Activity {
                     ageDays = st.optInt("latestAgeDays", 9999);
                 } catch (Exception ignored) {}
 
-                boolean hasCompleteHistory = isDayforceHistorySynced() && totalDf > 0 && withSnap >= totalDf;
+                boolean hasCompleteHistory = totalDf > 0 && withSnap >= totalDf;
+                if (hasCompleteHistory && !isDayforceHistorySynced()) {
+                    markDayforceHistorySynced();
+                }
                 if (hasCompleteHistory && (isWithinDayforceCooldown() || ageDays <= 6)) {
                     final String skipMsg = "Synced " + weeksSyncedCount + " week(s) & Time Off (paychecks up to date)!";
                     finishDayforceOrChainLegacy(skipMsg, weeksSyncedCount, generation, false);

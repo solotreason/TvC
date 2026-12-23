@@ -10,6 +10,9 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.SharedPreferences;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
 import android.os.BatteryManager;
 import android.os.Handler;
 import android.os.Looper;
@@ -178,6 +181,9 @@ public class TimecardSyncJobService extends JobService {
 
     @Override
     public boolean onStartJob(final JobParameters params) {
+        if (!hasValidatedNetwork()) {
+            return false;
+        }
         if (!PortalHelper.checkCookiesLoggedIn(this)) {
             return false;
         }
@@ -209,6 +215,22 @@ public class TimecardSyncJobService extends JobService {
 
         mainHandler.post(() -> runHeadlessCheck(params));
         return true;
+    }
+
+    /** Instant (<1 ms) validated-internet pre-check so dead zones never spin up a WebView or burn cooldown strikes. */
+    private boolean hasValidatedNetwork() {
+        try {
+            ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (cm == null) return true;
+            Network active = cm.getActiveNetwork();
+            if (active == null) return false;
+            NetworkCapabilities caps = cm.getNetworkCapabilities(active);
+            if (caps == null) return false;
+            return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                    && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED);
+        } catch (Exception e) {
+            return true;
+        }
     }
 
     /** Zero-WebView pre-flight check to conserve battery when low, in power saver, overnight, or already synced today. */
@@ -437,10 +459,22 @@ public class TimecardSyncJobService extends JobService {
                 if (res.optBoolean("interactiveLogin", false)) {
                     interactiveLoginHits++;
                     if (interactiveLoginHits >= 5) {
-                        getSharedPreferences(PortalHelper.PREFS_NAME, MODE_PRIVATE)
-                                .edit()
+                        SharedPreferences prefs = getSharedPreferences(PortalHelper.PREFS_NAME, MODE_PRIVATE);
+                        boolean alreadyNotified = prefs.getBoolean(PortalHelper.PREF_SESSION_EXPIRED_NOTIFIED, false);
+                        prefs.edit()
                                 .putLong(PortalHelper.PREF_LAST_BG_SYNC_MS, System.currentTimeMillis())
+                                .putBoolean(PortalHelper.PREF_AUTH_SESSION_EXPIRED, true)
+                                .putBoolean(PortalHelper.PREF_SESSION_EXPIRED_NOTIFIED, true)
                                 .apply();
+                        if (!alreadyNotified) {
+                            PortalHelper.postShiftNotification(
+                                    TimecardSyncJobService.this,
+                                    "Session Expired — Sign In Required",
+                                    "Your UPSers session expired. Tap to sign in so background timecard alerts stay active.",
+                                    "",
+                                    ""
+                            );
+                        }
                         finishJobCleanly(params, false);
                         return;
                     }
@@ -836,7 +870,9 @@ public class TimecardSyncJobService extends JobService {
                     );
                     SharedPreferences.Editor editor = getSharedPreferences(PortalHelper.PREFS_NAME, MODE_PRIVATE)
                             .edit()
-                            .putLong(PortalHelper.PREF_LAST_BG_SYNC_MS, System.currentTimeMillis());
+                            .putLong(PortalHelper.PREF_LAST_BG_SYNC_MS, System.currentTimeMillis())
+                            .remove(PortalHelper.PREF_AUTH_SESSION_EXPIRED)
+                            .remove(PortalHelper.PREF_SESSION_EXPIRED_NOTIFIED);
                     if (pendingPageFingerprint != null && !pendingPageFingerprint.isEmpty()) {
                         editor.putString(PortalHelper.PREF_LAST_PAGE_FINGERPRINT, pendingPageFingerprint);
                     }
@@ -848,7 +884,24 @@ public class TimecardSyncJobService extends JobService {
             } catch (Exception ignored) {}
 
             CookieManager.getInstance().flush();
-            finishJobCleanly(params, false);
+
+            // Auto-mirror changed timecard data to Encrypted Cloud Vault so Desktop stays updated too
+            boolean cloudConfigured = false;
+            try {
+                JSONObject cfg = new JSONObject(PortalHelper.getCloudSyncConfigPublicJson(TimecardSyncJobService.this));
+                cloudConfigured = cfg.optBoolean("configured", false);
+            } catch (Exception ignored) {}
+
+            if (cloudConfigured) {
+                new Thread(() -> {
+                    try {
+                        PortalHelper.syncWithCloudVault(TimecardSyncJobService.this);
+                    } catch (Exception ignored) {}
+                    mainHandler.post(() -> finishJobCleanly(params, false));
+                }).start();
+            } else {
+                finishJobCleanly(params, false);
+            }
         });
     }
 

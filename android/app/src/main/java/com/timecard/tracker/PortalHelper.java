@@ -523,7 +523,7 @@ final class PortalHelper {
         if ("text/html".equals(mimeType)) {
             headers.put("Content-Security-Policy",
                     "default-src 'self'; "
-                            + "script-src 'self' 'unsafe-eval'; "
+                            + "script-src 'self'; "
                             + "style-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com; "
                             + "font-src 'self' https://cdnjs.cloudflare.com; "
                             + "img-src 'self' data:; "

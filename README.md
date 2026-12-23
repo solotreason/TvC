@@ -1,5 +1,5 @@
 # TvC - Timecard Viewer 🕒📋🌴
-**Version 2.22.0 (Build 2026122203)**
+**Version 2.22.1 (Build 2026122204)**
 
 A fast, private, personal web dashboard and standalone Android application for tracking and auditing timecards, punch modifications, audit histories, and leave entitlements. Built with Python, FastAPI, SQLite, MongoDB Atlas cloud vault, Tailwind CSS, and Playwright for automated background sync.
 
@@ -95,9 +95,11 @@ Open **[http://127.0.0.1:8000](http://127.0.0.1:8000)** in your browser (binds t
   git push origin main
   ```
 
-### 4. Run Automated Tests
+### 4. Run Automated Tests & Rebuild Static Tailwind CSS
 ```powershell
 python -m unittest discover tests
+# Only needed if you add new Tailwind utility classes in static/index.html or static/app.js:
+npx --yes tailwindcss@3 --content "./static/index.html,./static/app.js" -o static/tailwind.css --minify
 ```
 
 ### 5. MongoDB Encryption Configuration (`.env`, gitignored)

@@ -28,9 +28,12 @@ android/build/
 android/**/build/
 android/.gradle/
 android/local.properties
-android/app/src/main/assets/www/*.zip
+android/app/src/main/assets/www/
 static/*.zip
 *.apk
+
+# Local Agent / Sprint Notes (kept on disk, excluded from public repo)
+tasks/
 
 # OS / Editor
 .DS_Store

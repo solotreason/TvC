@@ -1,12 +1,12 @@
 {
-  "version": "2.21.0",
-  "build": 2026122017,
+  "version": "2.21.1",
+  "build": 2026122201,
   "min_apk_version": 1,
-  "release_notes": "Fix Desktop sync progress bar auto-hide, skip already-synced Final Dayforce paychecks on Desktop & Android, add real pinch/tap/wheel zoom + zoom controls on paycheck snapshots, and expand the paycheck modal so legacy statements show in full.",
+  "release_notes": "Security hardening: set Android TimecardSyncJobService to android:exported=false (BIND_JOB_SERVICE internal binding only) and verified 100% HTML escaping across all frontend innerHTML sinks.",
   "github_repo": "solotreason/TvC",
   "ota_bundle_url": "https://github.com/solotreason/TvC/releases/latest/download/ota_bundle.zip",
   "apk_url": "https://github.com/solotreason/TvC/releases/latest/download/Timecard-Tracker.apk",
-  "apk_build": 2026122017,
-  "ota_sha256": "1780fd4b694c9a173a3650e78e6e77030a61448ef9b88e8f1500afcb7d6b781b",
-  "apk_sha256": "9d56b1a55749cad277a1ffcd08890e03b5e80a2ed31cf688379180c6442e500d"
+  "apk_build": 2026122201,
+  "ota_sha256": "3112852426506de6c703adb181d76e0e7e957b65eb8e7fe2452f054b4d85c771",
+  "apk_sha256": "db6864ae549c6e2365cc8eeebbae9fbf2ad06d7b67fef8f49e6370e2f188eef4"
 }

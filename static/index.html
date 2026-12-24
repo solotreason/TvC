@@ -29,8 +29,11 @@
       class="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-2.5 sm:py-0 sm:h-16 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
       <div class="flex items-center justify-between">
         <div class="flex items-center gap-2.5 sm:gap-3">
-          <!-- TvC Brand Badge / Logo (Transparent SVG, no outer box or white background) -->
-          <img src="/static/favicon.svg" alt="TvC Logo" class="w-9 h-9 sm:w-10 sm:h-10 shrink-0 object-contain drop-shadow-sm">
+          <!-- TvC Brand Badge / Logo (Click to open slide-out Navigation Sidebar) -->
+          <button id="sidebarToggleBtn" type="button" title="Open Menu" aria-label="Open Navigation Sidebar"
+            class="rounded-lg p-0.5 hover:bg-[#f1f5f9] active:scale-95 transition cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#f59e0b]">
+            <img src="/static/favicon.svg" alt="TvC Logo" class="w-9 h-9 sm:w-10 sm:h-10 shrink-0 object-contain drop-shadow-sm">
+          </button>
           <div>
             <h1 class="text-sm sm:text-base font-bold text-[#1e293b] leading-tight flex items-center gap-1.5">
               <span>TvC</span>
@@ -573,11 +576,11 @@
         <div class="bg-[#f8f9fa] rounded-lg p-3 border border-[#dee2e6] space-y-1.5">
           <div class="flex justify-between">
             <span class="text-[#6c757d]">Installed Version:</span>
-            <span class="font-bold text-[#1e293b]" id="otaModalVersion">v2.22.1</span>
+            <span class="font-bold text-[#1e293b]" id="otaModalVersion">v2.22.2</span>
           </div>
           <div class="flex justify-between">
             <span class="text-[#6c757d]">Web Bundle Build:</span>
-            <span class="font-mono text-[#1e293b]" id="otaModalBuild">2026122204</span>
+            <span class="font-mono text-[#1e293b]" id="otaModalBuild">2026122301</span>
           </div>
           <div class="flex justify-between">
             <span class="text-[#6c757d]">Native APK Build:</span>
@@ -624,6 +627,47 @@
       </div>
     </div>
   </div>
+
+  <!-- Slide-Out Navigation Sidebar (Opened by clicking the TvC icon) -->
+  <div id="appSidebarBackdrop" class="hidden fixed inset-0 z-50 bg-black/45 transition-opacity"></div>
+  <aside id="appSidebar" aria-label="Navigation Sidebar"
+    class="fixed top-0 left-0 z-50 h-full w-72 max-w-[82vw] bg-white shadow-2xl border-r border-[#dee2e6] transform -translate-x-full transition-transform duration-200 ease-out flex flex-col">
+    <div class="bg-[#1e293b] text-white px-4 py-3.5 flex items-center justify-between shrink-0">
+      <div class="flex items-center gap-2.5">
+        <img src="/static/favicon.svg" alt="TvC" class="w-7 h-7 object-contain">
+        <div>
+          <div class="font-bold text-sm leading-tight">TvC Menu</div>
+          <div class="text-[10px] text-slate-400">Timecard Viewer</div>
+        </div>
+      </div>
+      <button id="closeSidebarBtn" type="button" aria-label="Close Sidebar" class="text-slate-400 hover:text-white cursor-pointer p-1">
+        <i class="fa-solid fa-xmark text-base"></i>
+      </button>
+    </div>
+
+    <nav class="flex-1 overflow-y-auto p-3 space-y-4">
+      <div>
+        <div class="px-2.5 mb-1.5 text-[10px] font-bold uppercase tracking-wider text-[#6c757d]">
+          Navigations
+        </div>
+        <div class="space-y-1">
+          <a href="https://ups.benefithub.com/app/discounts/home" target="_blank" rel="noopener noreferrer"
+            class="sidebar-nav-link flex items-center justify-between gap-2.5 px-3 py-2.5 rounded-lg text-xs font-semibold text-[#1e293b] hover:bg-[#f8f9fa] border border-transparent hover:border-[#dee2e6] transition-colors">
+            <span class="flex items-center gap-2.5">
+              <i class="fa-solid fa-tags text-[#f59e0b] w-4 text-center"></i>
+              <span>Employee Discounts</span>
+            </span>
+            <i class="fa-solid fa-arrow-up-right-from-square text-[10px] text-[#6c757d]"></i>
+          </a>
+        </div>
+      </div>
+    </nav>
+
+    <div class="px-4 py-3 border-t border-[#dee2e6] bg-[#f8f9fa] text-[11px] text-[#6c757d] flex items-center justify-between shrink-0">
+      <span>TvC Timecard Viewer</span>
+      <span id="sidebarVersionBadge" class="font-mono font-semibold text-[#495057]">v2.22.2</span>
+    </div>
+  </aside>
 
   <script src="/static/android_bridge.js?v=23"></script>
   <script src="/static/app.js?v=23"></script>

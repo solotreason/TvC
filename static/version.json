@@ -1,12 +1,12 @@
 {
-  "version": "2.22.1",
-  "build": 2026122204,
+  "version": "2.22.2",
+  "build": 2026122301,
   "min_apk_version": 1,
-  "release_notes": "Repo & CSP hardening: add Gradle syncWebAssets task (single source of truth in static/), untrack duplicate assets/www/ and local tasks/, replace 407 KB tailwind.min.js runtime with 25 KB precompiled tailwind.css, and remove unsafe-eval from Desktop & Android CSP.",
+  "release_notes": "Add slide-out Navigation Sidebar triggered by clicking the TvC logo icon on Desktop & Android, starting with Employee Discounts (BenefitHub).",
   "github_repo": "solotreason/TvC",
   "ota_bundle_url": "https://github.com/solotreason/TvC/releases/latest/download/ota_bundle.zip",
   "apk_url": "https://github.com/solotreason/TvC/releases/latest/download/Timecard-Tracker.apk",
   "apk_build": 2026122204,
-  "ota_sha256": "73dae0eb38f61eb601f023ace5ae655706cb44c7644493492c366903d1e015b3",
+  "ota_sha256": "ec3fecc3b444787715150a9ad5cca33a296e22faf02b273fff24f47e081c198a",
   "apk_sha256": "7b18f61b77d7f35839c4ee5cb4209b891a265bb75d9f37a1d4dddae17db17ae6"
 }

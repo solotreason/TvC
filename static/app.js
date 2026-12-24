@@ -2495,6 +2495,8 @@ document.addEventListener('DOMContentLoaded', async () => {
         if (repoEl && info.github_repo) repoEl.textContent = info.github_repo;
         if (footerVer && info.version) footerVer.textContent = `v${info.version}`;
         if (footerBuild && info.build) footerBuild.textContent = `Build ${info.build}`;
+        const sidebarVer = document.getElementById('sidebarVersionBadge');
+        if (sidebarVer && info.version) sidebarVer.textContent = `v${info.version}`;
 
         if (info.apk_update_available && typeof window.AndroidNative !== 'undefined') {
           window.showApkUpdateBanner(info);
@@ -2725,6 +2727,46 @@ document.addEventListener('DOMContentLoaded', async () => {
       refreshCloudSyncUI();
     });
   }
+
+  // Slide-out Navigation Sidebar (triggered by clicking the TvC logo icon)
+  const sidebarToggleBtn = document.getElementById('sidebarToggleBtn');
+  const appSidebar = document.getElementById('appSidebar');
+  const appSidebarBackdrop = document.getElementById('appSidebarBackdrop');
+  const closeSidebarBtn = document.getElementById('closeSidebarBtn');
+
+  function openAppSidebar() {
+    if (!appSidebar || !appSidebarBackdrop) return;
+    appSidebarBackdrop.classList.remove('hidden');
+    appSidebar.classList.remove('-translate-x-full');
+    appSidebar.classList.add('translate-x-0');
+  }
+
+  function closeAppSidebar() {
+    if (!appSidebar || !appSidebarBackdrop) return;
+    appSidebar.classList.remove('translate-x-0');
+    appSidebar.classList.add('-translate-x-full');
+    appSidebarBackdrop.classList.add('hidden');
+  }
+
+  if (sidebarToggleBtn) {
+    sidebarToggleBtn.addEventListener('click', () => {
+      if (appSidebar && appSidebar.classList.contains('-translate-x-full')) {
+        openAppSidebar();
+      } else {
+        closeAppSidebar();
+      }
+    });
+  }
+  if (closeSidebarBtn) closeSidebarBtn.addEventListener('click', closeAppSidebar);
+  if (appSidebarBackdrop) appSidebarBackdrop.addEventListener('click', closeAppSidebar);
+  document.querySelectorAll('.sidebar-nav-link').forEach((link) => {
+    link.addEventListener('click', () => closeAppSidebar());
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && appSidebar && !appSidebar.classList.contains('-translate-x-full')) {
+      closeAppSidebar();
+    }
+  });
 
   // Refresh version & cloud vault status on initial load
   refreshOtaModalInfo();

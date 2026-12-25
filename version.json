@@ -1,12 +1,12 @@
 {
-  "version": "2.23.3",
-  "build": 2026122504,
+  "version": "2.23.4",
+  "build": 2026122505,
   "min_apk_version": 1,
-  "release_notes": "Auto-check for updates on Android onResume (every 15m) with update notification + banner, remove redundant Portal Corrections Log table (keeping Modified By attribution in Punch Audits), and auto-backfill missing editor names (e.g. Ali, Syed) for audited weeks.",
+  "release_notes": "Fix Modified By showing 'Portal Edit' instead of 'Edited by <Person>': parse UPSers '02 Dec 2026 21:35' timestamps to ISO dates in findModifierForAuditLog() and add Android Corrections Viewer .toggle-editor-btn collection + ingestCorrectionsJson().",
   "github_repo": "solotreason/TvC",
   "ota_bundle_url": "https://github.com/solotreason/TvC/releases/latest/download/ota_bundle.zip",
   "apk_url": "https://github.com/solotreason/TvC/releases/latest/download/Timecard-Tracker.apk",
-  "apk_build": 2026122504,
-  "ota_sha256": "03ad9976e21e81cca6bc5405f8ac864585390117129130f1b1f2310c2e8a1cd2",
-  "apk_sha256": "fac7ddac643e65e9e1e6b874d7bf59d890823bf5ea1a2a8717ecd874d4dc089f"
+  "apk_build": 2026122505,
+  "ota_sha256": "2d5bb79a5d797c65ffa43f711002a3fb7166f01b84fc541e05e55d9bf97fea15",
+  "apk_sha256": "ebc4b2541d3701a1c8d58d0246ff960ceb0a01b488f6ae79c8addc74a72e41b9"
 }

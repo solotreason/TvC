@@ -1547,6 +1547,52 @@
         return JSON.stringify({ ok: false, count: 0 });
       }
     },
+    ingestCorrectionsJson: function (corrsJson) {
+      try {
+        const list = JSON.parse(corrsJson || '[]');
+        if (!Array.isArray(list) || list.length === 0) return 0;
+        const db = loadDatabase();
+        if (!Array.isArray(db.corrections)) db.corrections = [];
+        const vault = loadPermanentArchiveVault();
+        if (!Array.isArray(vault.corrections)) vault.corrections = [];
+
+        const mergeInto = (target) => {
+          const idxByKey = new Map();
+          target.forEach((c, i) => idxByKey.set(`${c.timestamp}|${c.item}|${c.old_val}|${c.new_val}`, i));
+          let updated = 0;
+          list.forEach(c => {
+            if (!c || typeof c !== 'object') return;
+            const ed = String(c.edited_by || '').trim();
+            const cleanEd = (ed.toLowerCase() === 'more_vert' || ed.toLowerCase() === 'more vert') ? '' : ed;
+            const cleanCorr = { ...c, edited_by: cleanEd };
+            const k = `${cleanCorr.timestamp}|${cleanCorr.item}|${cleanCorr.old_val}|${cleanCorr.new_val}`;
+            if (!idxByKey.has(k)) {
+              idxByKey.set(k, -1);
+              target.unshift(cleanCorr);
+              updated++;
+            } else {
+              const idx = idxByKey.get(k);
+              if (idx >= 0 && target[idx]) {
+                const prevEd = String(target[idx].edited_by || '').trim().toLowerCase();
+                if (cleanEd && (!prevEd || prevEd === 'more_vert' || prevEd === 'more vert')) {
+                  target[idx].edited_by = cleanEd;
+                  updated++;
+                }
+              }
+            }
+          });
+          return updated;
+        };
+
+        const count = mergeInto(db.corrections);
+        mergeInto(vault.corrections);
+        saveDatabase(db);
+        savePermanentArchiveVault(vault);
+        return count;
+      } catch (e) {
+        return 0;
+      }
+    },
     filterMissingLegacyPaycheckDtosJson: function (dtosJson) {
       try {
         const incoming = JSON.parse(dtosJson || '[]');

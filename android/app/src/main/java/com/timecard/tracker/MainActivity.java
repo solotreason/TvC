@@ -74,8 +74,8 @@ public class MainActivity extends Activity {
     private static final String PREF_DAYFORCE_HISTORY_SYNCED = "dayforce_history_synced_v4";
     private static final String PREF_LAST_DAYFORCE_CHECK_MS = "last_dayforce_check_ms_v4";
     private static final long DAYFORCE_RECHECK_COOLDOWN_MS = 12L * 60L * 60L * 1000L;
-    private static final long APP_BASE_BUILD = 2026122504L;
-    private static final String APP_BASE_VERSION = "2.23.3";
+    private static final long APP_BASE_BUILD = 2026122505L;
+    private static final String APP_BASE_VERSION = "2.23.4";
 
     private static final int MAX_ZIP_ENTRIES = 256;
     private static final long MAX_ZIP_TOTAL_BYTES = 50L * 1024L * 1024L;
@@ -1470,6 +1470,72 @@ public class MainActivity extends Activity {
         scraperWebView.evaluateJavascript(batchExpandJs, v -> {
             mainHandler.postDelayed(() -> {
                 if (!isSyncRunning || generation != syncGeneration) return;
+                // Also click Corrections Viewer on active days & reveal .editor-name via .toggle-editor-btn
+                String collectCorrJs = "(function(){" +
+                        "window.__tvcCorrDone = false; window.__tvcCorrResult = '[]';" +
+                        "(async function(){" +
+                        "  try {" +
+                        "    var sleep = function(ms){ return new Promise(function(r){ setTimeout(r, ms); }); };" +
+                        "    var deadline = Date.now() + 5500;" +
+                        "    var out = []; var seen = {};" +
+                        "    var dates = [];" +
+                        "    document.querySelectorAll('.timecard-list-view tr.timecard-card[data-date]').forEach(function(tr){" +
+                        "      var d = (tr.getAttribute('data-date') || '').trim();" +
+                        "      var txt = (tr.textContent || '').toLowerCase();" +
+                        "      if (d && txt.indexOf('no card') === -1 && document.querySelector('.view-corrections-btn[data-view-date=\"' + d + '\"]')) dates.push(d);" +
+                        "    });" +
+                        "    for (var i = 0; i < dates.length && Date.now() < deadline; i++) {" +
+                        "      var btn = document.querySelector('.timecard-list-view .view-corrections-btn[data-view-date=\"' + dates[i] + '\"]') || document.querySelector('.view-corrections-btn[data-view-date=\"' + dates[i] + '\"]');" +
+                        "      if (!btn) continue;" +
+                        "      try { btn.click(); } catch(e) {}" +
+                        "      for (var w = 0; w < 10 && Date.now() < deadline; w++) {" +
+                        "        await sleep(100);" +
+                        "        var rowsNow = document.querySelectorAll('.viewcorrections-data__data tr');" +
+                        "        var errNow = document.querySelector('.viewcorrections-wrapper__errorMessage');" +
+                        "        if (rowsNow.length > 0 || (errNow && getComputedStyle(errNow).display !== 'none')) break;" +
+                        "      }" +
+                        "      var editorByTs = {};" +
+                        "      var trs = Array.from(document.querySelectorAll('.viewcorrections-data__data tr'));" +
+                        "      for (var r = 0; r < trs.length; r++) {" +
+                        "        var tds = trs[r].querySelectorAll('td');" +
+                        "        if (tds.length < 8) continue;" +
+                        "        var ts = (tds[0].textContent || '').trim();" +
+                        "        var edCell = tds[6];" +
+                        "        var edEl = edCell.querySelector('.editor-name');" +
+                        "        if (!edEl && !editorByTs[ts] && Date.now() < deadline) {" +
+                        "          var kb = edCell.querySelector('.toggle-editor-btn');" +
+                        "          if (kb) { try { kb.click(); } catch(e) {} for (var k = 0; k < 10 && Date.now() < deadline; k++) { await sleep(100); edEl = edCell.querySelector('.editor-name'); if (edEl && edEl.textContent && edEl.textContent.trim()) break; } }" +
+                        "        }" +
+                        "        var ed = (edEl ? edEl.textContent : edCell.textContent || '').trim();" +
+                        "        if (ed.toLowerCase() === 'more_vert' || ed.toLowerCase() === 'more vert') ed = '';" +
+                        "        if (ed) editorByTs[ts] = ed; else if (editorByTs[ts]) ed = editorByTs[ts];" +
+                        "        var rec = { timestamp: ts, card_type: (tds[1].textContent||'').trim(), action: (tds[2].textContent||'').trim(), item: (tds[3].textContent||'').trim(), old_val: (tds[4].textContent||'').trim(), new_val: (tds[5].textContent||'').trim(), edited_by: ed, reason_code: (tds[7].textContent||'').trim() };" +
+                        "        var sig = rec.timestamp + '|' + rec.item + '|' + rec.old_val + '|' + rec.new_val;" +
+                        "        if (!seen[sig]) { seen[sig] = true; out.push(rec); }" +
+                        "      }" +
+                        "      var closeBtn = document.querySelector('.viewcorrections-popover .cmp-modal__close');" +
+                        "      if (closeBtn) { try { closeBtn.click(); } catch(e) {} }" +
+                        "    }" +
+                        "    window.__tvcCorrResult = JSON.stringify(out);" +
+                        "  } catch(e) {}" +
+                        "  window.__tvcCorrDone = true;" +
+                        "})();" +
+                        "return 'STARTED';" +
+                        "})();";
+                scraperWebView.evaluateJavascript(collectCorrJs, started -> {
+                    mainHandler.postDelayed(() -> {
+                        if (!isSyncRunning || generation != syncGeneration) return;
+                        scraperWebView.evaluateJavascript("(function(){return window.__tvcCorrResult || '[]';})()", corrJsonVal -> {
+                            String corrsStr = unquoteJsString(corrJsonVal);
+                            if (corrsStr != null && corrsStr.startsWith("[") && corrsStr.length() > 2 && dashboardWebView != null) {
+                                dashboardWebView.evaluateJavascript(
+                                        "if(window.TimecardBridge && window.TimecardBridge.ingestCorrectionsJson){window.TimecardBridge.ingestCorrectionsJson(" + quoteForJs(corrsStr) + ");}",
+                                        null
+                                );
+                            }
+                        });
+                    }, 2200);
+                });
                 scraperWebView.evaluateJavascript("(function(){var el = document.querySelector('.timecard-wrapper'); return el ? el.outerHTML : (document.documentElement ? document.documentElement.outerHTML : '');})()", htmlJson -> {
                     if (!isSyncRunning || generation != syncGeneration) return;
                     String rawHtml = unquoteJsString(htmlJson);

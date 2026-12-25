@@ -1661,30 +1661,48 @@ function findModifierForAuditLog(auditLog) {
     (fieldLower.includes('meal') && (itemLower.includes('meal') || itemLower.includes('unpaid') || itemLower.includes('lunch'))) ||
     (fieldLower.includes('pay code') && (itemLower.includes('pay') || itemLower.includes('code')));
 
-  const match = allCorrectionsList.find(c => {
+  const monthMap = { jan: '01', feb: '02', mar: '03', apr: '04', may: '05', jun: '06', jul: '07', aug: '08', sep: '09', oct: '10', nov: '11', dec: '12' };
+  const toCorrIsoDate = (tsStr) => {
+    const s = String(tsStr || '').trim();
+    const isoM = s.match(/(\d{4})-(\d{2})-(\d{2})/);
+    if (isoM) return `${isoM[1]}-${isoM[2]}-${isoM[3]}`;
+    const dmyM = s.match(/(\d{1,2})\s+([A-Za-z]{3})[a-z]*\s+(\d{4})/);
+    if (dmyM) {
+      const mm = monthMap[dmyM[2].toLowerCase()];
+      if (mm) return `${dmyM[3]}-${mm}-${String(parseInt(dmyM[1], 10)).padStart(2, '0')}`;
+    }
+    const usM = s.match(/(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+    if (usM) return `${usM[3]}-${String(parseInt(usM[1], 10)).padStart(2, '0')}-${String(parseInt(usM[2], 10)).padStart(2, '0')}`;
+    return '';
+  };
+
+  const hasValidEditor = (c) => {
     if (!c || !c.edited_by) return false;
+    const ed = String(c.edited_by).trim().toLowerCase();
+    return ed.length > 0 && ed !== 'more_vert' && ed !== 'more vert' && ed !== 'unknown';
+  };
+
+  const match = allCorrectionsList.find(c => {
+    if (!hasValidEditor(c)) return false;
     const itemLower = String(c.item || '').toLowerCase();
-    const ts = String(c.timestamp || '');
-    const dateMatches = (usDate && ts.includes(usDate)) || (usDateShort && ts.includes(usDateShort)) || (auditLog.date && ts.includes(auditLog.date));
+    const corrIso = toCorrIsoDate(c.timestamp);
+    const dateMatches = (auditLog.date && corrIso === auditLog.date)
+      || (usDate && String(c.timestamp || '').includes(usDate))
+      || (usDateShort && String(c.timestamp || '').includes(usDateShort));
     return isFieldMatch(itemLower) && dateMatches;
   }) || allCorrectionsList.find(c => {
-    // Match next-morning supervisor edits by exact old/new punch value token within [shiftDate .. weekEnd + 3d]
-    if (!c || !c.edited_by) return false;
-    const oldAudit = String(auditLog.old_value || '').toLowerCase();
-    const newAudit = String(auditLog.new_value || '').toLowerCase();
-    const oldTok = String(c.old_val || '').trim().toLowerCase();
-    const newTok = String(c.new_val || '').trim().toLowerCase();
-    const valMatch = (oldTok.length >= 3 && oldAudit.includes(oldTok)) || (newTok.length >= 3 && newAudit.includes(newTok));
-    if (!valMatch) return false;
-    const corrMs = parseCorrDateMs(c.timestamp);
-    if (corrMs !== null && shiftMs !== null && weekEndMs !== null) {
-      return corrMs >= (shiftMs - 86400000) && corrMs <= (weekEndMs + 4 * 86400000);
-    }
-    return isFieldMatch(String(c.item || '').toLowerCase());
+    if (!hasValidEditor(c)) return false;
+    const corrIso = toCorrIsoDate(c.timestamp);
+    return !!(auditLog.date && corrIso === auditLog.date);
   }) || allCorrectionsList.find(c => {
-    if (!c || !c.edited_by) return false;
-    const ts = String(c.timestamp || '');
-    return (usDate && ts.includes(usDate)) || (usDateShort && ts.includes(usDateShort));
+    // Match next-morning supervisor edits within [shiftDate .. weekEnd + 4d]
+    if (!hasValidEditor(c)) return false;
+    const corrIso = toCorrIsoDate(c.timestamp);
+    const corrMs = corrIso ? Date.parse(`${corrIso}T00:00:00`) : parseCorrDateMs(c.timestamp);
+    if (corrMs !== null && shiftMs !== null && weekEndMs !== null) {
+      return corrMs >= (shiftMs - 86400000) && corrMs <= (weekEndMs + 4 * 86400000) && isFieldMatch(String(c.item || '').toLowerCase());
+    }
+    return false;
   });
 
   return match || null;

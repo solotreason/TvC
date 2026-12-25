@@ -597,13 +597,30 @@ def save_parsed_week(
 
             corrections_list = parsed.get("corrections") or []
             if corrections_list:
+                cleaned_corrs = []
+                for c in corrections_list:
+                    c_copy = dict(c)
+                    ed = str(c_copy.get("edited_by") or "").strip()
+                    if ed.lower() in ("more_vert", "more vert"):
+                        ed = ""
+                    c_copy["edited_by"] = ed
+                    if ed:
+                        conn.execute("""
+                            DELETE FROM corrections
+                            WHERE timestamp = :timestamp
+                              AND item = :item
+                              AND old_val = :old_val
+                              AND new_val = :new_val
+                              AND LOWER(TRIM(COALESCE(edited_by, ''))) IN ('', 'more_vert', 'more vert')
+                        """, c_copy)
+                    cleaned_corrs.append(c_copy)
                 conn.executemany("""
                     INSERT OR IGNORE INTO corrections (
                         timestamp, card_type, action, item, old_val, new_val, edited_by, reason_code
                     ) VALUES (
                         :timestamp, :card_type, :action, :item, :old_val, :new_val, :edited_by, :reason_code
                     )
-                """, corrections_list)
+                """, cleaned_corrs)
     finally:
         conn.close()
 
@@ -962,14 +979,22 @@ def trigger_full_vault_sync(emp_id: Optional[str] = None) -> Dict[str, Any]:
     all_merged_audits = list(audits_map.values())
     all_merged_audits.sort(key=lambda x: str(x.get("detected_at") or x.get("date") or ""), reverse=True)
 
-    # Merge corrections
+    # Merge corrections (preferring revealed editor names over empty/more_vert placeholders)
     sqlite_corrs = get_all_corrections()
     vault_corrs = current_vault.get("corrections", [])
     corrs_map: Dict[str, Dict[str, Any]] = {}
     for c in vault_corrs + sqlite_corrs:
         if isinstance(c, dict):
-            k = f"{c.get('timestamp')}|{c.get('item')}|{c.get('old_val')}|{c.get('new_val')}"
-            corrs_map[k] = c
+            c_clean = dict(c)
+            ed = str(c_clean.get("edited_by") or "").strip()
+            if ed.lower() in ("more_vert", "more vert"):
+                ed = ""
+            c_clean["edited_by"] = ed
+            k = f"{c_clean.get('timestamp')}|{c_clean.get('item')}|{c_clean.get('old_val')}|{c_clean.get('new_val')}"
+            prev = corrs_map.get(k)
+            prev_ed = str((prev or {}).get("edited_by") or "").strip()
+            if not prev or (ed and not prev_ed):
+                corrs_map[k] = c_clean
     all_merged_corrs = list(corrs_map.values())
     all_merged_corrs.sort(key=lambda x: str(x.get("timestamp") or ""), reverse=True)
 

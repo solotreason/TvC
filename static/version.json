@@ -1,12 +1,12 @@
 {
-  "version": "2.23.1",
-  "build": 2026122502,
+  "version": "2.23.2",
+  "build": 2026122503,
   "min_apk_version": 1,
-  "release_notes": "Scope holiday alerts strictly to non-worked UPS Holiday Day Off shifts, auto-click Corrections Viewer .toggle-editor-btn kebabs to reveal real editor names (stripping more_vert), and display 'Edited by <Person>' in Punch Audits & Corrections Viewer.",
+  "release_notes": "Sequentially click each Corrections Viewer .toggle-editor-btn kebab and await <span class='editor-name'> (handles async lookups & single-open toggles), and upgrade stale Unknown/more_vert correction records in SQLite, local archive, Android bridge, and Cloud Vault.",
   "github_repo": "solotreason/TvC",
   "ota_bundle_url": "https://github.com/solotreason/TvC/releases/latest/download/ota_bundle.zip",
   "apk_url": "https://github.com/solotreason/TvC/releases/latest/download/Timecard-Tracker.apk",
-  "apk_build": 2026122502,
-  "ota_sha256": "70fa952486994fc72a4de754a841973092d1cdd7a659a815c6cdf8a40fc24373",
-  "apk_sha256": "43d8c97ad54fb833973baefa08f2e8cb1638aadf4cf9892fd84ba324d8e0cdb2"
+  "apk_build": 2026122503,
+  "ota_sha256": "13382775e36880a8c83870776f3fdda1632547d22f061a1676937d72d6cfef44",
+  "apk_sha256": "740c0252f70ff20d0c983e49a243bf70e80448dd10a185de1c42dc3305587a0c"
 }

@@ -752,13 +752,28 @@
       shifts: updatedShifts
     };
 
-    // 3. Deduplicate and store corrections
-    const corrKeys = new Set((db.corrections || []).map(c => `${c.timestamp}|${c.item}|${c.old_val}|${c.new_val}`));
+    // 3. Deduplicate and store corrections (upgrading empty/more_vert editor names when revealed)
+    if (!Array.isArray(db.corrections)) db.corrections = [];
+    const corrIndexByKey = new Map();
+    db.corrections.forEach((c, idx) => {
+      corrIndexByKey.set(`${c.timestamp}|${c.item}|${c.old_val}|${c.new_val}`, idx);
+    });
     (parsedData.corrections || []).forEach(c => {
-      const k = `${c.timestamp}|${c.item}|${c.old_val}|${c.new_val}`;
-      if (!corrKeys.has(k)) {
-        corrKeys.add(k);
-        db.corrections.unshift(c);
+      const ed = String(c.edited_by || '').trim();
+      const cleanEd = (ed.toLowerCase() === 'more_vert' || ed.toLowerCase() === 'more vert') ? '' : ed;
+      const cleanCorr = { ...c, edited_by: cleanEd };
+      const k = `${cleanCorr.timestamp}|${cleanCorr.item}|${cleanCorr.old_val}|${cleanCorr.new_val}`;
+      if (!corrIndexByKey.has(k)) {
+        corrIndexByKey.set(k, -1);
+        db.corrections.unshift(cleanCorr);
+      } else {
+        const idx = corrIndexByKey.get(k);
+        if (idx >= 0 && db.corrections[idx]) {
+          const prevEd = String(db.corrections[idx].edited_by || '').trim();
+          if (cleanEd && (!prevEd || prevEd.toLowerCase() === 'more_vert' || prevEd.toLowerCase() === 'more vert')) {
+            db.corrections[idx].edited_by = cleanEd;
+          }
+        }
       }
     });
 

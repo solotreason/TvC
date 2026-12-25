@@ -656,38 +656,41 @@ def run_timecard_sync(
                             except Exception:
                                 pass
 
-                            # Click every 3-dot kebab (.toggle-editor-btn) inside td.edited-by to reveal editor names
-                            kebab_count = page.evaluate("""
-                                () => {
-                                    const btns = Array.from(document.querySelectorAll('.viewcorrections-data__data td.edited-by .toggle-editor-btn'));
-                                    btns.forEach(b => { try { b.click(); } catch(e) {} });
-                                    return btns.length;
-                                }
-                            """) or 0
-                            if kebab_count > 0:
-                                page.wait_for_timeout(300)
-
+                            # Reveal each row's editor name sequentially (handles async lookups AND single-open toggles)
                             rows = page.evaluate("""
-                                () => {
+                                async () => {
+                                    const sleep = (ms) => new Promise(r => setTimeout(r, ms));
                                     const out = [];
-                                    document.querySelectorAll('.viewcorrections-data__data tr').forEach(tr => {
+                                    const trs = Array.from(document.querySelectorAll('.viewcorrections-data__data tr'));
+                                    for (const tr of trs) {
                                         const tds = tr.querySelectorAll('td');
-                                        if (tds.length >= 8) {
-                                            const edEl = tds[6].querySelector('.editor-name');
-                                            let ed = (edEl ? edEl.textContent : tds[6].textContent).trim();
-                                            if (ed.toLowerCase() === 'more_vert' || ed.toLowerCase() === 'more vert') ed = '';
-                                            out.push({
-                                                timestamp: tds[0].textContent.trim(),
-                                                card_type: tds[1].textContent.trim(),
-                                                action: tds[2].textContent.trim(),
-                                                item: tds[3].textContent.trim(),
-                                                old_val: tds[4].textContent.trim(),
-                                                new_val: tds[5].textContent.trim(),
-                                                edited_by: ed,
-                                                reason_code: tds[7].textContent.trim()
-                                            });
+                                        if (tds.length < 8) continue;
+                                        const edCell = tds[6];
+                                        const kebab = edCell.querySelector('.toggle-editor-btn');
+                                        if (kebab) {
+                                            try { kebab.click(); } catch (e) {}
+                                            for (let w = 0; w < 12; w++) {
+                                                await sleep(100);
+                                                const nameEl = edCell.querySelector('.editor-name');
+                                                if (nameEl && nameEl.textContent && nameEl.textContent.trim()) {
+                                                    break;
+                                                }
+                                            }
                                         }
-                                    });
+                                        const edEl = edCell.querySelector('.editor-name');
+                                        let ed = (edEl ? edEl.textContent : edCell.textContent).trim();
+                                        if (ed.toLowerCase() === 'more_vert' || ed.toLowerCase() === 'more vert') ed = '';
+                                        out.push({
+                                            timestamp: tds[0].textContent.trim(),
+                                            card_type: tds[1].textContent.trim(),
+                                            action: tds[2].textContent.trim(),
+                                            item: tds[3].textContent.trim(),
+                                            old_val: tds[4].textContent.trim(),
+                                            new_val: tds[5].textContent.trim(),
+                                            edited_by: ed,
+                                            reason_code: tds[7].textContent.trim()
+                                        });
+                                    }
                                     return out;
                                 }
                             """) or []

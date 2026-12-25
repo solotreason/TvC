@@ -170,8 +170,16 @@ def _merge_vault_dicts(local_vault: Dict[str, Any], remote_vault: Dict[str, Any]
     corrs_map: Dict[str, Dict[str, Any]] = {}
     for c in (remote_vault.get("corrections") or []) + (local_vault.get("corrections") or []):
         if isinstance(c, dict):
-            k = f"{c.get('timestamp')}|{c.get('item')}|{c.get('old_val')}|{c.get('new_val')}"
-            corrs_map[k] = c
+            c_clean = dict(c)
+            ed = str(c_clean.get("edited_by") or "").strip()
+            if ed.lower() in ("more_vert", "more vert"):
+                ed = ""
+            c_clean["edited_by"] = ed
+            k = f"{c_clean.get('timestamp')}|{c_clean.get('item')}|{c_clean.get('old_val')}|{c_clean.get('new_val')}"
+            prev = corrs_map.get(k)
+            prev_ed = str((prev or {}).get("edited_by") or "").strip()
+            if not prev or (ed and not prev_ed):
+                corrs_map[k] = c_clean
 
     pc_map: Dict[str, Dict[str, Any]] = {}
     for p in (remote_vault.get("paychecks") or []) + (local_vault.get("paychecks") or []):

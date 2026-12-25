@@ -1373,9 +1373,18 @@ final class PortalHelper {
                 for (int i = 0; i < src.length(); i++) {
                     JSONObject c = src.optJSONObject(i);
                     if (c == null) continue;
+                    String ed = c.optString("edited_by", "").trim();
+                    if ("more_vert".equalsIgnoreCase(ed) || "more vert".equalsIgnoreCase(ed)) {
+                        ed = "";
+                        c.put("edited_by", "");
+                    }
                     String key = c.optString("timestamp") + "|" + c.optString("item") + "|"
                             + c.optString("old_val") + "|" + c.optString("new_val");
-                    corrsMap.put(key, c);
+                    JSONObject prev = corrsMap.get(key);
+                    String prevEd = prev != null ? prev.optString("edited_by", "").trim() : "";
+                    if (prev == null || (!ed.isEmpty() && prevEd.isEmpty())) {
+                        corrsMap.put(key, c);
+                    }
                 }
             }
             JSONArray mergedCorrs = new JSONArray();

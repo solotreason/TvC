@@ -661,11 +661,11 @@ def run_timecard_sync(
                             except Exception:
                                 pass
 
-                            # Click at most 1 .toggle-editor-btn per unique timestamp (with 3s total cap) to reveal editor names fast
+                            # Click at most 1 .toggle-editor-btn per unique timestamp (waiting up to 1.2s for AJAX editor name)
                             rows = page.evaluate("""
                                 async () => {
                                     const sleep = (ms) => new Promise(r => setTimeout(r, ms));
-                                    const deadline = Date.now() + 2800;
+                                    const deadline = Date.now() + 4500;
                                     const out = [];
                                     const editorByTs = {};
                                     const trs = Array.from(document.querySelectorAll('.viewcorrections-data__data tr'));
@@ -679,8 +679,8 @@ def run_timecard_sync(
                                             const kebab = edCell.querySelector('.toggle-editor-btn');
                                             if (kebab) {
                                                 try { kebab.click(); } catch (e) {}
-                                                for (let w = 0; w < 5 && Date.now() < deadline; w++) {
-                                                    await sleep(80);
+                                                for (let w = 0; w < 12 && Date.now() < deadline; w++) {
+                                                    await sleep(100);
                                                     edEl = edCell.querySelector('.editor-name');
                                                     if (edEl && edEl.textContent && edEl.textContent.trim()) break;
                                                 }
@@ -743,12 +743,30 @@ def run_timecard_sync(
             available_options = initial_parsed.get("available_weeks", [])
             print(f"Discovered {len(available_options)} available weeks in dropdown.")
 
-            # Smart incremental sync: skip older Finalized weeks already stored locally with shifts
+            # Smart incremental sync: skip older Finalized weeks already stored locally with shifts,
+            # EXCEPT one-time backfill for any finalized week that has Punch Audits still missing a real 'edited_by' name.
             already_final_dates = get_synced_final_week_dates()
+            weeks_needing_editor_backfill = set()
+            try:
+                from .database import load_archive_vault, get_all_corrections
+                _v = load_archive_vault()
+                _all_corrs = get_all_corrections() or _v.get("corrections") or []
+                _has_any_named_corr = any(
+                    str(c.get("edited_by") or "").strip().lower() not in ("", "more_vert", "more vert")
+                    for c in _all_corrs if isinstance(c, dict)
+                )
+                if not _has_any_named_corr:
+                    for _a in (_v.get("audit_logs") or []):
+                        if isinstance(_a, dict) and _a.get("week_end_date"):
+                            weeks_needing_editor_backfill.add(str(_a["week_end_date"]))
+            except Exception:
+                pass
             all_target_weeks = [w["week_end_date"] for w in (available_options if max_weeks == 0 else available_options[:max_weeks])]
             weeks_to_process = [
                 wd for wd in all_target_weeks
-                if wd == week_summary.get("week_end_date") or wd not in already_final_dates
+                if wd == week_summary.get("week_end_date")
+                or wd not in already_final_dates
+                or wd in weeks_needing_editor_backfill
             ]
             step_span = 55.0 / max(1, len(weeks_to_process))
 

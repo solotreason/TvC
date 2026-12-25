@@ -1773,34 +1773,6 @@ function renderAuditHistoryForCurrentWeek() {
       tbody.appendChild(tr);
     });
   }
-
-  // Render Official Portal Corrections Log (shows who modified timecards & reason codes)
-  const corrBlock = document.getElementById('portalCorrectionsBlock');
-  const corrTbody = document.getElementById('correctionsTableBody');
-  if (corrBlock && corrTbody) {
-    if (allCorrectionsList.length === 0) {
-      corrBlock.classList.add('hidden');
-      corrTbody.innerHTML = '';
-    } else {
-      corrBlock.classList.remove('hidden');
-      corrTbody.innerHTML = allCorrectionsList.slice(0, 50).map(c => {
-        const cleanEditor = (c.edited_by && c.edited_by.toLowerCase() !== 'more_vert') ? c.edited_by.trim() : '';
-        return `
-        <tr class="hover:bg-[#f8f9fa]">
-          <td class="font-mono text-[11px] text-[#6c757d] whitespace-nowrap">${escapePaycheckHtml(c.timestamp || '—')}</td>
-          <td class="font-semibold text-[#1e293b]">${escapePaycheckHtml(c.action || '')} ${escapePaycheckHtml(c.item || '')}</td>
-          <td class="font-mono text-[11px]">
-            <span class="line-through text-[#dc3545]">${escapePaycheckHtml(c.old_val || '—')}</span>
-            <span class="mx-1 text-[#6c757d]">→</span>
-            <span class="font-bold text-[#198754]">${escapePaycheckHtml(c.new_val || '—')}</span>
-          </td>
-          <td class="font-bold text-[#6f42c1] whitespace-nowrap">${cleanEditor ? `Edited by ${escapePaycheckHtml(cleanEditor)}` : 'Unknown'}</td>
-          <td class="text-[#495057]">${escapePaycheckHtml(c.reason_code || '—')}</td>
-        </tr>
-      `;
-      }).join('');
-    }
-  }
 }
 
 let isUserLoggedIn = false;

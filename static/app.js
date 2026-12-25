@@ -1012,6 +1012,24 @@ window.focusShiftFromNotification = async function (weekEndDate, shiftDate) {
   }
 };
 
+function isHolidayShift(tc) {
+  if (!tc || isExcludedAlertShift(tc)) return false;
+  if (tc.is_holiday === true) return true;
+  const raw = String(tc.pay_code || '').trim().toUpperCase();
+  if (raw.includes('HOLIDAY') || raw.includes('HOL PAY') || raw.includes('PAID HOL') || raw === 'HOL' || raw.startsWith('HOL ')) {
+    return true;
+  }
+  if (Array.isArray(tc.details)) {
+    for (const d of tc.details) {
+      const t = `${(d && d.trans_type) || ''} ${(d && d.activity) || ''}`.trim().toUpperCase();
+      if (t.includes('HOLIDAY') || t.includes('HOL PAY') || t.includes('PAID HOL') || t === 'HOL' || t.startsWith('HOL ')) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 function notifySyncCycleAlerts({
   newTimecards = [],
   newAudits = [],
@@ -1020,10 +1038,11 @@ function notifySyncCycleAlerts({
 } = {}) {
   const segments = [];
 
-  // 1. Completed shifts or daily Option Day rows (excluding incomplete punches & VACATION - EMPLOYEE PREPAID)
+  // 1. Completed worked shifts, Holiday Pay shifts, or daily Option Day rows
   const freshItems = Array.isArray(newTimecards)
     ? newTimecards.filter(
-      tc => tc && tc.date && !isExcludedAlertShift(tc) && !notifiedShiftDates.has(tc.date) && (isCompletedWorkedShift(tc) || isOptionDayShift(tc))
+      tc => tc && tc.date && !isExcludedAlertShift(tc) && !notifiedShiftDates.has(tc.date)
+        && (isCompletedWorkedShift(tc) || isOptionDayShift(tc) || (isHolidayShift(tc) && ((tc.total_hours || 0) > 0.005 || (tc.gross_pay || 0) > 0.005)))
     )
     : [];
 
@@ -1036,19 +1055,25 @@ function notifySyncCycleAlerts({
     const lines = freshItems.map(tc => {
       const label = formatShiftDate(tc.date, tc.day_name || '');
       const isOpt = isOptionDayShift(tc);
+      const isHol = isHolidayShift(tc);
       const punches = isOpt
         ? (tc.pay_code || 'OPTION DAY')
-        : `${tc.start_time_clock} – ${tc.end_time_clock}`;
+        : (isHol && (!tc.start_time_clock || !tc.end_time_clock))
+          ? (tc.pay_code || 'HOLIDAY PAY')
+          : `${tc.start_time_clock} – ${tc.end_time_clock}`;
       const hrs = formatDecimal(tc.total_hours || 0);
       const pay = formatCurrency(tc.gross_pay || 0);
       return `${label}: ${punches} (${hrs} hrs • ${pay})`;
     });
 
     const singleIsOpt = freshItems.length === 1 && isOptionDayShift(freshItems[0]);
+    const singleIsHol = freshItems.length === 1 && isHolidayShift(freshItems[0]);
     const title = freshItems.length === 1
       ? (singleIsOpt
         ? `Option Day Used (${formatShiftDate(freshItems[0].date, freshItems[0].day_name || '')})`
-        : `New Timecard Added (${formatShiftDate(freshItems[0].date, freshItems[0].day_name || '')})`)
+        : singleIsHol
+          ? `Holiday Pay Posted (${formatShiftDate(freshItems[0].date, freshItems[0].day_name || '')})`
+          : `New Timecard Added (${formatShiftDate(freshItems[0].date, freshItems[0].day_name || '')})`)
       : `${freshItems.length} New Daily Timecards Added`;
 
     segments.push({
@@ -1791,6 +1816,9 @@ function updateAuthGateUI(hasSyncedWeeks = false) {
     authBtn.classList.toggle('hidden', !showDashboard);
     authBtn.classList.toggle('flex', showDashboard);
   }
+  if (typeof window._updateSidebarAuthState === 'function') {
+    window._updateSidebarAuthState();
+  }
   refreshBatteryOptimizationNotice();
 }
 
@@ -2522,19 +2550,27 @@ document.addEventListener('DOMContentLoaded', async () => {
     });
   }
 
-  // Show footer "Check for Updates" only inside the standalone Android app (hidden on Desktop web)
-  const footerCheckUpdatesWrap = document.getElementById('footerCheckUpdatesWrap');
-  if (footerCheckUpdatesWrap) {
-    footerCheckUpdatesWrap.classList.toggle('hidden', typeof window.AndroidNative === 'undefined');
-  }
+  // Open App Info / Cloud Vault modal when tapping version badge in footer or sidebar (updates alert automatically)
+  const openAppInfoModal = () => {
+    refreshOtaModalInfo();
+    refreshCloudSyncUI();
+    const msg = document.getElementById('otaModalStatusMsg');
+    if (msg) msg.textContent = 'Updates check automatically and alert you whenever a new version is ready.';
+    if (otaModal) otaModal.classList.remove('hidden');
+  };
 
-  if (checkOtaBtn) {
-    checkOtaBtn.addEventListener('click', () => {
-      refreshOtaModalInfo();
-      const msg = document.getElementById('otaModalStatusMsg');
-      if (msg) msg.textContent = 'Updates download over-the-air from GitHub without reinstalling the APK.';
-      if (otaModal) otaModal.classList.remove('hidden');
+  const footerVersionBtn = document.getElementById('footerVersionBadge');
+  const sidebarVersionBtn = document.getElementById('sidebarVersionBadge');
+  if (footerVersionBtn) footerVersionBtn.addEventListener('click', openAppInfoModal);
+  if (sidebarVersionBtn) {
+    sidebarVersionBtn.classList.add('cursor-pointer', 'hover:text-[#1e293b]');
+    sidebarVersionBtn.addEventListener('click', () => {
+      closeAppSidebar();
+      openAppInfoModal();
     });
+  }
+  if (checkOtaBtn) {
+    checkOtaBtn.addEventListener('click', openAppInfoModal);
   }
 
   if (closeOtaModalBtn) {
@@ -2735,7 +2771,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   const closeSidebarBtn = document.getElementById('closeSidebarBtn');
 
   function openAppSidebar() {
-    if (!appSidebar || !appSidebarBackdrop) return;
+    if (!isUserLoggedIn || !appSidebar || !appSidebarBackdrop) return;
     appSidebarBackdrop.classList.remove('hidden');
     appSidebar.classList.remove('-translate-x-full');
     appSidebar.classList.add('translate-x-0');
@@ -2748,8 +2784,24 @@ document.addEventListener('DOMContentLoaded', async () => {
     appSidebarBackdrop.classList.add('hidden');
   }
 
+  window._updateSidebarAuthState = function () {
+    if (!sidebarToggleBtn) return;
+    if (isUserLoggedIn) {
+      sidebarToggleBtn.disabled = false;
+      sidebarToggleBtn.title = 'Open Menu';
+      sidebarToggleBtn.className = 'rounded-lg p-0.5 hover:bg-[#f1f5f9] active:scale-95 transition cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#f59e0b]';
+    } else {
+      sidebarToggleBtn.disabled = true;
+      sidebarToggleBtn.title = 'Sign in to open menu';
+      sidebarToggleBtn.className = 'rounded-lg p-0.5 transition cursor-default focus:outline-none';
+      closeAppSidebar();
+    }
+  };
+  window._updateSidebarAuthState();
+
   if (sidebarToggleBtn) {
     sidebarToggleBtn.addEventListener('click', () => {
+      if (!isUserLoggedIn) return;
       if (appSidebar && appSidebar.classList.contains('-translate-x-full')) {
         openAppSidebar();
       } else {

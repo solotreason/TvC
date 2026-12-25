@@ -74,8 +74,8 @@ public class MainActivity extends Activity {
     private static final String PREF_DAYFORCE_HISTORY_SYNCED = "dayforce_history_synced_v4";
     private static final String PREF_LAST_DAYFORCE_CHECK_MS = "last_dayforce_check_ms_v4";
     private static final long DAYFORCE_RECHECK_COOLDOWN_MS = 12L * 60L * 60L * 1000L;
-    private static final long APP_BASE_BUILD = 2026122204L;
-    private static final String APP_BASE_VERSION = "2.22.1";
+    private static final long APP_BASE_BUILD = 2026122501L;
+    private static final String APP_BASE_VERSION = "2.23.0";
 
     private static final int MAX_ZIP_ENTRIES = 256;
     private static final long MAX_ZIP_TOTAL_BYTES = 50L * 1024L * 1024L;
@@ -362,6 +362,7 @@ public class MainActivity extends Activity {
             public void onPageFinished(WebView view, String url) {
                 super.onPageFinished(view, url);
                 dispatchPendingNotificationDeepLink();
+                scheduleSilentMissingSnapshotBackfill();
             }
 
             @Override
@@ -983,6 +984,21 @@ public class MainActivity extends Activity {
                             );
                             dashboardWebView.evaluateJavascript(js, null);
                         } else if (apkUpdateAvailable) {
+                            // Notify once per new APK build so user is alerted automatically without manual checking
+                            try {
+                                SharedPreferences upPrefs = getSharedPreferences(PortalHelper.PREFS_NAME, MODE_PRIVATE);
+                                long lastNotifiedBuild = upPrefs.getLong("notified_apk_update_build_v1", 0L);
+                                if (remoteApkBuild > lastNotifiedBuild) {
+                                    upPrefs.edit().putLong("notified_apk_update_build_v1", remoteApkBuild).apply();
+                                    PortalHelper.postShiftNotification(
+                                            MainActivity.this,
+                                            "TvC Update Available (v" + remoteVersion + ")",
+                                            "A new app update is ready. Tap to open TvC and install in 1 tap.",
+                                            "",
+                                            ""
+                                    );
+                                }
+                            } catch (Exception ignored) {}
                             String apkJs = String.format(
                                     Locale.US,
                                     "if(window.TimecardBridge && window.TimecardBridge.onApkUpdateAvailable){window.TimecardBridge.onApkUpdateAvailable({version:%s,apk_build:%d,local_apk_build:%d,apk_url:%s,notes:%s});}",
@@ -1673,6 +1689,43 @@ public class MainActivity extends Activity {
         }, 1000);
     }
 
+    /**
+     * Silently checks after dashboard launch whether any Dayforce paycheck (e.g. a newly posted holiday
+     * check that previously returned EMPTY(WAIT)) is still missing its PDF snapshot, and auto-fetches
+     * it in the background (throttled to once per 30 minutes) without requiring the user to press Sync.
+     */
+    private void scheduleSilentMissingSnapshotBackfill() {
+        mainHandler.postDelayed(() -> {
+            if (isSyncRunning || dashboardWebView == null || !checkCookiesLoggedIn()) return;
+            try {
+                SharedPreferences prefs = getSharedPreferences(PortalHelper.PREFS_NAME, MODE_PRIVATE);
+                long lastRetry = prefs.getLong("last_auto_snap_backfill_ms_v1", 0L);
+                if (System.currentTimeMillis() - lastRetry < 30L * 60L * 1000L) return;
+
+                String statsJs = "(function(){try{return (window.TimecardBridge && window.TimecardBridge.getDayforcePaycheckStatsJson) ? window.TimecardBridge.getDayforcePaycheckStatsJson() : '{}';}catch(e){return '{}';}})()";
+                dashboardWebView.evaluateJavascript(statsJs, statsVal -> {
+                    if (isSyncRunning || dashboardWebView == null) return;
+                    try {
+                        JSONObject st = new JSONObject(unquoteJsString(statsVal));
+                        int totalDf = st.optInt("total", 0);
+                        int withSnap = st.optInt("withSnapshot", 0);
+                        int ageDays = st.optInt("latestAgeDays", 9999);
+                        boolean missingAnySnap = totalDf > 0 && withSnap < totalDf;
+                        boolean dueForNewWeeklyCheck = totalDf > 0 && ageDays > 6;
+                        if (!missingAnySnap && !dueForNewWeeklyCheck) return;
+
+                        prefs.edit().putLong("last_auto_snap_backfill_ms_v1", System.currentTimeMillis()).apply();
+                        syncGeneration++;
+                        final int gen = syncGeneration;
+                        isSyncRunning = true;
+                        weeksSyncedCount = 0;
+                        launchChainedDayforceSyncNow(gen, missingAnySnap);
+                    } catch (Exception ignored) {}
+                });
+            } catch (Exception ignored) {}
+        }, 6500);
+    }
+
     private void startChainedDayforcePaycheckSync(final int generation) {
         if (!isSyncRunning || generation != syncGeneration) return;
         // Check actual vaulted Dayforce paychecks & snapshots before deciding to skip.
@@ -2289,7 +2342,7 @@ public class MainActivity extends Activity {
             final Runnable capFallback = () -> {
                 if (!capAnswered.compareAndSet(false, true)) return;
                 if (!isSyncRunning || generation != syncGeneration) return;
-                if (waitPass < 14) {
+                if (waitPass < 22) {
                     captureDayforceStatementCanvasThenSummary(statements, idx, maxDetails, detailsFetched, snapshotsCaptured, stmtId, payDate, checkType, waitPass + 1, generation);
                 } else {
                     lastSnapDiag = "EVAL_TIMEOUT";
@@ -2303,7 +2356,7 @@ public class MainActivity extends Activity {
                 mainHandler.removeCallbacks(capFallback);
                 if (!isSyncRunning || generation != syncGeneration) return;
                 String capturedImg = unquoteJsString(imgVal);
-                if (("WAIT".equals(capturedImg) || "SWITCHED_TO_STATEMENT".equals(capturedImg)) && waitPass < 14) {
+                if (("WAIT".equals(capturedImg) || "SWITCHED_TO_STATEMENT".equals(capturedImg)) && waitPass < 22) {
                     captureDayforceStatementCanvasThenSummary(statements, idx, maxDetails, detailsFetched, snapshotsCaptured, stmtId, payDate, checkType, waitPass + 1, generation);
                     return;
                 }

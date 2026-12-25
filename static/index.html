@@ -29,9 +29,9 @@
       class="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-2.5 sm:py-0 sm:h-16 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
       <div class="flex items-center justify-between">
         <div class="flex items-center gap-2.5 sm:gap-3">
-          <!-- TvC Brand Badge / Logo (Click to open slide-out Navigation Sidebar) -->
-          <button id="sidebarToggleBtn" type="button" title="Open Menu" aria-label="Open Navigation Sidebar"
-            class="rounded-lg p-0.5 hover:bg-[#f1f5f9] active:scale-95 transition cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#f59e0b]">
+          <!-- TvC Brand Badge / Logo (Click to open slide-out Navigation Sidebar when logged in) -->
+          <button id="sidebarToggleBtn" type="button" title="TvC" aria-label="Open Navigation Sidebar" disabled
+            class="rounded-lg p-0.5 transition cursor-default focus:outline-none">
             <img src="/static/favicon.svg" alt="TvC Logo" class="w-9 h-9 sm:w-10 sm:h-10 shrink-0 object-contain drop-shadow-sm">
           </button>
           <div>
@@ -531,15 +531,9 @@
       <span>Personal Shift &amp; Leave Auditor</span>
     </div>
     <div class="text-[10px] sm:text-[11px] text-[#868e96] flex flex-wrap items-center justify-center gap-1.5">
-      <span class="font-semibold text-[#495057]" id="footerVersionBadge">v2.4.8</span>
+      <button id="footerVersionBadge" type="button" title="App Info &amp; Cloud Vault" class="font-semibold text-[#495057] hover:text-[#1e293b] cursor-pointer">v2.23.0</button>
       <span class="text-[#ced4da]">•</span>
-      <span class="font-mono text-[#6c757d]" id="footerBuildBadge">Build 2026111407</span>
-      <span id="footerCheckUpdatesWrap" class="hidden inline-flex items-center gap-1.5">
-        <span class="text-[#ced4da]">•</span>
-        <button id="checkOtaUpdateBtn" class="inline-flex items-center gap-1 text-[#0d6efd] hover:text-[#0b5ed7] font-semibold underline decoration-dotted cursor-pointer">
-          <i class="fa-solid fa-cloud-arrow-down text-[10px]"></i> Check for Updates
-        </button>
-      </span>
+      <span class="font-mono text-[#6c757d]" id="footerBuildBadge">Build 2026122501</span>
     </div>
   </footer>
 
@@ -576,15 +570,15 @@
         <div class="bg-[#f8f9fa] rounded-lg p-3 border border-[#dee2e6] space-y-1.5">
           <div class="flex justify-between">
             <span class="text-[#6c757d]">Installed Version:</span>
-            <span class="font-bold text-[#1e293b]" id="otaModalVersion">v2.22.2</span>
+            <span class="font-bold text-[#1e293b]" id="otaModalVersion">v2.23.0</span>
           </div>
           <div class="flex justify-between">
             <span class="text-[#6c757d]">Web Bundle Build:</span>
-            <span class="font-mono text-[#1e293b]" id="otaModalBuild">2026122301</span>
+            <span class="font-mono text-[#1e293b]" id="otaModalBuild">2026122501</span>
           </div>
           <div class="flex justify-between">
             <span class="text-[#6c757d]">Native APK Build:</span>
-            <span class="font-mono text-[#1e293b]" id="otaModalApkBuild">2026122204</span>
+            <span class="font-mono text-[#1e293b]" id="otaModalApkBuild">2026122501</span>
           </div>
           <div class="flex justify-between">
             <span class="text-[#6c757d]">GitHub Repository:</span>
@@ -647,15 +641,21 @@
 
     <nav class="flex-1 overflow-y-auto p-3 space-y-4">
       <div>
-        <div class="px-2.5 mb-1.5 text-[10px] font-bold uppercase tracking-wider text-[#6c757d]">
-          Navigations
+        <div class="px-2.5 mb-2 text-[10px] font-bold uppercase tracking-wider text-[#6c757d] flex items-center gap-1.5">
+          <i class="fa-solid fa-compass text-[#1e293b] text-[11px]"></i>
+          <span>Navigation</span>
         </div>
         <div class="space-y-1">
           <a href="https://ups.benefithub.com/app/discounts/home" target="_blank" rel="noopener noreferrer"
-            class="sidebar-nav-link flex items-center justify-between gap-2.5 px-3 py-2.5 rounded-lg text-xs font-semibold text-[#1e293b] hover:bg-[#f8f9fa] border border-transparent hover:border-[#dee2e6] transition-colors">
+            class="sidebar-nav-link flex items-center justify-between gap-2.5 px-2.5 py-2 rounded-lg text-xs font-semibold text-[#1e293b] hover:bg-[#f8f9fa] border border-transparent hover:border-[#dee2e6] transition-colors">
             <span class="flex items-center gap-2.5">
-              <i class="fa-solid fa-tags text-[#f59e0b] w-4 text-center"></i>
-              <span>Employee Discounts</span>
+              <span class="w-7 h-7 rounded-lg bg-[#fef3c7] text-[#d97706] flex items-center justify-center shrink-0">
+                <i class="fa-solid fa-tags text-xs"></i>
+              </span>
+              <span class="flex flex-col leading-tight">
+                <span>Employee Discounts</span>
+                <span class="text-[10px] font-normal text-[#6c757d]">BenefitHub Perks</span>
+              </span>
             </span>
             <i class="fa-solid fa-arrow-up-right-from-square text-[10px] text-[#6c757d]"></i>
           </a>

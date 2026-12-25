@@ -526,9 +526,43 @@
     return false;
   }
 
+  function isHolidayPayCode(payCode, details) {
+    if (isExcludedAlertPayCode(payCode, details)) return false;
+    const raw = (payCode || '').trim().toUpperCase();
+    if (
+      raw.includes('HOLIDAY') ||
+      raw.includes('HOL PAY') ||
+      raw.includes('PAID HOL') ||
+      raw.includes('NON-WORKED HOL') ||
+      raw === 'HOL' ||
+      raw.startsWith('HOL ')
+    ) {
+      return true;
+    }
+    if (Array.isArray(details)) {
+      for (const det of details) {
+        const t = `${(det && det.trans_type) || ''} ${(det && det.activity) || ''}`.trim().toUpperCase();
+        if (
+          t.includes('HOLIDAY') ||
+          t.includes('HOL PAY') ||
+          t.includes('PAID HOL') ||
+          t.includes('NON-WORKED HOL') ||
+          t === 'HOL' ||
+          t.startsWith('HOL ')
+        ) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
   function isShiftCompleted(s) {
     if (!s) return false;
     if (isExcludedAlertPayCode(s.pay_code, s.details)) return false;
+    if (isHolidayPayCode(s.pay_code, s.details)) {
+      return (s.total_hours || 0) > 0.005 || (s.gross_pay || 0) > 0.005;
+    }
     return (
       s.start_time_dec !== null &&
       s.start_time_dec !== undefined &&

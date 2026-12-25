@@ -1038,8 +1038,9 @@ public class TimecardSyncJobService extends JobService {
                 JSONObject latest = freshCompletedAlerts.get(freshCompletedAlerts.size() - 1);
                 String targetWeekEnd = latest.optString("week_end_date", "");
                 String targetDate = latest.optString("date", "");
+                boolean singleHoliday = freshCompletedAlerts.size() == 1 && isHolidayShift(latest);
                 String title = freshCompletedAlerts.size() == 1
-                        ? "New Timecard Added (" + targetDate + ")"
+                        ? (singleHoliday ? "Holiday Pay Posted (" + targetDate + ")" : "New Timecard Added (" + targetDate + ")")
                         : freshCompletedAlerts.size() + " New Daily Timecards Added";
 
                 StringBuilder body = new StringBuilder();
@@ -1050,7 +1051,7 @@ public class TimecardSyncJobService extends JobService {
                     String endClk = s.optString("end_time_clock", "");
                     String punches = (!startClk.isEmpty() && !endClk.isEmpty())
                             ? startClk + " - " + endClk
-                            : "Completed";
+                            : (isHolidayShift(s) ? (s.optString("pay_code", "Holiday Pay").trim().isEmpty() ? "Holiday Pay" : s.optString("pay_code", "Holiday Pay").trim()) : "Completed");
                     body.append(s.optString("date", ""))
                             .append(": ")
                             .append(punches)
@@ -1455,8 +1456,44 @@ public class TimecardSyncJobService extends JobService {
         return false;
     }
 
+    private static boolean isHolidayShift(JSONObject shift) {
+        if (shift == null || isExcludedAlertShift(shift)) return false;
+        if (shift.optBoolean("is_holiday", false)) return true;
+        String raw = shift.optString("pay_code", "").trim().toUpperCase(Locale.US);
+        if (raw.contains("HOLIDAY")
+                || raw.contains("HOL PAY")
+                || raw.contains("PAID HOL")
+                || raw.contains("NON-WORKED HOL")
+                || "HOL".equals(raw)
+                || raw.startsWith("HOL ")) {
+            return true;
+        }
+        JSONArray details = shift.optJSONArray("details");
+        if (details != null) {
+            for (int i = 0; i < details.length(); i++) {
+                JSONObject det = details.optJSONObject(i);
+                if (det == null) continue;
+                String t = (det.optString("trans_type", "") + " " + det.optString("activity", ""))
+                        .trim()
+                        .toUpperCase(Locale.US);
+                if (t.contains("HOLIDAY")
+                        || t.contains("HOL PAY")
+                        || t.contains("PAID HOL")
+                        || t.contains("NON-WORKED HOL")
+                        || "HOL".equals(t)
+                        || t.startsWith("HOL ")) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
     private static boolean isShiftComplete(JSONObject shift) {
         if (shift == null || isExcludedAlertShift(shift)) return false;
+        if (isHolidayShift(shift)) {
+            return shift.optDouble("total_hours", 0.0) > 0.005 || shift.optDouble("gross_pay", 0.0) > 0.005;
+        }
         return shift.optDouble("total_hours", 0.0) > 0.005
                 && !shift.optString("end_time_clock", "").isEmpty();
     }

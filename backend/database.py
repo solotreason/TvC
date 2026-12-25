@@ -251,12 +251,43 @@ def is_option_day_pay_code(pay_code: Optional[str], details: Optional[List[Dict[
     return False
 
 
+def is_holiday_pay_code(pay_code: Optional[str], details: Optional[List[Dict[str, Any]]] = None) -> bool:
+    """Returns True if the shift pay_code or detail rows indicate Holiday / Holiday Pay."""
+    if is_excluded_alert_pay_code(pay_code, details):
+        return False
+    raw = (pay_code or "").strip().upper()
+    if (
+        any(tok in raw for tok in ("HOLIDAY", "HOL PAY", "PAID HOL", "NON-WORKED HOL"))
+        or raw == "HOL"
+        or raw.startswith("HOL ")
+    ):
+        return True
+    if details:
+        for det in details:
+            if not isinstance(det, dict):
+                continue
+            trans_code = str(det.get("trans_type") or "").strip().upper()
+            act_code = str(det.get("activity") or "").strip().upper()
+            t = f"{trans_code} {act_code}".strip()
+            if (
+                trans_code == "HOL"
+                or act_code == "HOL"
+                or any(tok in t for tok in ("HOLIDAY", "HOL PAY", "PAID HOL", "NON-WORKED HOL"))
+                or t == "HOL"
+                or t.startswith("HOL ")
+            ):
+                return True
+    return False
+
+
 def is_shift_completed(shift_row: Optional[Dict[str, Any]]) -> bool:
-    """Returns True when a worked shift has both start & end punches and total_hours > 0 (excluding prepaid vacation)."""
+    """Returns True when a worked shift has start & end punches + hours > 0, OR is a paid Holiday shift."""
     if not shift_row:
         return False
     if is_excluded_alert_pay_code(shift_row.get("pay_code"), shift_row.get("details")):
         return False
+    if is_holiday_pay_code(shift_row.get("pay_code"), shift_row.get("details")):
+        return (shift_row.get("total_hours") or 0.0) > 0.005 or (shift_row.get("gross_pay") or 0.0) > 0.005
     return (
         shift_row.get("start_time_dec") is not None
         and shift_row.get("end_time_dec") is not None

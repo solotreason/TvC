@@ -1014,15 +1014,21 @@ window.focusShiftFromNotification = async function (weekEndDate, shiftDate) {
 
 function isHolidayShift(tc) {
   if (!tc || isExcludedAlertShift(tc)) return false;
+  // Only UPS Holiday Day Off (non-worked paid holiday with no worked clock-in/out punches)
+  const hasWorkedPunches =
+    (tc.start_time_dec !== null && tc.start_time_dec !== undefined) ||
+    (tc.end_time_dec !== null && tc.end_time_dec !== undefined) ||
+    Boolean(tc.start_time_clock && tc.end_time_clock);
+  if (hasWorkedPunches) return false;
   if (tc.is_holiday === true) return true;
   const raw = String(tc.pay_code || '').trim().toUpperCase();
-  if (raw.includes('HOLIDAY') || raw.includes('HOL PAY') || raw.includes('PAID HOL') || raw === 'HOL' || raw.startsWith('HOL ')) {
+  if (raw.includes('HOLIDAY') || raw.includes('HOL PAY') || raw.includes('PAID HOL') || raw.includes('NON-WORKED HOL') || raw === 'HOL' || raw.startsWith('HOL ')) {
     return true;
   }
   if (Array.isArray(tc.details)) {
     for (const d of tc.details) {
       const t = `${(d && d.trans_type) || ''} ${(d && d.activity) || ''}`.trim().toUpperCase();
-      if (t.includes('HOLIDAY') || t.includes('HOL PAY') || t.includes('PAID HOL') || t === 'HOL' || t.startsWith('HOL ')) {
+      if (t.includes('HOLIDAY') || t.includes('HOL PAY') || t.includes('PAID HOL') || t.includes('NON-WORKED HOL') || t === 'HOL' || t.startsWith('HOL ')) {
         return true;
       }
     }
@@ -1072,7 +1078,7 @@ function notifySyncCycleAlerts({
       ? (singleIsOpt
         ? `Option Day Used (${formatShiftDate(freshItems[0].date, freshItems[0].day_name || '')})`
         : singleIsHol
-          ? `Holiday Pay Posted (${formatShiftDate(freshItems[0].date, freshItems[0].day_name || '')})`
+          ? `UPS Holiday Day Off (${formatShiftDate(freshItems[0].date, freshItems[0].day_name || '')})`
           : `New Timecard Added (${formatShiftDate(freshItems[0].date, freshItems[0].day_name || '')})`)
       : `${freshItems.length} New Daily Timecards Added`;
 
@@ -1744,8 +1750,9 @@ function renderAuditHistoryForCurrentWeek() {
         : 'text-[#6c757d]';
 
       const corr = findModifierForAuditLog(l);
-      const modifierHtml = corr && corr.edited_by
-        ? `<div class="font-semibold text-[#1e293b]">${escapePaycheckHtml(corr.edited_by)}</div>${corr.reason_code ? `<div class="text-[10px] text-[#6c757d]">${escapePaycheckHtml(corr.reason_code)}</div>` : ''}`
+      const rawEditorName = corr && corr.edited_by && corr.edited_by.toLowerCase() !== 'more_vert' ? corr.edited_by.trim() : '';
+      const modifierHtml = rawEditorName
+        ? `<div class="font-semibold text-[#1e293b]">Edited by ${escapePaycheckHtml(rawEditorName)}</div>${corr.reason_code ? `<div class="text-[10px] text-[#6c757d]">${escapePaycheckHtml(corr.reason_code)}</div>` : ''}`
         : '<span class="text-[#6c757d] text-[11px]">Portal Edit</span>';
 
       tr.innerHTML = `
@@ -1776,7 +1783,9 @@ function renderAuditHistoryForCurrentWeek() {
       corrTbody.innerHTML = '';
     } else {
       corrBlock.classList.remove('hidden');
-      corrTbody.innerHTML = allCorrectionsList.slice(0, 50).map(c => `
+      corrTbody.innerHTML = allCorrectionsList.slice(0, 50).map(c => {
+        const cleanEditor = (c.edited_by && c.edited_by.toLowerCase() !== 'more_vert') ? c.edited_by.trim() : '';
+        return `
         <tr class="hover:bg-[#f8f9fa]">
           <td class="font-mono text-[11px] text-[#6c757d] whitespace-nowrap">${escapePaycheckHtml(c.timestamp || '—')}</td>
           <td class="font-semibold text-[#1e293b]">${escapePaycheckHtml(c.action || '')} ${escapePaycheckHtml(c.item || '')}</td>
@@ -1785,10 +1794,11 @@ function renderAuditHistoryForCurrentWeek() {
             <span class="mx-1 text-[#6c757d]">→</span>
             <span class="font-bold text-[#198754]">${escapePaycheckHtml(c.new_val || '—')}</span>
           </td>
-          <td class="font-bold text-[#6f42c1] whitespace-nowrap">${escapePaycheckHtml(c.edited_by || 'Unknown')}</td>
+          <td class="font-bold text-[#6f42c1] whitespace-nowrap">${cleanEditor ? `Edited by ${escapePaycheckHtml(cleanEditor)}` : 'Unknown'}</td>
           <td class="text-[#495057]">${escapePaycheckHtml(c.reason_code || '—')}</td>
         </tr>
-      `).join('');
+      `;
+      }).join('');
     }
   }
 }

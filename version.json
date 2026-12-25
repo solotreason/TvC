@@ -1,12 +1,12 @@
 {
-  "version": "2.23.0",
-  "build": 2026122501,
+  "version": "2.23.1",
+  "build": 2026122502,
   "min_apk_version": 1,
-  "release_notes": "Include all Holiday Pay shifts in alerts by default alongside Option Day usage alerts, remove Check for Updates from footer in favor of automatic update notifications, auto-backfill missing Dayforce PDF snapshots without pressing Sync (with longer canvas wait to prevent EMPTY(WAIT)), and polish logged-in sidebar icons.",
+  "release_notes": "Scope holiday alerts strictly to non-worked UPS Holiday Day Off shifts, auto-click Corrections Viewer .toggle-editor-btn kebabs to reveal real editor names (stripping more_vert), and display 'Edited by <Person>' in Punch Audits & Corrections Viewer.",
   "github_repo": "solotreason/TvC",
   "ota_bundle_url": "https://github.com/solotreason/TvC/releases/latest/download/ota_bundle.zip",
   "apk_url": "https://github.com/solotreason/TvC/releases/latest/download/Timecard-Tracker.apk",
-  "apk_build": 2026122501,
-  "ota_sha256": "a77d320c8f1a66379661c52bdff1a65d98ec8be85c71bf14a5fd12f38a95a3d9",
-  "apk_sha256": "885f8f1ba745faf43c17c2ee1fce1c67a2b33ce8eb5d5a4cdf0614abd88915c0"
+  "apk_build": 2026122502,
+  "ota_sha256": "70fa952486994fc72a4de754a841973092d1cdd7a659a815c6cdf8a40fc24373",
+  "apk_sha256": "43d8c97ad54fb833973baefa08f2e8cb1638aadf4cf9892fd84ba324d8e0cdb2"
 }

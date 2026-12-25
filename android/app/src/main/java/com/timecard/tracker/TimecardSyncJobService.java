@@ -1040,7 +1040,7 @@ public class TimecardSyncJobService extends JobService {
                 String targetDate = latest.optString("date", "");
                 boolean singleHoliday = freshCompletedAlerts.size() == 1 && isHolidayShift(latest);
                 String title = freshCompletedAlerts.size() == 1
-                        ? (singleHoliday ? "Holiday Pay Posted (" + targetDate + ")" : "New Timecard Added (" + targetDate + ")")
+                        ? (singleHoliday ? "UPS Holiday Day Off (" + targetDate + ")" : "New Timecard Added (" + targetDate + ")")
                         : freshCompletedAlerts.size() + " New Daily Timecards Added";
 
                 StringBuilder body = new StringBuilder();
@@ -1458,6 +1458,10 @@ public class TimecardSyncJobService extends JobService {
 
     private static boolean isHolidayShift(JSONObject shift) {
         if (shift == null || isExcludedAlertShift(shift)) return false;
+        // Only UPS Holiday Day Off (non-worked paid holiday with no worked punches)
+        if (!shift.optString("start_time_clock", "").isEmpty() || !shift.optString("end_time_clock", "").isEmpty()) {
+            return false;
+        }
         if (shift.optBoolean("is_holiday", false)) return true;
         String raw = shift.optString("pay_code", "").trim().toUpperCase(Locale.US);
         if (raw.contains("HOLIDAY")

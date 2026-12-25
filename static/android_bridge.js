@@ -385,6 +385,11 @@
       corrTbody.querySelectorAll('tr').forEach(cRow => {
         const cCells = cRow.querySelectorAll('td');
         if (cCells.length >= 8) {
+          const editorEl = cCells[6].querySelector('.editor-name');
+          let rawEditor = (editorEl ? editorEl.textContent : cCells[6].textContent).trim();
+          if (rawEditor.toLowerCase() === 'more_vert' || rawEditor.toLowerCase() === 'more vert') {
+            rawEditor = '';
+          }
           corrections.push({
             timestamp: cCells[0].textContent.trim(),
             card_type: cCells[1].textContent.trim(),
@@ -392,7 +397,7 @@
             item: cCells[3].textContent.trim(),
             old_val: cCells[4].textContent.trim(),
             new_val: cCells[5].textContent.trim(),
-            edited_by: cCells[6].textContent.trim(),
+            edited_by: rawEditor,
             reason_code: cCells[7].textContent.trim()
           });
         }
@@ -560,16 +565,23 @@
   function isShiftCompleted(s) {
     if (!s) return false;
     if (isExcludedAlertPayCode(s.pay_code, s.details)) return false;
-    if (isHolidayPayCode(s.pay_code, s.details)) {
-      return (s.total_hours || 0) > 0.005 || (s.gross_pay || 0) > 0.005;
-    }
-    return (
+    const hasWorkedPunches =
       s.start_time_dec !== null &&
       s.start_time_dec !== undefined &&
       s.end_time_dec !== null &&
-      s.end_time_dec !== undefined &&
-      (s.total_hours || 0) > 0.005
-    );
+      s.end_time_dec !== undefined;
+    if (hasWorkedPunches && (s.total_hours || 0) > 0.005) return true;
+    // Only alert as UPS Holiday Day Off when it is a non-worked paid holiday (no clock-in/out punches)
+    if (
+      !hasWorkedPunches &&
+      (s.start_time_dec === null || s.start_time_dec === undefined) &&
+      (s.end_time_dec === null || s.end_time_dec === undefined) &&
+      isHolidayPayCode(s.pay_code, s.details) &&
+      ((s.total_hours || 0) > 0.005 || (s.gross_pay || 0) > 0.005)
+    ) {
+      return true;
+    }
+    return false;
   }
 
   // Upserts parsed timecard data & runs Punch Modification Auditor (Start Time, End Time, Meal/Unpaid)

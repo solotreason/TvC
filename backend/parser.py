@@ -229,6 +229,10 @@ def parse_timecard_html(html_content: str, selected_week_end: Optional[str] = No
         for c_row in corr_tbody.find_all("tr"):
             c_cells = c_row.find_all("td")
             if len(c_cells) >= 8:
+                editor_el = c_cells[6].select_one(".editor-name")
+                raw_editor = editor_el.get_text(strip=True) if editor_el else c_cells[6].get_text(strip=True)
+                if raw_editor.lower() in ("more_vert", "more vert"):
+                    raw_editor = ""
                 corrections.append({
                     "timestamp": c_cells[0].get_text(strip=True),
                     "card_type": c_cells[1].get_text(strip=True),
@@ -236,7 +240,7 @@ def parse_timecard_html(html_content: str, selected_week_end: Optional[str] = No
                     "item": c_cells[3].get_text(strip=True),
                     "old_val": c_cells[4].get_text(strip=True),
                     "new_val": c_cells[5].get_text(strip=True),
-                    "edited_by": c_cells[6].get_text(strip=True),
+                    "edited_by": raw_editor,
                     "reason_code": c_cells[7].get_text(strip=True),
                 })
 

@@ -612,12 +612,112 @@ def run_timecard_sync(
                 except Exception:
                     pass
 
+            def collect_week_corrections_fast():
+                """Opens Corrections Viewer for active days in the visible week, clicks every .toggle-editor-btn kebab to reveal <span class='editor-name'>, and returns extracted corrections."""
+                collected = []
+                seen = set()
+                try:
+                    view_dates = page.evaluate("""
+                        () => {
+                            const btns = Array.from(document.querySelectorAll('.timecard-list-view .view-corrections-btn[data-view-date], .timecard-grid-view .view-corrections-btn[data-view-date]'));
+                            const out = [];
+                            const seen = new Set();
+                            for (const b of btns) {
+                                const d = (b.getAttribute('data-view-date') || '').trim();
+                                if (d && !seen.has(d)) { seen.add(d); out.push(d); }
+                            }
+                            return out.slice(0, 7);
+                        }
+                    """) or []
+                    for v_date in view_dates:
+                        try:
+                            clicked = page.evaluate("""
+                                (dt) => {
+                                    const btn = document.querySelector(`.timecard-list-view .view-corrections-btn[data-view-date="${dt}"]`)
+                                        || document.querySelector(`.view-corrections-btn[data-view-date="${dt}"]`);
+                                    if (!btn) return false;
+                                    btn.click();
+                                    return true;
+                                }
+                            """, v_date)
+                            if not clicked:
+                                continue
+                            # Wait briefly for corrections table rows or empty message
+                            try:
+                                page.wait_for_function("""
+                                    () => {
+                                        const loader = document.querySelector('#viewcorrectionLoader');
+                                        if (loader && getComputedStyle(loader).display !== 'none') return false;
+                                        const rows = document.querySelectorAll('.viewcorrections-data__data tr');
+                                        const err = document.querySelector('.viewcorrections-wrapper__errorMessage');
+                                        return rows.length > 0 || (err && getComputedStyle(err).display !== 'none');
+                                    }
+                                """, timeout=2200)
+                            except Exception:
+                                pass
+
+                            # Click every 3-dot kebab (.toggle-editor-btn) inside td.edited-by to reveal editor names
+                            kebab_count = page.evaluate("""
+                                () => {
+                                    const btns = Array.from(document.querySelectorAll('.viewcorrections-data__data td.edited-by .toggle-editor-btn'));
+                                    btns.forEach(b => { try { b.click(); } catch(e) {} });
+                                    return btns.length;
+                                }
+                            """) or 0
+                            if kebab_count > 0:
+                                page.wait_for_timeout(300)
+
+                            rows = page.evaluate("""
+                                () => {
+                                    const out = [];
+                                    document.querySelectorAll('.viewcorrections-data__data tr').forEach(tr => {
+                                        const tds = tr.querySelectorAll('td');
+                                        if (tds.length >= 8) {
+                                            const edEl = tds[6].querySelector('.editor-name');
+                                            let ed = (edEl ? edEl.textContent : tds[6].textContent).trim();
+                                            if (ed.toLowerCase() === 'more_vert' || ed.toLowerCase() === 'more vert') ed = '';
+                                            out.push({
+                                                timestamp: tds[0].textContent.trim(),
+                                                card_type: tds[1].textContent.trim(),
+                                                action: tds[2].textContent.trim(),
+                                                item: tds[3].textContent.trim(),
+                                                old_val: tds[4].textContent.trim(),
+                                                new_val: tds[5].textContent.trim(),
+                                                edited_by: ed,
+                                                reason_code: tds[7].textContent.trim()
+                                            });
+                                        }
+                                    });
+                                    return out;
+                                }
+                            """) or []
+                            for r in rows:
+                                sig = f"{r.get('timestamp')}|{r.get('item')}|{r.get('old_val')}|{r.get('new_val')}"
+                                if sig not in seen:
+                                    seen.add(sig)
+                                    collected.append(r)
+                            # Close Corrections modal cleanly before next day
+                            page.evaluate("""
+                                () => {
+                                    const closeBtn = document.querySelector('.viewcorrections-popover .cmp-modal__close');
+                                    if (closeBtn) closeBtn.click();
+                                }
+                            """)
+                        except Exception:
+                            pass
+                except Exception:
+                    pass
+                return collected
+
             # Expand all rows for initial week
             expand_all_accordions_fast()
 
             # Parse initial week
             initial_html = page.content()
             initial_parsed = parse_timecard_html(initial_html)
+            extra_corrs = collect_week_corrections_fast()
+            if extra_corrs:
+                initial_parsed["corrections"] = extra_corrs
             new_audits = []
             option_day_alerts = []
 
@@ -669,6 +769,9 @@ def run_timecard_sync(
 
                         week_html = page.content()
                         parsed = parse_timecard_html(week_html, selected_week_end=week_date)
+                        wk_corrs = collect_week_corrections_fast()
+                        if wk_corrs:
+                            parsed["corrections"] = wk_corrs
                         new_timecards.extend(save_parsed_week(parsed, new_audits_out=new_audits))
 
                         weeks_synced += 1

@@ -281,18 +281,27 @@ def is_holiday_pay_code(pay_code: Optional[str], details: Optional[List[Dict[str
 
 
 def is_shift_completed(shift_row: Optional[Dict[str, Any]]) -> bool:
-    """Returns True when a worked shift has start & end punches + hours > 0, OR is a paid Holiday shift."""
+    """Returns True when a worked shift has start & end punches + hours > 0, OR is a UPS paid Holiday Day Off (non-worked)."""
     if not shift_row:
         return False
     if is_excluded_alert_pay_code(shift_row.get("pay_code"), shift_row.get("details")):
         return False
-    if is_holiday_pay_code(shift_row.get("pay_code"), shift_row.get("details")):
-        return (shift_row.get("total_hours") or 0.0) > 0.005 or (shift_row.get("gross_pay") or 0.0) > 0.005
-    return (
+    has_worked_punches = (
         shift_row.get("start_time_dec") is not None
         and shift_row.get("end_time_dec") is not None
-        and (shift_row.get("total_hours") or 0.0) > 0.005
     )
+    if has_worked_punches and (shift_row.get("total_hours") or 0.0) > 0.005:
+        return True
+    # Only alert as UPS Holiday Day Off when it's a non-worked paid holiday (no clock-in/out punches)
+    if (
+        not has_worked_punches
+        and shift_row.get("start_time_dec") is None
+        and shift_row.get("end_time_dec") is None
+        and is_holiday_pay_code(shift_row.get("pay_code"), shift_row.get("details"))
+        and ((shift_row.get("total_hours") or 0.0) > 0.005 or (shift_row.get("gross_pay") or 0.0) > 0.005)
+    ):
+        return True
+    return False
 
 
 def upsert_shift(

@@ -613,23 +613,29 @@ def run_timecard_sync(
                     pass
 
             def collect_week_corrections_fast():
-                """Opens Corrections Viewer for active days in the visible week, clicks every .toggle-editor-btn kebab to reveal <span class='editor-name'>, and returns extracted corrections."""
+                """Fast, time-bounded Corrections Viewer collector (<= 6s per week) that reveals .editor-name via .toggle-editor-btn."""
                 collected = []
                 seen = set()
+                week_deadline = time.time() + 6.0
                 try:
+                    # Only inspect days that actually have a shift (skip 'No Card' / empty days)
                     view_dates = page.evaluate("""
                         () => {
-                            const btns = Array.from(document.querySelectorAll('.timecard-list-view .view-corrections-btn[data-view-date], .timecard-grid-view .view-corrections-btn[data-view-date]'));
                             const out = [];
                             const seen = new Set();
-                            for (const b of btns) {
-                                const d = (b.getAttribute('data-view-date') || '').trim();
-                                if (d && !seen.has(d)) { seen.add(d); out.push(d); }
-                            }
+                            document.querySelectorAll('.timecard-list-view tr.timecard-card[data-date]').forEach(tr => {
+                                const d = (tr.getAttribute('data-date') || '').trim();
+                                const txt = (tr.textContent || '').toLowerCase();
+                                if (!d || seen.has(d) || txt.includes('no card')) return;
+                                const hasBtn = document.querySelector(`.view-corrections-btn[data-view-date="${d}"]`);
+                                if (hasBtn) { seen.add(d); out.push(d); }
+                            });
                             return out.slice(0, 7);
                         }
                     """) or []
                     for v_date in view_dates:
+                        if time.time() > week_deadline:
+                            break
                         try:
                             clicked = page.evaluate("""
                                 (dt) => {
@@ -642,7 +648,6 @@ def run_timecard_sync(
                             """, v_date)
                             if not clicked:
                                 continue
-                            # Wait briefly for corrections table rows or empty message
                             try:
                                 page.wait_for_function("""
                                     () => {
@@ -652,36 +657,41 @@ def run_timecard_sync(
                                         const err = document.querySelector('.viewcorrections-wrapper__errorMessage');
                                         return rows.length > 0 || (err && getComputedStyle(err).display !== 'none');
                                     }
-                                """, timeout=2200)
+                                """, timeout=1200)
                             except Exception:
                                 pass
 
-                            # Reveal each row's editor name sequentially (handles async lookups AND single-open toggles)
+                            # Click at most 1 .toggle-editor-btn per unique timestamp (with 3s total cap) to reveal editor names fast
                             rows = page.evaluate("""
                                 async () => {
                                     const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+                                    const deadline = Date.now() + 2800;
                                     const out = [];
+                                    const editorByTs = {};
                                     const trs = Array.from(document.querySelectorAll('.viewcorrections-data__data tr'));
                                     for (const tr of trs) {
                                         const tds = tr.querySelectorAll('td');
                                         if (tds.length < 8) continue;
+                                        const ts = tds[0].textContent.trim();
                                         const edCell = tds[6];
-                                        const kebab = edCell.querySelector('.toggle-editor-btn');
-                                        if (kebab) {
-                                            try { kebab.click(); } catch (e) {}
-                                            for (let w = 0; w < 12; w++) {
-                                                await sleep(100);
-                                                const nameEl = edCell.querySelector('.editor-name');
-                                                if (nameEl && nameEl.textContent && nameEl.textContent.trim()) {
-                                                    break;
+                                        let edEl = edCell.querySelector('.editor-name');
+                                        if (!edEl && !editorByTs[ts] && Date.now() < deadline) {
+                                            const kebab = edCell.querySelector('.toggle-editor-btn');
+                                            if (kebab) {
+                                                try { kebab.click(); } catch (e) {}
+                                                for (let w = 0; w < 5 && Date.now() < deadline; w++) {
+                                                    await sleep(80);
+                                                    edEl = edCell.querySelector('.editor-name');
+                                                    if (edEl && edEl.textContent && edEl.textContent.trim()) break;
                                                 }
                                             }
                                         }
-                                        const edEl = edCell.querySelector('.editor-name');
                                         let ed = (edEl ? edEl.textContent : edCell.textContent).trim();
                                         if (ed.toLowerCase() === 'more_vert' || ed.toLowerCase() === 'more vert') ed = '';
+                                        if (ed) editorByTs[ts] = ed;
+                                        else if (editorByTs[ts]) ed = editorByTs[ts];
                                         out.push({
-                                            timestamp: tds[0].textContent.trim(),
+                                            timestamp: ts,
                                             card_type: tds[1].textContent.trim(),
                                             action: tds[2].textContent.trim(),
                                             item: tds[3].textContent.trim(),
@@ -699,7 +709,6 @@ def run_timecard_sync(
                                 if sig not in seen:
                                     seen.add(sig)
                                     collected.append(r)
-                            # Close Corrections modal cleanly before next day
                             page.evaluate("""
                                 () => {
                                     const closeBtn = document.querySelector('.viewcorrections-popover .cmp-modal__close');

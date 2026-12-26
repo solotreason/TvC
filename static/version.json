@@ -1,12 +1,12 @@
 {
-  "version": "2.23.4",
-  "build": 2026122505,
+  "version": "2.23.5",
+  "build": 2026122601,
   "min_apk_version": 1,
-  "release_notes": "Fix Modified By showing 'Portal Edit' instead of 'Edited by <Person>': parse UPSers '02 Dec 2026 21:35' timestamps to ISO dates in findModifierForAuditLog() and add Android Corrections Viewer .toggle-editor-btn collection + ingestCorrectionsJson().",
+  "release_notes": "Fix Android corrections collector race condition so Modified By reliably resolves on mobile syncs; polish NaN date guard in Punch Audits.",
   "github_repo": "solotreason/TvC",
   "ota_bundle_url": "https://github.com/solotreason/TvC/releases/latest/download/ota_bundle.zip",
   "apk_url": "https://github.com/solotreason/TvC/releases/latest/download/Timecard-Tracker.apk",
-  "apk_build": 2026122505,
-  "ota_sha256": "2d5bb79a5d797c65ffa43f711002a3fb7166f01b84fc541e05e55d9bf97fea15",
-  "apk_sha256": "ebc4b2541d3701a1c8d58d0246ff960ceb0a01b488f6ae79c8addc74a72e41b9"
+  "apk_build": 2026122601,
+  "ota_sha256": "ce2153cd9240f25c9647146f7855e3fda30ce93b77656537846520278ef99fda",
+  "apk_sha256": "cde2c823ce38d0a436cc397192a734e9ad76da009c8d7fde8a1725df0dc8423f"
 }

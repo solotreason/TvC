@@ -1699,7 +1699,7 @@ function findModifierForAuditLog(auditLog) {
     if (!hasValidEditor(c)) return false;
     const corrIso = toCorrIsoDate(c.timestamp);
     const corrMs = corrIso ? Date.parse(`${corrIso}T00:00:00`) : parseCorrDateMs(c.timestamp);
-    if (corrMs !== null && shiftMs !== null && weekEndMs !== null) {
+    if (Number.isFinite(corrMs) && Number.isFinite(shiftMs) && Number.isFinite(weekEndMs)) {
       return corrMs >= (shiftMs - 86400000) && corrMs <= (weekEndMs + 4 * 86400000) && isFieldMatch(String(c.item || '').toLowerCase());
     }
     return false;

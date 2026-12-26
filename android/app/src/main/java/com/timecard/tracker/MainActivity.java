@@ -74,8 +74,8 @@ public class MainActivity extends Activity {
     private static final String PREF_DAYFORCE_HISTORY_SYNCED = "dayforce_history_synced_v4";
     private static final String PREF_LAST_DAYFORCE_CHECK_MS = "last_dayforce_check_ms_v4";
     private static final long DAYFORCE_RECHECK_COOLDOWN_MS = 12L * 60L * 60L * 1000L;
-    private static final long APP_BASE_BUILD = 2026122505L;
-    private static final String APP_BASE_VERSION = "2.23.4";
+    private static final long APP_BASE_BUILD = 2026122601L;
+    private static final String APP_BASE_VERSION = "2.23.5";
 
     private static final int MAX_ZIP_ENTRIES = 256;
     private static final long MAX_ZIP_TOTAL_BYTES = 50L * 1024L * 1024L;
@@ -1470,72 +1470,6 @@ public class MainActivity extends Activity {
         scraperWebView.evaluateJavascript(batchExpandJs, v -> {
             mainHandler.postDelayed(() -> {
                 if (!isSyncRunning || generation != syncGeneration) return;
-                // Also click Corrections Viewer on active days & reveal .editor-name via .toggle-editor-btn
-                String collectCorrJs = "(function(){" +
-                        "window.__tvcCorrDone = false; window.__tvcCorrResult = '[]';" +
-                        "(async function(){" +
-                        "  try {" +
-                        "    var sleep = function(ms){ return new Promise(function(r){ setTimeout(r, ms); }); };" +
-                        "    var deadline = Date.now() + 5500;" +
-                        "    var out = []; var seen = {};" +
-                        "    var dates = [];" +
-                        "    document.querySelectorAll('.timecard-list-view tr.timecard-card[data-date]').forEach(function(tr){" +
-                        "      var d = (tr.getAttribute('data-date') || '').trim();" +
-                        "      var txt = (tr.textContent || '').toLowerCase();" +
-                        "      if (d && txt.indexOf('no card') === -1 && document.querySelector('.view-corrections-btn[data-view-date=\"' + d + '\"]')) dates.push(d);" +
-                        "    });" +
-                        "    for (var i = 0; i < dates.length && Date.now() < deadline; i++) {" +
-                        "      var btn = document.querySelector('.timecard-list-view .view-corrections-btn[data-view-date=\"' + dates[i] + '\"]') || document.querySelector('.view-corrections-btn[data-view-date=\"' + dates[i] + '\"]');" +
-                        "      if (!btn) continue;" +
-                        "      try { btn.click(); } catch(e) {}" +
-                        "      for (var w = 0; w < 10 && Date.now() < deadline; w++) {" +
-                        "        await sleep(100);" +
-                        "        var rowsNow = document.querySelectorAll('.viewcorrections-data__data tr');" +
-                        "        var errNow = document.querySelector('.viewcorrections-wrapper__errorMessage');" +
-                        "        if (rowsNow.length > 0 || (errNow && getComputedStyle(errNow).display !== 'none')) break;" +
-                        "      }" +
-                        "      var editorByTs = {};" +
-                        "      var trs = Array.from(document.querySelectorAll('.viewcorrections-data__data tr'));" +
-                        "      for (var r = 0; r < trs.length; r++) {" +
-                        "        var tds = trs[r].querySelectorAll('td');" +
-                        "        if (tds.length < 8) continue;" +
-                        "        var ts = (tds[0].textContent || '').trim();" +
-                        "        var edCell = tds[6];" +
-                        "        var edEl = edCell.querySelector('.editor-name');" +
-                        "        if (!edEl && !editorByTs[ts] && Date.now() < deadline) {" +
-                        "          var kb = edCell.querySelector('.toggle-editor-btn');" +
-                        "          if (kb) { try { kb.click(); } catch(e) {} for (var k = 0; k < 10 && Date.now() < deadline; k++) { await sleep(100); edEl = edCell.querySelector('.editor-name'); if (edEl && edEl.textContent && edEl.textContent.trim()) break; } }" +
-                        "        }" +
-                        "        var ed = (edEl ? edEl.textContent : edCell.textContent || '').trim();" +
-                        "        if (ed.toLowerCase() === 'more_vert' || ed.toLowerCase() === 'more vert') ed = '';" +
-                        "        if (ed) editorByTs[ts] = ed; else if (editorByTs[ts]) ed = editorByTs[ts];" +
-                        "        var rec = { timestamp: ts, card_type: (tds[1].textContent||'').trim(), action: (tds[2].textContent||'').trim(), item: (tds[3].textContent||'').trim(), old_val: (tds[4].textContent||'').trim(), new_val: (tds[5].textContent||'').trim(), edited_by: ed, reason_code: (tds[7].textContent||'').trim() };" +
-                        "        var sig = rec.timestamp + '|' + rec.item + '|' + rec.old_val + '|' + rec.new_val;" +
-                        "        if (!seen[sig]) { seen[sig] = true; out.push(rec); }" +
-                        "      }" +
-                        "      var closeBtn = document.querySelector('.viewcorrections-popover .cmp-modal__close');" +
-                        "      if (closeBtn) { try { closeBtn.click(); } catch(e) {} }" +
-                        "    }" +
-                        "    window.__tvcCorrResult = JSON.stringify(out);" +
-                        "  } catch(e) {}" +
-                        "  window.__tvcCorrDone = true;" +
-                        "})();" +
-                        "return 'STARTED';" +
-                        "})();";
-                scraperWebView.evaluateJavascript(collectCorrJs, started -> {
-                    mainHandler.postDelayed(() -> {
-                        if (!isSyncRunning || generation != syncGeneration) return;
-                        scraperWebView.evaluateJavascript("(function(){return window.__tvcCorrResult || '[]';})()", corrJsonVal -> {
-                            String corrsStr = unquoteJsString(corrJsonVal);
-                            if (corrsStr != null && corrsStr.startsWith("[") && corrsStr.length() > 2 && dashboardWebView != null) {
-                                dashboardWebView.evaluateJavascript(
-                                        "if(window.TimecardBridge && window.TimecardBridge.ingestCorrectionsJson){window.TimecardBridge.ingestCorrectionsJson(" + quoteForJs(corrsStr) + ");}",
-                                        null
-                                );
-                            }
-                        });
-                    }, 2200);
-                });
                 scraperWebView.evaluateJavascript("(function(){var el = document.querySelector('.timecard-wrapper'); return el ? el.outerHTML : (document.documentElement ? document.documentElement.outerHTML : '');})()", htmlJson -> {
                     if (!isSyncRunning || generation != syncGeneration) return;
                     String rawHtml = unquoteJsString(htmlJson);
@@ -1549,53 +1483,145 @@ public class MainActivity extends Activity {
                         weeksSyncedCount = 1;
                         pendingWeeksQueue.clear();
 
-                        // If refreshing ONLY the current week, skip finalized weeks
-                        if (requestedMaxWeeks == 1) {
-                            if (requestedSyncTimeoff) {
-                                syncTimeOffBank(generation);
-                            } else {
-                                CookieManager.getInstance().flush();
-                                sendFinishToDashboard(
-                                        true,
-                                        "Current week refreshed!",
-                                        1,
-                                        false
-                                );
-                            }
-                            return;
-                        }
-
-                        // Smart incremental sync: skip older Finalized weeks already stored locally with shifts
-                        String skipFinalJs = "(function(){try{return (window.TimecardBridge && window.TimecardBridge.getSyncedFinalWeekDatesJson) ? window.TimecardBridge.getSyncedFinalWeekDatesJson() : '[]';}catch(e){return '[]';}})()";
-                        dashboardWebView.evaluateJavascript(skipFinalJs, skipFinalJson -> {
+                        // Collect & ingest corrections (including revealed .editor-name) BEFORE navigating away
+                        collectWeekCorrectionsThen(generation, () -> {
                             if (!isSyncRunning || generation != syncGeneration) return;
-                            Set<String> alreadyFinalSet = new LinkedHashSet<>();
-                            try {
-                                JSONArray skipArr = new JSONArray(unquoteJsString(skipFinalJson));
-                                for (int s = 0; s < skipArr.length(); s++) {
-                                    String d = skipArr.optString(s, "").trim();
-                                    if (!d.isEmpty()) alreadyFinalSet.add(d);
-                                }
-                            } catch (Exception ignored) {}
 
-                            try {
-                                String cleanJson = unquoteJsString(availWeeksJson);
-                                JSONArray arr = new JSONArray(cleanJson);
-                                int limit = requestedMaxWeeks > 0 ? Math.min(arr.length(), requestedMaxWeeks) : arr.length();
-                                for (int i = 1; i < limit; i++) {
-                                    String wk = arr.optString(i, "").trim();
-                                    if (!wk.isEmpty() && !alreadyFinalSet.contains(wk)) {
-                                        pendingWeeksQueue.add(wk);
+                            // If refreshing ONLY the current week, skip finalized weeks
+                            if (requestedMaxWeeks == 1) {
+                                if (requestedSyncTimeoff) {
+                                    syncTimeOffBank(generation);
+                                } else {
+                                    CookieManager.getInstance().flush();
+                                    sendFinishToDashboard(
+                                            true,
+                                            "Current week refreshed!",
+                                            1,
+                                            false
+                                    );
+                                }
+                                return;
+                            }
+
+                            // Smart incremental sync: skip older Finalized weeks already stored locally with shifts
+                            String skipFinalJs = "(function(){try{return (window.TimecardBridge && window.TimecardBridge.getSyncedFinalWeekDatesJson) ? window.TimecardBridge.getSyncedFinalWeekDatesJson() : '[]';}catch(e){return '[]';}})()";
+                            dashboardWebView.evaluateJavascript(skipFinalJs, skipFinalJson -> {
+                                if (!isSyncRunning || generation != syncGeneration) return;
+                                Set<String> alreadyFinalSet = new LinkedHashSet<>();
+                                try {
+                                    JSONArray skipArr = new JSONArray(unquoteJsString(skipFinalJson));
+                                    for (int s = 0; s < skipArr.length(); s++) {
+                                        String d = skipArr.optString(s, "").trim();
+                                        if (!d.isEmpty()) alreadyFinalSet.add(d);
                                     }
-                                }
-                            } catch (Exception ignored) {}
+                                } catch (Exception ignored) {}
 
-                            totalWeeksToSync = pendingWeeksQueue.size() + 1;
-                            processNextWeekInQueue(1, generation);
+                                try {
+                                    String cleanJson = unquoteJsString(availWeeksJson);
+                                    JSONArray arr = new JSONArray(cleanJson);
+                                    int limit = requestedMaxWeeks > 0 ? Math.min(arr.length(), requestedMaxWeeks) : arr.length();
+                                    for (int i = 1; i < limit; i++) {
+                                        String wk = arr.optString(i, "").trim();
+                                        if (!wk.isEmpty() && !alreadyFinalSet.contains(wk)) {
+                                            pendingWeeksQueue.add(wk);
+                                        }
+                                    }
+                                } catch (Exception ignored) {}
+
+                                totalWeeksToSync = pendingWeeksQueue.size() + 1;
+                                processNextWeekInQueue(1, generation);
+                            });
                         });
                     });
                 });
             }, 220);
+        });
+    }
+
+    private void collectWeekCorrectionsThen(final int generation, final Runnable onComplete) {
+        if (!isSyncRunning || generation != syncGeneration || scraperWebView == null) return;
+        String collectCorrJs = "(function(){" +
+                "window.__tvcCorrDone = false; window.__tvcCorrResult = '[]';" +
+                "(async function(){" +
+                "  try {" +
+                "    var sleep = function(ms){ return new Promise(function(r){ setTimeout(r, ms); }); };" +
+                "    var deadline = Date.now() + 5500;" +
+                "    var out = []; var seen = {};" +
+                "    var dates = [];" +
+                "    document.querySelectorAll('.timecard-list-view tr.timecard-card[data-date]').forEach(function(tr){" +
+                "      var d = (tr.getAttribute('data-date') || '').trim();" +
+                "      var txt = (tr.textContent || '').toLowerCase();" +
+                "      if (d && txt.indexOf('no card') === -1 && document.querySelector('.view-corrections-btn[data-view-date=\"' + d + '\"]')) dates.push(d);" +
+                "    });" +
+                "    for (var i = 0; i < dates.length && Date.now() < deadline; i++) {" +
+                "      var btn = document.querySelector('.timecard-list-view .view-corrections-btn[data-view-date=\"' + dates[i] + '\"]') || document.querySelector('.view-corrections-btn[data-view-date=\"' + dates[i] + '\"]');" +
+                "      if (!btn) continue;" +
+                "      try { btn.click(); } catch(e) {}" +
+                "      for (var w = 0; w < 10 && Date.now() < deadline; w++) {" +
+                "        await sleep(100);" +
+                "        var rowsNow = document.querySelectorAll('.viewcorrections-data__data tr');" +
+                "        var errNow = document.querySelector('.viewcorrections-wrapper__errorMessage');" +
+                "        if (rowsNow.length > 0 || (errNow && getComputedStyle(errNow).display !== 'none')) break;" +
+                "      }" +
+                "      var editorByTs = {};" +
+                "      var trs = Array.from(document.querySelectorAll('.viewcorrections-data__data tr'));" +
+                "      for (var r = 0; r < trs.length; r++) {" +
+                "        var tds = trs[r].querySelectorAll('td');" +
+                "        if (tds.length < 8) continue;" +
+                "        var ts = (tds[0].textContent || '').trim();" +
+                "        var edCell = tds[6];" +
+                "        var edEl = edCell.querySelector('.editor-name');" +
+                "        if (!edEl && !editorByTs[ts] && Date.now() < deadline) {" +
+                "          var kb = edCell.querySelector('.toggle-editor-btn');" +
+                "          if (kb) { try { kb.click(); } catch(e) {} for (var k = 0; k < 10 && Date.now() < deadline; k++) { await sleep(100); edEl = edCell.querySelector('.editor-name'); if (edEl && edEl.textContent && edEl.textContent.trim()) break; } }" +
+                "        }" +
+                "        var ed = (edEl ? edEl.textContent : edCell.textContent || '').trim();" +
+                "        if (ed.toLowerCase() === 'more_vert' || ed.toLowerCase() === 'more vert') ed = '';" +
+                "        if (ed) editorByTs[ts] = ed; else if (editorByTs[ts]) ed = editorByTs[ts];" +
+                "        var rec = { timestamp: ts, card_type: (tds[1].textContent||'').trim(), action: (tds[2].textContent||'').trim(), item: (tds[3].textContent||'').trim(), old_val: (tds[4].textContent||'').trim(), new_val: (tds[5].textContent||'').trim(), edited_by: ed, reason_code: (tds[7].textContent||'').trim() };" +
+                "        var sig = rec.timestamp + '|' + rec.item + '|' + rec.old_val + '|' + rec.new_val;" +
+                "        if (!seen[sig]) { seen[sig] = true; out.push(rec); }" +
+                "      }" +
+                "      var closeBtn = document.querySelector('.viewcorrections-popover .cmp-modal__close');" +
+                "      if (closeBtn) { try { closeBtn.click(); } catch(e) {} }" +
+                "    }" +
+                "    window.__tvcCorrResult = JSON.stringify(out);" +
+                "  } catch(e) {}" +
+                "  window.__tvcCorrDone = true;" +
+                "})();" +
+                "return 'STARTED';" +
+                "})();";
+        scraperWebView.evaluateJavascript(collectCorrJs, started -> {
+            if (!isSyncRunning || generation != syncGeneration) return;
+            mainHandler.postDelayed(() -> pollWeekCorrectionsCompletion(generation, 0, onComplete), 200);
+        });
+    }
+
+    private void pollWeekCorrectionsCompletion(final int generation, final int attempt, final Runnable onComplete) {
+        if (!isSyncRunning || generation != syncGeneration || scraperWebView == null) return;
+        scraperWebView.evaluateJavascript("(function(){return window.__tvcCorrDone ? '1' : '0';})()", doneVal -> {
+            if (!isSyncRunning || generation != syncGeneration) return;
+            boolean done = "1".equals(unquoteJsString(doneVal));
+            if (!done && attempt < 24) {
+                mainHandler.postDelayed(() -> pollWeekCorrectionsCompletion(generation, attempt + 1, onComplete), 250);
+                return;
+            }
+            scraperWebView.evaluateJavascript("(function(){return window.__tvcCorrResult || '[]';})()", corrJsonVal -> {
+                if (!isSyncRunning || generation != syncGeneration) return;
+                String corrsStr = unquoteJsString(corrJsonVal);
+                if (corrsStr != null && corrsStr.startsWith("[") && corrsStr.length() > 2 && dashboardWebView != null) {
+                    dashboardWebView.evaluateJavascript(
+                            "if(window.TimecardBridge && window.TimecardBridge.ingestCorrectionsJson){window.TimecardBridge.ingestCorrectionsJson(" + quoteForJs(corrsStr) + ");}",
+                            ignored -> {
+                                if (isSyncRunning && generation == syncGeneration && onComplete != null) {
+                                    onComplete.run();
+                                }
+                            }
+                    );
+                } else if (onComplete != null) {
+                    onComplete.run();
+                }
+            });
         });
     }
 
@@ -1689,7 +1715,11 @@ public class MainActivity extends Activity {
                                 dashboardWebView.evaluateJavascript(bridgeJs, r -> {
                                     if (!isSyncRunning || generation != syncGeneration) return;
                                     weeksSyncedCount++;
-                                    processNextWeekInQueue(currentWeekIndex + 1, generation);
+                                    if (rawHtml.contains("view-corrections-btn")) {
+                                        collectWeekCorrectionsThen(generation, () -> processNextWeekInQueue(currentWeekIndex + 1, generation));
+                                    } else {
+                                        processNextWeekInQueue(currentWeekIndex + 1, generation);
+                                    }
                                 });
                             } else {
                                 processNextWeekInQueue(currentWeekIndex + 1, generation);

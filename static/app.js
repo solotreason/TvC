@@ -2551,11 +2551,31 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 
   // Open App Info / Cloud Vault modal when tapping version badge in footer or sidebar (updates alert automatically)
+  const applyOtaModalPlatformVisibility = () => {
+    const isAndroidApp = typeof window.AndroidNative !== 'undefined';
+    const actionsEl = document.getElementById('otaModalActions');
+    const msg = document.getElementById('otaModalStatusMsg');
+    if (isAndroidApp) {
+      if (otaModalCheckBtn) otaModalCheckBtn.classList.remove('hidden');
+      if (otaModalRollbackBtn) otaModalRollbackBtn.classList.remove('hidden');
+      if (actionsEl) actionsEl.classList.remove('hidden');
+      if (msg) {
+        msg.classList.remove('hidden');
+        msg.textContent = 'Updates check automatically and alert you whenever a new version is ready.';
+      }
+    } else {
+      if (otaModalCheckBtn) otaModalCheckBtn.classList.add('hidden');
+      if (otaModalRollbackBtn) otaModalRollbackBtn.classList.add('hidden');
+      if (otaModalInstallApkBtn) otaModalInstallApkBtn.classList.add('hidden');
+      if (actionsEl) actionsEl.classList.add('hidden');
+      if (msg) msg.classList.add('hidden');
+    }
+  };
+
   const openAppInfoModal = () => {
     refreshOtaModalInfo();
     refreshCloudSyncUI();
-    const msg = document.getElementById('otaModalStatusMsg');
-    if (msg) msg.textContent = 'Updates check automatically and alert you whenever a new version is ready.';
+    applyOtaModalPlatformVisibility();
     if (otaModal) otaModal.classList.remove('hidden');
   };
 
@@ -2573,11 +2593,24 @@ document.addEventListener('DOMContentLoaded', async () => {
     checkOtaBtn.addEventListener('click', openAppInfoModal);
   }
 
+  const closeOtaModal = () => {
+    if (otaModal) otaModal.classList.add('hidden');
+  };
+
   if (closeOtaModalBtn) {
-    closeOtaModalBtn.addEventListener('click', () => {
-      if (otaModal) otaModal.classList.add('hidden');
+    closeOtaModalBtn.addEventListener('click', closeOtaModal);
+  }
+  if (otaModal) {
+    otaModal.addEventListener('click', (e) => {
+      if (e.target === otaModal) closeOtaModal();
     });
   }
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && otaModal && !otaModal.classList.contains('hidden')) {
+      closeOtaModal();
+    }
+  });
+  applyOtaModalPlatformVisibility();
 
   if (otaModalCheckBtn) {
     otaModalCheckBtn.addEventListener('click', async () => {

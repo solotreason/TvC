@@ -1,12 +1,12 @@
 {
-  "version": "2.24.5",
-  "build": 2026122704,
+  "version": "2.24.6",
+  "build": 2026122705,
   "min_apk_version": 1,
-  "release_notes": "Codebase cleanup: extract backend/ota.py, auto-bump SW/asset cache-busters in pack_ota, enforce CI release keystore guard, remove dead frontend DOM listeners, and add cross-platform TVC_E2E_V1 KAT vector.",
+  "release_notes": "Remove duplicate TeamCare link in Navigation sidebar.",
   "github_repo": "solotreason/TvC",
   "ota_bundle_url": "https://github.com/solotreason/TvC/releases/latest/download/ota_bundle.zip",
   "apk_url": "https://github.com/solotreason/TvC/releases/latest/download/Timecard-Tracker.apk",
   "apk_build": 2026122704,
-  "ota_sha256": "1ff2179b0904f1ddf9b25851421b78efa816991469be43199d2786db372746da",
+  "ota_sha256": "cc9626b69651071c4b29a2b316d689a0dfe2b1d2dd4975c4c2665f4d8096e1b1",
   "apk_sha256": "8f249dbceaea2ef0cab198e18bff91a0be3a2929da551f14f0caeec67dd1dcb1"
 }

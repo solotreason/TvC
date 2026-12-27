@@ -1897,13 +1897,28 @@ async function startLoginFlow() {
   syncIcon.classList.add('fa-spin');
 
   try {
-    await fetch('/api/auth/login', { method: 'POST' });
+    const res = await fetch('/api/auth/login', { method: 'POST' });
+    if (!res.ok) {
+      let errMsg = `Could not open login window (HTTP ${res.status})`;
+      try {
+        const errData = await res.json();
+        if (errData && errData.message) errMsg = errData.message;
+      } catch (e) {}
+      if (res.status === 409) {
+        statusMsg.textContent = 'A login window is already open — check your taskbar or close it and try again.';
+        if (pollStatusInterval) clearInterval(pollStatusInterval);
+        pollStatusInterval = setInterval(checkSyncStatus, 800);
+        return;
+      }
+      throw new Error(errMsg);
+    }
     if (pollStatusInterval) clearInterval(pollStatusInterval);
     pollStatusInterval = setInterval(checkSyncStatus, 800);
   } catch (err) {
-    alert(`Could not start login flow: ${err.message}`);
+    statusMsg.textContent = err.message || 'Could not start login flow.';
     syncBtn.disabled = false;
     syncIcon.classList.remove('fa-spin');
+    if (syncPing) syncPing.classList.add('hidden');
   }
 }
 
@@ -2061,11 +2076,8 @@ async function checkSyncStatus() {
       }
 
       if (data.requires_login) {
-        if (loginFallbackBtn) loginFallbackBtn.classList.remove('hidden');
         syncDetails.textContent = 'Session authentication required';
-        statusMsg.textContent = data.message || 'Please click "Open Login Window" to authenticate your session.';
-      } else {
-        if (loginFallbackBtn) loginFallbackBtn.classList.add('hidden');
+        statusMsg.textContent = data.message || 'Please sign in to authenticate your session.';
       }
     }
 

@@ -328,9 +328,19 @@ def _wait_for_timecard_with_bypass(page: Page, timeout_seconds: int = 180) -> bo
     portal_host = _DEFAULT_PORTAL_BASE.replace("https://", "").replace("http://", "").split("/")[0].lower()
 
     while time.time() - start_time < timeout_seconds:
+        # Exit immediately if the user closed the login browser window instead of hanging for 180s
+        try:
+            open_pages = [pg for pg in (page.context.pages if page.context else []) if not pg.is_closed()]
+            if not open_pages:
+                return False
+            if page.is_closed():
+                page = open_pages[0]
+        except Exception:
+            return False
+
         # Check if Time Card Viewer wrapper is loaded (also check any newly opened SSO popup tab)
         try:
-            for pg in (page.context.pages if page.context else [page]):
+            for pg in open_pages:
                 if pg.locator(".timecard-wrapper").count() > 0:
                     return True
         except Exception:
@@ -431,6 +441,17 @@ def _wait_for_timecard_with_bypass(page: Page, timeout_seconds: int = 180) -> bo
         return False
 
 
+def _cleanup_stale_session_locks():
+    """Best-effort cleanup of stale Chromium profile lock files if no browser is holding them."""
+    for name in ("SingletonLock", "SingletonCookie", "SingletonSocket", "lockfile"):
+        lock_path = os.path.join(SESSION_DIR, name)
+        if os.path.exists(lock_path):
+            try:
+                os.remove(lock_path)
+            except OSError:
+                pass
+
+
 def launch_login_flow(timeout_seconds: int = 180) -> Dict[str, Any]:
     """
     Opens a visible browser window allowing the user to log in and complete 2FA.
@@ -438,6 +459,7 @@ def launch_login_flow(timeout_seconds: int = 180) -> Dict[str, Any]:
     prompts, and saves the authenticated session.
     """
     os.makedirs(SESSION_DIR, exist_ok=True)
+    _cleanup_stale_session_locks()
     with sync_playwright() as p:
         context = None
         try:

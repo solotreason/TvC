@@ -1,12 +1,12 @@
 {
-  "version": "2.24.2",
-  "build": 2026122701,
+  "version": "2.24.3",
+  "build": 2026122702,
   "min_apk_version": 1,
-  "release_notes": "Fix stale Service Worker cache shadowing updated JS/CSS on desktop; brighten App Info modal close X button.",
+  "release_notes": "Remove 'Open Login Window' button text; fix login browser window relaunch hanging after closing first attempt.",
   "github_repo": "solotreason/TvC",
   "ota_bundle_url": "https://github.com/solotreason/TvC/releases/latest/download/ota_bundle.zip",
   "apk_url": "https://github.com/solotreason/TvC/releases/latest/download/Timecard-Tracker.apk",
   "apk_build": 2026122604,
-  "ota_sha256": "2c7e2f3ba858d737fa643c690c3c49b169c3751ef0857172b7fcee94b6b1d293",
+  "ota_sha256": "a0d93f256054b7831bc0e6d32f937639242008c0c85a60280fa53551ba30875d",
   "apk_sha256": "9da6c65dc1ada7b171e91684c4de159a59cfe04c8e84bdc02b5b9e12261e89ad"
 }

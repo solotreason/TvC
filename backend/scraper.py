@@ -25,7 +25,8 @@ from .paycheck_parser import (
 )
 from .database import (
     init_db, save_parsed_week, upsert_entitlements, upsert_paychecks, log_sync_start, log_sync_complete,
-    trigger_full_vault_sync, get_synced_final_week_dates, get_paycheck_ids_with_details
+    trigger_full_vault_sync, get_synced_final_week_dates, get_paycheck_ids_with_details,
+    insert_correction, get_entitlements, get_all_corrections, load_archive_vault
 )
 
 _DEFAULT_PORTAL_BASE = base64.b64decode("aHR0cHM6Ly93d3cudXBzZXJzLmNvbQ==").decode("utf-8")
@@ -55,6 +56,44 @@ SESSION_DIR = os.path.join(PROJECT_DIR, ".portal_session")
 AUTH_MARKER_FILE = os.path.join(SESSION_DIR, ".authenticated")
 LEGACY_SYNCED_MARKER_FILE = os.path.join(SESSION_DIR, ".legacy_paychecks_synced")
 DAYFORCE_HISTORY_MARKER_FILE = os.path.join(SESSION_DIR, ".dayforce_history_synced")
+TIMEOFF_SYNC_MARKER_FILE = os.path.join(SESSION_DIR, ".last_timeoff_sync")
+
+
+def _is_within_timeoff_cooldown(max_age_hours: float = 12.0) -> bool:
+    """Return True if Time Off Bank was already synced within max_age_hours and entitlements exist locally."""
+    try:
+        if not os.path.exists(TIMEOFF_SYNC_MARKER_FILE):
+            return False
+        age_hours = (time.time() - os.path.getmtime(TIMEOFF_SYNC_MARKER_FILE)) / 3600.0
+        if age_hours >= max_age_hours:
+            return False
+        ent = get_entitlements() or {}
+        return bool(ent.get("entitlements"))
+    except Exception:
+        return False
+
+
+def _mark_timeoff_synced():
+    try:
+        os.makedirs(SESSION_DIR, mode=0o700, exist_ok=True)
+        with open(TIMEOFF_SYNC_MARKER_FILE, "w", encoding="utf-8") as f:
+            f.write(str(int(time.time())))
+    except Exception:
+        pass
+
+
+def _get_dom_fragment(page: Page, selector: str) -> str:
+    """Grab only the targeted DOM container's outerHTML to avoid serializing the full page."""
+    try:
+        frag = page.evaluate(
+            "(sel) => { const el = document.querySelector(sel); return el ? el.outerHTML : ''; }",
+            selector,
+        )
+        if frag and len(frag) > 64:
+            return frag
+    except Exception:
+        pass
+    return page.content()
 
 
 def _goto_with_retry(
@@ -552,7 +591,7 @@ def run_timecard_sync(
             notify(25, "Processing", "Time Card Viewer loaded. Expanding shift cards...")
             _mark_authenticated()
 
-            # Wait for initial AJAX loader (#tcvLoader) to finish and shift rows to populate
+            # Wait for initial AJAX loader (#tcvLoader) to finish and shift rows to populate (event-driven, no fixed sleep)
             try:
                 page.wait_for_selector("#tcvLoader", state="hidden", timeout=8000)
             except Exception:
@@ -561,33 +600,45 @@ def run_timecard_sync(
                 page.wait_for_selector("tr.timecard-card", timeout=8000)
             except Exception:
                 pass
-            time.sleep(0.5)
 
-            # Switch to list-view if not already active
+            # Switch to list-view only if not already active
             try:
-                list_view_btn = page.query_selector(".list-view")
-                if list_view_btn:
-                    list_view_btn.click()
-                    time.sleep(0.3)
+                switched_view = page.evaluate("""
+                    () => {
+                        const lv = document.querySelector('.list-view');
+                        if (lv && !lv.classList.contains('active')) {
+                            lv.click();
+                            return true;
+                        }
+                        return false;
+                    }
+                """)
+                if switched_view:
+                    try:
+                        page.wait_for_selector(".timecard-list-view tr.timecard-card", timeout=1500)
+                    except Exception:
+                        pass
             except Exception:
                 pass
 
             # Ensure the dropdown is on the first (current) week option before reading the initial week
             try:
-                page.evaluate("""
+                changed_dropdown = page.evaluate("""
                     () => {
                         const sel = document.querySelector('.timecard-date-dropdown select');
                         if (sel && sel.options.length > 0 && sel.selectedIndex !== 0) {
                             sel.selectedIndex = 0;
                             sel.dispatchEvent(new Event('change', { bubbles: true }));
+                            return true;
                         }
+                        return false;
                     }
                 """)
-                time.sleep(0.4)
-                try:
-                    page.wait_for_selector("#tcvLoader", state="hidden", timeout=5000)
-                except Exception:
-                    pass
+                if changed_dropdown:
+                    try:
+                        page.wait_for_selector("#tcvLoader", state="hidden", timeout=5000)
+                    except Exception:
+                        pass
             except Exception:
                 pass
 
@@ -612,27 +663,101 @@ def run_timecard_sync(
                 except Exception:
                     pass
 
-            def collect_week_corrections_fast():
-                """Fast, time-bounded Corrections Viewer collector (<= 6s per week) that reveals .editor-name via .toggle-editor-btn."""
+            def _dates_needing_corrections(week_end: str, week_audits: list) -> list:
+                """Return ISO dates in this week that have a new or unresolved punch audit (plus +1d for next-morning edits)."""
+                from datetime import datetime, timedelta
+                needed = set()
+                for a in (week_audits or []):
+                    d = str((a or {}).get("date") or (a or {}).get("shift_date") or "").strip()
+                    if d:
+                        needed.add(d)
+                try:
+                    vault_now = load_archive_vault() or {}
+                    corrs_now = get_all_corrections() or vault_now.get("corrections") or []
+                    named_corrs = [
+                        c for c in corrs_now
+                        if isinstance(c, dict)
+                        and str(c.get("edited_by") or "").strip().lower() not in ("", "more_vert", "more vert", "unknown")
+                    ]
+                    month_map = {
+                        "jan": "01", "feb": "02", "mar": "03", "apr": "04", "may": "05", "jun": "06",
+                        "jul": "07", "aug": "08", "sep": "09", "oct": "10", "nov": "11", "dec": "12",
+                    }
+                    import re as _re
+                    named_dates = set()
+                    for c in named_corrs:
+                        ts = str(c.get("timestamp") or "")
+                        m_iso = _re.search(r"(\d{4})-(\d{2})-(\d{2})", ts)
+                        if m_iso:
+                            named_dates.add(m_iso.group(0))
+                        m_dmy = _re.search(r"(\d{1,2})\s+([A-Za-z]{3})[a-z]*\s+(\d{4})", ts)
+                        if m_dmy and m_dmy.group(2).lower() in month_map:
+                            named_dates.add(f"{m_dmy.group(3)}-{month_map[m_dmy.group(2).lower()]}-{int(m_dmy.group(1)):02d}")
+                        m_us = _re.search(r"(\d{1,2})/(\d{1,2})/(\d{4})", ts)
+                        if m_us:
+                            named_dates.add(f"{m_us.group(3)}-{int(m_us.group(1)):02d}-{int(m_us.group(2)):02d}")
+
+                    for a in (vault_now.get("audit_logs") or []):
+                        if not isinstance(a, dict):
+                            continue
+                        if str(a.get("week_end_date") or "") != str(week_end or ""):
+                            continue
+                        ad = str(a.get("date") or a.get("shift_date") or "").strip()
+                        if not ad:
+                            continue
+                        # Check if shift date or next day already has a named correction
+                        has_named = ad in named_dates
+                        if not has_named:
+                            try:
+                                next_d = (datetime.strptime(ad, "%Y-%m-%d") + timedelta(days=1)).strftime("%Y-%m-%d")
+                                has_named = next_d in named_dates
+                            except Exception:
+                                pass
+                        if not has_named:
+                            needed.add(ad)
+                except Exception:
+                    pass
+
+                expanded = []
+                seen_d = set()
+                for d in sorted(needed):
+                    if d not in seen_d:
+                        seen_d.add(d)
+                        expanded.append(d)
+                    try:
+                        next_d = (datetime.strptime(d, "%Y-%m-%d") + timedelta(days=1)).strftime("%Y-%m-%d")
+                        if next_d not in seen_d:
+                            seen_d.add(next_d)
+                            expanded.append(next_d)
+                    except Exception:
+                        pass
+                return expanded
+
+            def collect_week_corrections_fast(target_dates=None):
+                """Smart, time-bounded Corrections Viewer collector that ONLY inspects days needing an editor resolved."""
+                if target_dates is not None and len(target_dates) == 0:
+                    return []
                 collected = []
                 seen = set()
                 week_deadline = time.time() + 6.0
                 try:
-                    # Only inspect days that actually have a shift (skip 'No Card' / empty days)
+                    # Only inspect targeted dates (or active shift days if target_dates is None)
                     view_dates = page.evaluate("""
-                        () => {
+                        (targets) => {
+                            const targetSet = Array.isArray(targets) && targets.length > 0 ? new Set(targets) : null;
                             const out = [];
                             const seen = new Set();
                             document.querySelectorAll('.timecard-list-view tr.timecard-card[data-date]').forEach(tr => {
                                 const d = (tr.getAttribute('data-date') || '').trim();
                                 const txt = (tr.textContent || '').toLowerCase();
                                 if (!d || seen.has(d) || txt.includes('no card')) return;
+                                if (targetSet && !targetSet.has(d)) return;
                                 const hasBtn = document.querySelector(`.view-corrections-btn[data-view-date="${d}"]`);
                                 if (hasBtn) { seen.add(d); out.push(d); }
                             });
                             return out.slice(0, 7);
                         }
-                    """) or []
+                    """, target_dates) or []
                     for v_date in view_dates:
                         if time.time() > week_deadline:
                             break
@@ -724,18 +849,21 @@ def run_timecard_sync(
             # Expand all rows for initial week
             expand_all_accordions_fast()
 
-            # Parse initial week
-            initial_html = page.content()
+            # Parse initial week (fragment-only capture avoids serializing full page)
+            initial_html = _get_dom_fragment(page, ".timecard-wrapper")
             initial_parsed = parse_timecard_html(initial_html)
-            extra_corrs = collect_week_corrections_fast()
-            if extra_corrs:
-                initial_parsed["corrections"] = extra_corrs
             new_audits = []
             option_day_alerts = []
 
             week_summary = initial_parsed["week_summary"]
             if week_summary["week_end_date"] != "unknown":
-                new_timecards.extend(save_parsed_week(initial_parsed, new_audits_out=new_audits))
+                init_audits = []
+                new_timecards.extend(save_parsed_week(initial_parsed, new_audits_out=init_audits))
+                new_audits.extend(init_audits)
+                needed_init_dates = _dates_needing_corrections(week_summary["week_end_date"], init_audits)
+                if needed_init_dates:
+                    for c_rec in collect_week_corrections_fast(needed_init_dates):
+                        insert_correction(c_rec)
                 weeks_synced += 1
                 synced_summaries.append(week_summary)
 
@@ -748,7 +876,6 @@ def run_timecard_sync(
             already_final_dates = get_synced_final_week_dates()
             weeks_needing_editor_backfill = set()
             try:
-                from .database import load_archive_vault, get_all_corrections
                 _v = load_archive_vault()
                 _all_corrs = get_all_corrections() or _v.get("corrections") or []
                 _has_any_named_corr = any(
@@ -783,7 +910,7 @@ def run_timecard_sync(
                     try:
                         if wk_attempt > 0:
                             notify(current_percent, f"Retrying Week {idx + 1} of {len(weeks_to_process)}", f"Retrying week ending {week_date}...")
-                            time.sleep(1.2)
+                            time.sleep(0.5)
                         page.select_option(".timecard-date-dropdown select", value=week_date)
                         # State-driven synchronization: wait for AJAX loader to clear & cards to populate
                         try:
@@ -797,12 +924,15 @@ def run_timecard_sync(
 
                         expand_all_accordions_fast()
 
-                        week_html = page.content()
+                        week_html = _get_dom_fragment(page, ".timecard-wrapper")
                         parsed = parse_timecard_html(week_html, selected_week_end=week_date)
-                        wk_corrs = collect_week_corrections_fast()
-                        if wk_corrs:
-                            parsed["corrections"] = wk_corrs
-                        new_timecards.extend(save_parsed_week(parsed, new_audits_out=new_audits))
+                        wk_audits = []
+                        new_timecards.extend(save_parsed_week(parsed, new_audits_out=wk_audits))
+                        new_audits.extend(wk_audits)
+                        needed_wk_dates = _dates_needing_corrections(week_date, wk_audits)
+                        if needed_wk_dates:
+                            for c_rec in collect_week_corrections_fast(needed_wk_dates):
+                                insert_correction(c_rec)
 
                         weeks_synced += 1
                         synced_summaries.append(parsed["week_summary"])
@@ -812,8 +942,8 @@ def run_timecard_sync(
                         if wk_attempt == 1:
                             print(f"Warning: Failed to process week {week_date}: {_scrub_portal_url(ex)}")
 
-            # Also sync Time Off Viewer if requested
-            if sync_timeoff:
+            # Also sync Time Off Viewer if requested (throttled to once every 12h when already populated)
+            if sync_timeoff and not _is_within_timeoff_cooldown(12.0):
                 notify(90, "Time Off Viewer", "Fetching leave balances & Entitlement Bank...")
                 try:
                     _goto_with_retry(page, TIMEOFF_PORTAL_URL, timeout=30000, retries=1, notify_fn=notify, percent=90, stage="Time Off Viewer")
@@ -822,9 +952,10 @@ def run_timecard_sync(
                         page.wait_for_selector("#toLoader, .loading-spinner", state="hidden", timeout=3000)
                     except Exception:
                         pass
-                    timeoff_html = page.content()
+                    timeoff_html = _get_dom_fragment(page, ".timeoff-wrapper")
                     timeoff_data = parse_timeoff_html(timeoff_html)
                     option_day_alerts = upsert_entitlements(timeoff_data["entitlements"], profile=timeoff_data.get("profile")) or []
+                    _mark_timeoff_synced()
                     print(f"Time Off Viewer synced: {len(timeoff_data['entitlements'])} entitlements.")
                 except Exception as ex:
                     print(f"Warning: Failed to sync Time Off Viewer: {_scrub_portal_url(ex)}")
@@ -1047,13 +1178,13 @@ def run_paycheck_sync(
                     context.close()
                     return {"success": False, "error": msg}
 
-            time.sleep(0.5)
             if expand_all_months:
                 notify(45, "Expanding Months", "Expanding all 12 months of pay statements...")
                 # Expand every collapsed month group row (.ui-icon-triangle-1-e)
                 for _ in range(16):
-                    clicked = page.evaluate("""
+                    res = page.evaluate("""
                         () => {
+                            const before = document.querySelectorAll('#dgrid_0 .dgrid-row').length;
                             const rows = document.querySelectorAll('#dgrid_0 .dgrid-row.dgrid-collapsableRow');
                             let count = 0;
                             for (const row of rows) {
@@ -1064,16 +1195,23 @@ def run_paycheck_sync(
                                     count++;
                                 }
                             }
-                            return count;
+                            return { clicked: count, before: before };
                         }
                     """)
-                    if not clicked:
+                    if not res or not res.get("clicked"):
                         break
-                    time.sleep(0.5)
+                    try:
+                        page.wait_for_function(
+                            "(prev) => document.querySelectorAll('#dgrid_0 .dgrid-row').length !== prev",
+                            arg=res.get("before", 0),
+                            timeout=500,
+                        )
+                    except Exception:
+                        pass
             else:
                 notify(50, "Checking Latest Paycheck", "Scanning newest month on Dayforce...")
 
-            grid_html = page.content()
+            grid_html = _get_dom_fragment(page, "#dgrid_0")
             statements = parse_dayforce_earnings_html(grid_html)
             upsert_paychecks(statements)
             notify(60, "Statements Loaded", f"Found {len(statements)} pay statements. Loading breakdowns...")

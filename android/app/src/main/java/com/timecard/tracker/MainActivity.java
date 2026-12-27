@@ -74,8 +74,8 @@ public class MainActivity extends Activity {
     private static final String PREF_DAYFORCE_HISTORY_SYNCED = "dayforce_history_synced_v4";
     private static final String PREF_LAST_DAYFORCE_CHECK_MS = "last_dayforce_check_ms_v4";
     private static final long DAYFORCE_RECHECK_COOLDOWN_MS = 12L * 60L * 60L * 1000L;
-    private static final long APP_BASE_BUILD = 2026122601L;
-    private static final String APP_BASE_VERSION = "2.23.5";
+    private static final long APP_BASE_BUILD = 2026122603L;
+    private static final String APP_BASE_VERSION = "2.24.0";
 
     private static final int MAX_ZIP_ENTRIES = 256;
     private static final long MAX_ZIP_TOTAL_BYTES = 50L * 1024L * 1024L;
@@ -98,6 +98,27 @@ public class MainActivity extends Activity {
     private int wrapperLoadedPolls = 0;
     private int syncGeneration = 0;
     private Runnable syncWatchdogRunnable = null;
+    private Runnable pendingWeekReadyCallback = null;
+    private Runnable pendingWeekReadyFallback = null;
+
+    // Minimal zero-privilege DOM observer callback for scraperWebView (wakes Java immediately on MutationObserver)
+    private class ScraperDomObserver {
+        @JavascriptInterface
+        public void onWeekReady(final int gen) {
+            mainHandler.post(() -> {
+                if (!isSyncRunning || gen != syncGeneration) return;
+                Runnable cb = pendingWeekReadyCallback;
+                if (cb != null) {
+                    pendingWeekReadyCallback = null;
+                    if (pendingWeekReadyFallback != null) {
+                        mainHandler.removeCallbacks(pendingWeekReadyFallback);
+                        pendingWeekReadyFallback = null;
+                    }
+                    cb.run();
+                }
+            });
+        }
+    }
     private String pendingNotificationWeekEndDate = null;
     private String pendingNotificationShiftDate = null;
     private volatile boolean isApkDownloading = false;
@@ -444,6 +465,7 @@ public class MainActivity extends Activity {
         scraperWebView = new WebView(this);
         scraperWebView.setAlpha(1f);
         setupWebViewDefaults(scraperWebView);
+        scraperWebView.addJavascriptInterface(new ScraperDomObserver(), "__tvcObs");
 
         CookieManager cookieManager = CookieManager.getInstance();
         cookieManager.setAcceptCookie(true);
@@ -1483,8 +1505,8 @@ public class MainActivity extends Activity {
                         weeksSyncedCount = 1;
                         pendingWeeksQueue.clear();
 
-                        // Collect & ingest corrections (including revealed .editor-name) BEFORE navigating away
-                        collectWeekCorrectionsThen(generation, () -> {
+                        // Collect & ingest corrections ONLY if this week has an unresolved punch audit (0ms skip otherwise)
+                        collectWeekCorrectionsIfNeeded(generation, "", () -> {
                             if (!isSyncRunning || generation != syncGeneration) return;
 
                             // If refreshing ONLY the current week, skip finalized weeks
@@ -1538,12 +1560,29 @@ public class MainActivity extends Activity {
         });
     }
 
-    private void collectWeekCorrectionsThen(final int generation, final Runnable onComplete) {
+    private void collectWeekCorrectionsIfNeeded(final int generation, final String weekEndDate, final Runnable onComplete) {
+        if (!isSyncRunning || generation != syncGeneration || dashboardWebView == null) return;
+        String checkNeedJs = "(function(){try{return (window.TimecardBridge && window.TimecardBridge.getDatesNeedingCorrectionsJson) ? window.TimecardBridge.getDatesNeedingCorrectionsJson("
+                + quoteForJs(weekEndDate != null ? weekEndDate : "") + ") : '[]';}catch(e){return '[]';}})()";
+        dashboardWebView.evaluateJavascript(checkNeedJs, datesJsonVal -> {
+            if (!isSyncRunning || generation != syncGeneration) return;
+            String datesJson = unquoteJsString(datesJsonVal);
+            if (datesJson == null || !datesJson.startsWith("[") || datesJson.length() <= 2) {
+                if (onComplete != null) onComplete.run();
+                return;
+            }
+            collectWeekCorrectionsThen(generation, datesJson, onComplete);
+        });
+    }
+
+    private void collectWeekCorrectionsThen(final int generation, final String targetDatesJson, final Runnable onComplete) {
         if (!isSyncRunning || generation != syncGeneration || scraperWebView == null) return;
-        String collectCorrJs = "(function(){" +
+        String collectCorrJs = "(function(targetDatesJson){" +
                 "window.__tvcCorrDone = false; window.__tvcCorrResult = '[]';" +
                 "(async function(){" +
                 "  try {" +
+                "    var targetSet = null;" +
+                "    try { var parsedTargets = JSON.parse(targetDatesJson || '[]'); if (Array.isArray(parsedTargets) && parsedTargets.length > 0) { targetSet = {}; parsedTargets.forEach(function(x){ targetSet[x] = true; }); } } catch(e) {}" +
                 "    var sleep = function(ms){ return new Promise(function(r){ setTimeout(r, ms); }); };" +
                 "    var deadline = Date.now() + 5500;" +
                 "    var out = []; var seen = {};" +
@@ -1551,7 +1590,9 @@ public class MainActivity extends Activity {
                 "    document.querySelectorAll('.timecard-list-view tr.timecard-card[data-date]').forEach(function(tr){" +
                 "      var d = (tr.getAttribute('data-date') || '').trim();" +
                 "      var txt = (tr.textContent || '').toLowerCase();" +
-                "      if (d && txt.indexOf('no card') === -1 && document.querySelector('.view-corrections-btn[data-view-date=\"' + d + '\"]')) dates.push(d);" +
+                "      if (!d || txt.indexOf('no card') !== -1) return;" +
+                "      if (targetSet && !targetSet[d]) return;" +
+                "      if (document.querySelector('.view-corrections-btn[data-view-date=\"' + d + '\"]')) dates.push(d);" +
                 "    });" +
                 "    for (var i = 0; i < dates.length && Date.now() < deadline; i++) {" +
                 "      var btn = document.querySelector('.timecard-list-view .view-corrections-btn[data-view-date=\"' + dates[i] + '\"]') || document.querySelector('.view-corrections-btn[data-view-date=\"' + dates[i] + '\"]');" +
@@ -1590,7 +1631,7 @@ public class MainActivity extends Activity {
                 "  window.__tvcCorrDone = true;" +
                 "})();" +
                 "return 'STARTED';" +
-                "})();";
+                "})(" + quoteForJs(targetDatesJson != null ? targetDatesJson : "[]") + ");";
         scraperWebView.evaluateJavascript(collectCorrJs, started -> {
             if (!isSyncRunning || generation != syncGeneration) return;
             mainHandler.postDelayed(() -> pollWeekCorrectionsCompletion(generation, 0, onComplete), 200);
@@ -1677,61 +1718,120 @@ public class MainActivity extends Activity {
             final int waitAttempt,
             final int generation
     ) {
-        mainHandler.postDelayed(() -> {
+        if (!isSyncRunning || generation != syncGeneration) return;
+
+        final Runnable proceedToExpandAndIngest = () -> {
             if (!isSyncRunning || generation != syncGeneration) return;
-            String readyCheckJs = "(function(){" +
-                    "var loader = document.querySelector('#tcvLoader');" +
-                    "var loaderVisible = !!(loader && window.getComputedStyle(loader).display !== 'none');" +
-                    "var rows = document.querySelectorAll('tr.timecard-card');" +
-                    "return (!loaderVisible && rows.length > 0) ? 'READY' : 'LOADING';" +
+            String expandJs = "(function(){" +
+                    "try {" +
+                    "  var lv = document.querySelector('.list-view');" +
+                    "  if (lv && !lv.classList.contains('active')) lv.click();" +
+                    "  document.querySelectorAll('tr.timecard-card').forEach(function(r){" +
+                    "    if(!r.classList.contains('activeRow')) r.click();" +
+                    "  });" +
+                    "} catch(e) {}" +
+                    "return 'OK';" +
                     "})();";
-            scraperWebView.evaluateJavascript(readyCheckJs, readyVal -> {
-                if (!isSyncRunning || generation != syncGeneration) return;
-                String state = readyVal != null ? readyVal.replace("\"", "") : "LOADING";
-                if (!"READY".equals(state) && waitAttempt < 8) {
-                    waitForSelectedWeekAndIngest(currentWeekIndex, nextWeekDate, waitAttempt + 1, generation);
-                    return;
-                }
-                String expandJs = "(function(){" +
-                        "try {" +
-                        "  var lv = document.querySelector('.list-view');" +
-                        "  if (lv && !lv.classList.contains('active')) lv.click();" +
-                        "  document.querySelectorAll('tr.timecard-card').forEach(function(r){" +
-                        "    if(!r.classList.contains('activeRow')) r.click();" +
-                        "  });" +
-                        "} catch(e) {}" +
-                        "return 'OK';" +
-                        "})();";
-                scraperWebView.evaluateJavascript(expandJs, v2 -> {
-                    mainHandler.postDelayed(() -> {
+            scraperWebView.evaluateJavascript(expandJs, v2 -> {
+                mainHandler.postDelayed(() -> {
+                    if (!isSyncRunning || generation != syncGeneration) return;
+                    scraperWebView.evaluateJavascript("(function(){var el = document.querySelector('.timecard-wrapper'); return el ? el.outerHTML : (document.documentElement ? document.documentElement.outerHTML : '');})()", htmlJson -> {
                         if (!isSyncRunning || generation != syncGeneration) return;
-                        scraperWebView.evaluateJavascript("(function(){var el = document.querySelector('.timecard-wrapper'); return el ? el.outerHTML : (document.documentElement ? document.documentElement.outerHTML : '');})()", htmlJson -> {
-                            if (!isSyncRunning || generation != syncGeneration) return;
-                            String rawHtml = unquoteJsString(htmlJson);
-                            if (rawHtml != null && rawHtml.contains("timecard-wrapper")) {
-                                String bridgeJs = "(function(){try{return (window.TimecardBridge && window.TimecardBridge.ingestWeekHtml) ? window.TimecardBridge.ingestWeekHtml("
-                                        + quoteForJs(rawHtml) + ", "
-                                        + quoteForJs(nextWeekDate) + ") : '[]';}catch(e){return '[]';}})()";
-                                dashboardWebView.evaluateJavascript(bridgeJs, r -> {
-                                    if (!isSyncRunning || generation != syncGeneration) return;
-                                    weeksSyncedCount++;
-                                    if (rawHtml.contains("view-corrections-btn")) {
-                                        collectWeekCorrectionsThen(generation, () -> processNextWeekInQueue(currentWeekIndex + 1, generation));
-                                    } else {
-                                        processNextWeekInQueue(currentWeekIndex + 1, generation);
-                                    }
-                                });
-                            } else {
-                                processNextWeekInQueue(currentWeekIndex + 1, generation);
-                            }
-                        });
-                    }, 200);
-                });
+                        String rawHtml = unquoteJsString(htmlJson);
+                        if (rawHtml != null && rawHtml.contains("timecard-wrapper")) {
+                            String bridgeJs = "(function(){try{return (window.TimecardBridge && window.TimecardBridge.ingestWeekHtml) ? window.TimecardBridge.ingestWeekHtml("
+                                    + quoteForJs(rawHtml) + ", "
+                                    + quoteForJs(nextWeekDate) + ") : '[]';}catch(e){return '[]';}})()";
+                            dashboardWebView.evaluateJavascript(bridgeJs, r -> {
+                                if (!isSyncRunning || generation != syncGeneration) return;
+                                weeksSyncedCount++;
+                                if (rawHtml.contains("view-corrections-btn")) {
+                                    collectWeekCorrectionsIfNeeded(generation, nextWeekDate, () -> processNextWeekInQueue(currentWeekIndex + 1, generation));
+                                } else {
+                                    processNextWeekInQueue(currentWeekIndex + 1, generation);
+                                }
+                            });
+                        } else {
+                            processNextWeekInQueue(currentWeekIndex + 1, generation);
+                        }
+                    });
+                }, 120);
             });
-        }, waitAttempt == 0 ? 320 : 220);
+        };
+
+        // Event-driven MutationObserver: fires immediately when #tcvLoader hides & shift cards mount (2.5s safety fallback)
+        if (pendingWeekReadyFallback != null) {
+            mainHandler.removeCallbacks(pendingWeekReadyFallback);
+        }
+        pendingWeekReadyCallback = proceedToExpandAndIngest;
+        pendingWeekReadyFallback = () -> {
+            if (!isSyncRunning || generation != syncGeneration) return;
+            Runnable cb = pendingWeekReadyCallback;
+            pendingWeekReadyCallback = null;
+            pendingWeekReadyFallback = null;
+            if (cb != null) cb.run();
+        };
+        mainHandler.postDelayed(pendingWeekReadyFallback, 2500);
+
+        String observeJs = "(function(gen){" +
+                "try { if (window.__tvcWeekObs) { window.__tvcWeekObs.disconnect(); window.__tvcWeekObs = null; } } catch(e) {}" +
+                "var fired = false;" +
+                "var checkReady = function(){" +
+                "  if (fired) return true;" +
+                "  var loader = document.querySelector('#tcvLoader');" +
+                "  var loaderVisible = !!(loader && window.getComputedStyle(loader).display !== 'none');" +
+                "  var rows = document.querySelectorAll('tr.timecard-card');" +
+                "  if (!loaderVisible && rows.length > 0) {" +
+                "    fired = true;" +
+                "    try { if (window.__tvcWeekObs) { window.__tvcWeekObs.disconnect(); window.__tvcWeekObs = null; } } catch(e) {}" +
+                "    if (window.__tvcObs && window.__tvcObs.onWeekReady) window.__tvcObs.onWeekReady(gen);" +
+                "    return true;" +
+                "  }" +
+                "  return false;" +
+                "};" +
+                "setTimeout(function(){" +
+                "  if (checkReady()) return;" +
+                "  var target = document.querySelector('.timecard-wrapper') || document.body;" +
+                "  if (!target) return;" +
+                "  window.__tvcWeekObs = new MutationObserver(function(){ checkReady(); });" +
+                "  window.__tvcWeekObs.observe(target, { childList: true, subtree: true, attributes: true, attributeFilter: ['style', 'class'] });" +
+                "}, 140);" +
+                "return 'OBSERVING';" +
+                "})(" + generation + ");";
+        scraperWebView.evaluateJavascript(observeJs, null);
     }
 
     private void syncTimeOffBank(final int generation) {
+        if (!isSyncRunning || generation != syncGeneration) return;
+        // 12-hour throttle: skip navigating to Time Off Viewer if already synced recently and populated
+        if (dashboardWebView != null) {
+            dashboardWebView.evaluateJavascript(
+                    "(function(){try{return (window.TimecardBridge && window.TimecardBridge.shouldSkipTimeoffSync) ? window.TimecardBridge.shouldSkipTimeoffSync() : '0';}catch(e){return '0';}})()",
+                    skipVal -> {
+                        if (!isSyncRunning || generation != syncGeneration) return;
+                        if ("1".equals(unquoteJsString(skipVal))) {
+                            CookieManager.getInstance().flush();
+                            if (requestedMaxWeeks == 0) {
+                                startChainedDayforcePaycheckSync(generation);
+                            } else {
+                                sendFinishToDashboard(
+                                        true,
+                                        "Successfully synced " + weeksSyncedCount + " week(s)!",
+                                        weeksSyncedCount,
+                                        false
+                                );
+                            }
+                            return;
+                        }
+                        runTimeOffBankScrape(generation);
+                    }
+            );
+        } else {
+            runTimeOffBankScrape(generation);
+        }
+    }
+
+    private void runTimeOffBankScrape(final int generation) {
         if (!isSyncRunning || generation != syncGeneration) return;
         sendProgressToDashboard(90, "Time Off Viewer", "Fetching leave balances & Entitlement Bank...", false);
         hidePortalOverlayImmediately(scraperWebView);

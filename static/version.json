@@ -1,12 +1,12 @@
 {
-  "version": "2.23.6",
-  "build": 2026122602,
+  "version": "2.24.0",
+  "build": 2026122603,
   "min_apk_version": 1,
-  "release_notes": "Desktop App Info modal: add crisp SVG close X, backdrop click & Escape close, and hide Check for Updates & Revert to APK on web.",
+  "release_notes": "Major sync speedups: smart corrections scoping (0ms skip when no unresolved audits), event-driven waits & DOM fragment capture on Desktop, Android MutationObserver for week loads, and 12h Time Off Bank cooldown.",
   "github_repo": "solotreason/TvC",
   "ota_bundle_url": "https://github.com/solotreason/TvC/releases/latest/download/ota_bundle.zip",
   "apk_url": "https://github.com/solotreason/TvC/releases/latest/download/Timecard-Tracker.apk",
-  "apk_build": 2026122601,
-  "ota_sha256": "c0c41ca98f393213cfabbf322ca7bbc5dfaf0a47b304b5a3b02342687cb104e7",
-  "apk_sha256": "cde2c823ce38d0a436cc397192a734e9ad76da009c8d7fde8a1725df0dc8423f"
+  "apk_build": 2026122603,
+  "ota_sha256": "a8029c5a68e3967c1d33ff5aaf32934fe4c85253da5518309b4c56f259c04e49",
+  "apk_sha256": "0677644df4d365543e2c5175cd340a95d5f6d0ae7d1360ff50b65a42266f31c8"
 }

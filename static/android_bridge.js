@@ -1427,11 +1427,22 @@
       try {
         const parsed = parseTimeoffHtml(rawHtml);
         upsertParsedTimeoff(parsed);
+        try { localStorage.setItem('tvc_last_timeoff_sync_ms', String(Date.now())); } catch (e) {}
         syncStoreMtimeFromNative();
         return 'OK';
       } catch (e) {
         console.error('Failed ingesting timeoff HTML:', e);
         return 'ERR';
+      }
+    },
+    shouldSkipTimeoffSync: function () {
+      try {
+        const lastMs = Number(localStorage.getItem('tvc_last_timeoff_sync_ms') || '0');
+        if (!lastMs || (Date.now() - lastMs) >= 12 * 3600 * 1000) return '0';
+        const db = loadDatabase();
+        return (Array.isArray(db.entitlements) && db.entitlements.length > 0) ? '1' : '0';
+      } catch (e) {
+        return '0';
       }
     },
     ingestPaychecksHtml: function (rawHtml) {
@@ -1591,6 +1602,56 @@
         return count;
       } catch (e) {
         return 0;
+      }
+    },
+    getDatesNeedingCorrectionsJson: function (weekEndDate) {
+      try {
+        const db = loadDatabase();
+        const vault = loadPermanentArchiveVault();
+        const targetWeek = String(weekEndDate || (db.weeks && db.weeks[0] && db.weeks[0].week_end_date) || '').trim();
+        if (!targetWeek) return '[]';
+        const allAudits = (vault.audit_logs && vault.audit_logs.length > 0) ? vault.audit_logs : (db.audit_logs || []);
+        const weekAudits = allAudits.filter(a => a && String(a.week_end_date || '') === targetWeek);
+        if (weekAudits.length === 0) return '[]';
+
+        const allCorrs = [].concat(db.corrections || [], vault.corrections || []);
+        const monthMap = { jan: '01', feb: '02', mar: '03', apr: '04', may: '05', jun: '06', jul: '07', aug: '08', sep: '09', oct: '10', nov: '11', dec: '12' };
+        const namedDates = new Set();
+        allCorrs.forEach(c => {
+          if (!c || !c.edited_by) return;
+          const ed = String(c.edited_by).trim().toLowerCase();
+          if (!ed || ed === 'more_vert' || ed === 'more vert' || ed === 'unknown') return;
+          const ts = String(c.timestamp || '');
+          const mIso = ts.match(/(\d{4})-(\d{2})-(\d{2})/);
+          if (mIso) namedDates.add(mIso[0]);
+          const mDmy = ts.match(/(\d{1,2})\s+([A-Za-z]{3})[a-z]*\s+(\d{4})/);
+          if (mDmy && monthMap[mDmy[2].toLowerCase()]) {
+            namedDates.add(`${mDmy[3]}-${monthMap[mDmy[2].toLowerCase()]}-${String(parseInt(mDmy[1], 10)).padStart(2, '0')}`);
+          }
+          const mUs = ts.match(/(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+          if (mUs) namedDates.add(`${mUs[3]}-${String(parseInt(mUs[1], 10)).padStart(2, '0')}-${String(parseInt(mUs[2], 10)).padStart(2, '0')}`);
+        });
+
+        const addDaysIso = (iso, delta) => {
+          const d = new Date(`${iso}T00:00:00Z`);
+          if (isNaN(d.getTime())) return '';
+          d.setUTCDate(d.getUTCDate() + delta);
+          return d.toISOString().slice(0, 10);
+        };
+
+        const out = [];
+        const seen = new Set();
+        weekAudits.forEach(a => {
+          const ad = String(a.date || a.shift_date || '').trim();
+          if (!ad) return;
+          const nextD = addDaysIso(ad, 1);
+          if (namedDates.has(ad) || (nextD && namedDates.has(nextD))) return;
+          if (!seen.has(ad)) { seen.add(ad); out.push(ad); }
+          if (nextD && !seen.has(nextD)) { seen.add(nextD); out.push(nextD); }
+        });
+        return JSON.stringify(out);
+      } catch (e) {
+        return '[]';
       }
     },
     filterMissingLegacyPaycheckDtosJson: function (dtosJson) {

@@ -3,7 +3,7 @@
  * Provides 100% offline capability for iPhone (iOS PWA), Android, and desktop browsers.
  * Caches core application shell, styles, scripts, brand icons, and recent API responses.
  */
-const CACHE_NAME = 'tvc-timecard-v4';
+const CACHE_NAME = 'tvc-timecard-v5';
 
 const STATIC_PRECACHE = [
   '/',
@@ -107,7 +107,23 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // 4. Static assets (CSS, JS, Fonts, Images) -> Cache-first with network fallback
+  // 4. Static JS/CSS -> Network-first with cache fallback (prevents stale UI bugs on desktop refresh)
+  if (url.pathname.endsWith('.js') || url.pathname.endsWith('.css')) {
+    event.respondWith(
+      fetch(req)
+        .then((networkRes) => {
+          if (networkRes && networkRes.status === 200) {
+            const clone = networkRes.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(req, clone));
+          }
+          return networkRes;
+        })
+        .catch(() => caches.match(req))
+    );
+    return;
+  }
+
+  // 5. Other static assets (Fonts, Images, Icons) -> Cache-first with background refresh
   event.respondWith(
     caches.match(req).then((cached) => {
       if (cached) {

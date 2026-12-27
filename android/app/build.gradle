@@ -9,8 +9,8 @@ android {
         applicationId "com.timecard.tracker"
         minSdk 26
         targetSdk 34
-        versionCode 2026122604
-        versionName "2.24.1"
+        versionCode 2026122704
+        versionName "2.24.5"
     }
 
     signingConfigs {
@@ -61,3 +61,17 @@ tasks.register('syncWebAssets', Sync) {
 }
 
 preBuild.dependsOn(tasks.named('syncWebAssets'))
+
+// Fail-closed in CI: never allow a release APK build in GitHub Actions without an explicit TVC_KEYSTORE_FILE
+gradle.taskGraph.whenReady { graph ->
+    def isCi = "true".equalsIgnoreCase(System.getenv("GITHUB_ACTIONS") ?: "")
+    def hasReleaseTask = graph.allTasks.any { t ->
+        t.path == ":app:assembleRelease" || t.path == ":app:packageRelease"
+    }
+    if (isCi && hasReleaseTask) {
+        def ksEnv = (System.getenv("TVC_KEYSTORE_FILE") ?: "").trim()
+        if (!ksEnv || !file(ksEnv).isFile() || file(ksEnv).length() < 64) {
+            throw new GradleException("CI release build requires TVC_KEYSTORE_FILE pointing to a valid keystore file.")
+        }
+    }
+}

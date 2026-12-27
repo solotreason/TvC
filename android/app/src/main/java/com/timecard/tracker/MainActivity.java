@@ -75,8 +75,8 @@ public class MainActivity extends Activity {
     private static final String PREF_DAYFORCE_HISTORY_SYNCED = "dayforce_history_synced_v4";
     private static final String PREF_LAST_DAYFORCE_CHECK_MS = "last_dayforce_check_ms_v4";
     private static final long DAYFORCE_RECHECK_COOLDOWN_MS = 12L * 60L * 60L * 1000L;
-    private static final long APP_BASE_BUILD = 2026122604L;
-    private static final String APP_BASE_VERSION = "2.24.1";
+    private static final long APP_BASE_BUILD = 2026122704L;
+    private static final String APP_BASE_VERSION = "2.24.5";
 
     private static final int MAX_ZIP_ENTRIES = 256;
     private static final long MAX_ZIP_TOTAL_BYTES = 50L * 1024L * 1024L;

@@ -63,6 +63,22 @@ class TestMongoUriEncryption(unittest.TestCase):
         with self.assertRaises(Exception):
             decrypt_payload_aes_gcm(blob, wrong_key)
 
+    def test_tvc_e2e_v1_known_answer_vector(self):
+        """Pinned cross-platform KAT vector verifying Desktop <-> Android TVC_E2E_V1 compatibility."""
+        kat_blob = (
+            "TVC_E2E_V1:AQIDBAUGBwgJCgsMDQ4PEA==:ERITFBUWFxgZGhsc:"
+            "V/02Uuz6SJ/Omay2kLUtMSi2f13YQW0OR9VWr11AqvyDSQ=="
+        )
+        self.assertEqual(decrypt_e2e(kat_blob, "TvC-CrossPlatform-KAT-2026"), "tvc-kat-payload-v1")
+
+        # Tampering with 1 byte of the ciphertext/tag must fail closed
+        parts = kat_blob[len(E2E_PREFIX):].split(":")
+        ct_bytes = bytearray(base64.b64decode(parts[2]))
+        ct_bytes[0] ^= 0xFF
+        tampered = f"{E2E_PREFIX}{parts[0]}:{parts[1]}:{base64.b64encode(bytes(ct_bytes)).decode('ascii')}"
+        with self.assertRaises(Exception):
+            decrypt_e2e(tampered, "TvC-CrossPlatform-KAT-2026")
+
     def test_sync_cloud_archive_encrypts_vault_and_snapshots_and_upgrades_legacy_plaintext(self):
         from unittest.mock import patch
         import backend.mongo_vault as mv

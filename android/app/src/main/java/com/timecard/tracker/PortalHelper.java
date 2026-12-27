@@ -1089,6 +1089,11 @@ final class PortalHelper {
 
     // -------------------------------------------------------------------------
     // Zero-Knowledge MongoDB Cloud Vault Sync (Vercel API + PBKDF2-HMAC-SHA256 + AES-256-GCM)
+    // Canonical Wire Format (MUST stay in lockstep with Desktop backend/cloud_sync_client.py):
+    //   TVC_E2E_V1:<salt_b64_16B>:<iv_b64_12B>:<ciphertext_and_16B_gcm_tag_b64>
+    //   KDF: PBKDF2-HMAC-SHA256, 150,000 iterations, 256-bit key, UTF-8 passphrase
+    //   Cipher: AES-256-GCM, 12-byte IV, 16-byte auth tag, empty AAD
+    //   Known-Answer Test vector verified in tests/test_mongo_cloud_sync.py.
     // -------------------------------------------------------------------------
     private static final String E2E_PREFIX = "TVC_E2E_V1:";
     private static final int E2E_PBKDF2_ITERS = 150_000;

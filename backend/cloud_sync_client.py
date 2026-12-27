@@ -1,7 +1,11 @@
 """
 Zero-Knowledge E2E Encrypted MongoDB Cloud Vault Sync Client (Desktop Python).
-Speaks the exact same TVC_E2E_V1 wire format (PBKDF2-HMAC-SHA256 150k + AES-256-GCM)
-as Android PortalHelper.java so Android and Desktop stay 100% in sync via Vercel + MongoDB Atlas.
+
+Canonical Wire Format (MUST stay in lockstep with Android PortalHelper.java):
+  TVC_E2E_V1:<salt_b64_16B>:<iv_b64_12B>:<ciphertext_and_16B_gcm_tag_b64>
+  - KDF: PBKDF2-HMAC-SHA256, 150,000 iterations, 256-bit key, UTF-8 passphrase
+  - Cipher: AES-256-GCM, 12-byte IV, 16-byte authentication tag, empty AAD
+Verified against a pinned Known-Answer Test vector in tests/test_mongo_cloud_sync.py.
 """
 import base64
 import hashlib

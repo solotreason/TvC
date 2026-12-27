@@ -417,8 +417,30 @@ def pack_ota(version: str = None, notes: str = None, build_apk: bool = False):
             rf'\g<1>{data["apk_build"]}\g<2>',
             html_txt
         )
+        html_txt = re.sub(
+            r'(<span[^>]*id="sidebarVersionBadge"[^>]*>)v?[0-9.]+(</span>)',
+            rf'\g<1>v{data["version"]}\g<2>',
+            html_txt
+        )
+        html_txt = re.sub(
+            r'(/static/(?:tailwind\.css|styles\.css|android_bridge\.js|app\.js)\?v=)[0-9A-Za-z._-]+',
+            rf'\g<1>{data["build"]}',
+            html_txt
+        )
         with open(index_html_path, "w", encoding="utf-8") as f:
             f.write(html_txt)
+
+    sw_js_path = os.path.join(static_dir, "sw.js")
+    if os.path.exists(sw_js_path):
+        with open(sw_js_path, "r", encoding="utf-8") as f:
+            sw_txt = f.read()
+        sw_txt = re.sub(
+            r"const\s+CACHE_NAME\s*=\s*'[^']+';",
+            f"const CACHE_NAME = 'tvc-timecard-b{data['build']}';",
+            sw_txt
+        )
+        with open(sw_js_path, "w", encoding="utf-8") as f:
+            f.write(sw_txt)
 
     readme_path = os.path.join(root_dir, "README.md")
     if os.path.exists(readme_path):

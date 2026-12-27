@@ -1882,11 +1882,9 @@ async function startLoginFlow() {
   const syncBtn = document.getElementById('syncBtn');
   const syncIcon = document.getElementById('syncIcon');
   const syncDetails = document.getElementById('syncDetails');
-  const loginFallbackBtn = document.getElementById('loginFallbackBtn');
   const syncPing = document.getElementById('syncPing');
 
   banner.classList.remove('hidden');
-  if (loginFallbackBtn) loginFallbackBtn.classList.add('hidden');
   if (syncPing) syncPing.classList.remove('hidden');
   stageTitle.textContent = 'Awaiting Portal Login';
   statusMsg.textContent = 'Opening portal sign-in...';
@@ -1991,7 +1989,6 @@ async function triggerSync(headless = true, maxWeeks = 0, syncTimeoff = true, si
   const percentBadge = document.getElementById('syncPercentBadge');
   const progressBar = document.getElementById('syncProgressBar');
   const syncDetails = document.getElementById('syncDetails');
-  const loginFallbackBtn = document.getElementById('loginFallbackBtn');
   const syncPing = document.getElementById('syncPing');
 
   if (!isSilentSync) {
@@ -2002,7 +1999,6 @@ async function triggerSync(headless = true, maxWeeks = 0, syncTimeoff = true, si
     syncBtn.disabled = true;
     syncIcon.classList.add('fa-spin');
     banner.classList.remove('hidden');
-    if (loginFallbackBtn) loginFallbackBtn.classList.add('hidden');
     if (syncPing) syncPing.classList.remove('hidden');
 
     const isCurrentWeekOnly = maxWeeks === 1;
@@ -2061,7 +2057,6 @@ async function checkSyncStatus() {
     const percentBadge = document.getElementById('syncPercentBadge');
     const progressBar = document.getElementById('syncProgressBar');
     const syncDetails = document.getElementById('syncDetails');
-    const loginFallbackBtn = document.getElementById('loginFallbackBtn');
     const syncPing = document.getElementById('syncPing');
 
     if (!isSilentSync) {
@@ -2328,14 +2323,6 @@ document.addEventListener('DOMContentLoaded', async () => {
     triggerSync(true, 0, true);
   });
 
-  const loginFallbackBtn = document.getElementById('loginFallbackBtn');
-  if (loginFallbackBtn) {
-    loginFallbackBtn.addEventListener('click', () => {
-      requestBrowserNotificationPermission();
-      startLoginFlow();
-    });
-  }
-
   // Keyboard navigation: Left/Right arrows step across consecutive weeks
   document.addEventListener('keydown', (e) => {
     if (['INPUT', 'SELECT', 'TEXTAREA'].includes(document.activeElement?.tagName)) return;
@@ -2504,7 +2491,6 @@ document.addEventListener('DOMContentLoaded', async () => {
   };
 
   const otaModal = document.getElementById('otaModal');
-  const checkOtaBtn = document.getElementById('checkOtaUpdateBtn');
   const closeOtaModalBtn = document.getElementById('closeOtaModalBtn');
   const otaModalCheckBtn = document.getElementById('otaModalCheckBtn');
   const otaModalInstallApkBtn = document.getElementById('otaModalInstallApkBtn');
@@ -2600,9 +2586,6 @@ document.addEventListener('DOMContentLoaded', async () => {
       closeAppSidebar();
       openAppInfoModal();
     });
-  }
-  if (checkOtaBtn) {
-    checkOtaBtn.addEventListener('click', openAppInfoModal);
   }
 
   const closeOtaModal = () => {

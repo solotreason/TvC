@@ -360,13 +360,13 @@ class TestNewFeatures(unittest.TestCase):
         main_activity_path = os.path.join(
             root_dir, "android", "app", "src", "main", "java", "com", "timecard", "tracker", "MainActivity.java"
         )
-        backend_app_path = os.path.join(root_dir, "backend", "app.py")
+        backend_ota_path = os.path.join(root_dir, "backend", "ota.py")
         bridge_path = os.path.join(root_dir, "static", "android_bridge.js")
         app_js_path = os.path.join(root_dir, "static", "app.js")
 
         with open(main_activity_path, "r", encoding="utf-8") as f:
             main_src = f.read()
-        with open(backend_app_path, "r", encoding="utf-8") as f:
+        with open(backend_ota_path, "r", encoding="utf-8") as f:
             backend_src = f.read()
         with open(bridge_path, "r", encoding="utf-8") as f:
             bridge_src = f.read()
@@ -402,13 +402,13 @@ class TestNewFeatures(unittest.TestCase):
             apk_dl_section.index("raw.githubusercontent.com/\" + repo + \"/main/Timecard-Tracker.apk"),
         )
 
-        # 2. backend/app.py: releases/latest/download/version.json is first in candidate_urls & allowlist permits github.com + objects.githubusercontent.com
+        # 2. backend/ota.py: releases/latest/download/version.json is first in candidate_urls & allowlist permits github.com + objects.githubusercontent.com
         self.assertIn('"github.com"', backend_src)
         self.assertIn('"objects.githubusercontent.com"', backend_src)
         self.assertIn("/releases/latest/download/version.json?t=", backend_src)
         self.assertIn("/releases/latest/download/ota_bundle.zip", backend_src)
         self.assertIn("/releases/latest/download/Timecard-Tracker.apk", backend_src)
-        check_ota_section = backend_src.split("def check_ota_updates", 1)[1]
+        check_ota_section = backend_src.split("def check_remote_ota_updates", 1)[1]
         self.assertLess(
             check_ota_section.index("/releases/latest/download/version.json?t="),
             check_ota_section.index("raw.githubusercontent.com/{repo}/main/version.json"),

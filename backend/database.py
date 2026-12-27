@@ -5,12 +5,15 @@ and audit logs for tracking mid-week punch and pay changes.
 """
 import sqlite3
 import json
+import logging
 import os
 import re
 import threading
 from datetime import datetime
 from typing import Dict, Any, List, Optional
 
+logger = logging.getLogger("tvc.database")
+DB_SCHEMA_VERSION = 1
 ACTIVE_WEEK_LIMIT = 8
 DB_FILE = os.environ.get(
     "TIMECARD_DB_FILE",
@@ -41,8 +44,8 @@ def optimize_db():
     try:
         conn = get_connection()
         conn.execute("PRAGMA optimize;")
-    except Exception:
-        pass
+    except Exception as ex:
+        logger.debug("PRAGMA optimize skipped: %s", ex)
     finally:
         if conn is not None:
             conn.close()
@@ -180,8 +183,19 @@ def init_db():
         CREATE INDEX IF NOT EXISTS idx_corrections_time ON corrections(timestamp);
         CREATE INDEX IF NOT EXISTS idx_paychecks_pay_date ON paychecks(pay_date);
         """)
+            _apply_schema_migrations(conn)
     finally:
         conn.close()
+
+
+def _apply_schema_migrations(conn: sqlite3.Connection):
+    """Lightweight PRAGMA user_version migration runner for safe forward schema updates."""
+    cur_ver = int(conn.execute("PRAGMA user_version;").fetchone()[0] or 0)
+    if cur_ver < DB_SCHEMA_VERSION:
+        # Version 1: Baseline schema + indexes established above.
+        # Add future incremental ALTER TABLE migrations here gated by `if cur_ver < 2: ...`
+        conn.execute(f"PRAGMA user_version = {DB_SCHEMA_VERSION};")
+        logger.info("SQLite schema initialized/migrated from v%d to v%d.", cur_ver, DB_SCHEMA_VERSION)
 
 
 def upsert_week(week_data: Dict[str, Any], conn: Optional[sqlite3.Connection] = None):
@@ -1042,11 +1056,14 @@ def trigger_full_vault_sync(emp_id: Optional[str] = None) -> Dict[str, Any]:
                 local_paychecks=all_merged_paychecks,
             )
             if cloud_result.get("success"):
-                print(f"[MongoDB] Preserved {len(sorted_weeks)} weeks, {len(all_merged_paychecks)} paychecks, {len(all_merged_audits)} punch audits, {len(all_merged_corrs)} corrections in MongoDB Atlas for emp_id: {emp_id}")
+                logger.info(
+                    "[MongoDB] Preserved %d weeks, %d paychecks, %d punch audits, %d corrections in MongoDB Atlas.",
+                    len(sorted_weeks), len(all_merged_paychecks), len(all_merged_audits), len(all_merged_corrs),
+                )
             else:
-                print(f"[MongoDB] Cloud sync notice: {cloud_result.get('error')}")
+                logger.warning("[MongoDB] Cloud sync notice: %s", cloud_result.get("error"))
         except Exception as ex:
-            print(f"[MongoDB] Cloud sync failed: {ex}")
+            logger.warning("[MongoDB] Cloud sync failed: %s", ex)
             cloud_result = {"success": False, "error": str(ex)}
 
     return {

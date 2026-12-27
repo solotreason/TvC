@@ -11,9 +11,12 @@ High-Performance Engine Features:
 import os
 import time
 import base64
+import logging
 import shutil
 import sqlite3
 from typing import Dict, Any, Optional, Callable
+
+logger = logging.getLogger("tvc.scraper")
 from playwright.sync_api import BrowserContext, Page, Route, sync_playwright
 from .parser import parse_timecard_html
 from .timeoff_parser import parse_timeoff_html
@@ -896,6 +899,7 @@ def run_timecard_sync(
                 or wd in weeks_needing_editor_backfill
             ]
             step_span = 55.0 / max(1, len(weeks_to_process))
+            failed_weeks = 0
 
             for idx, week_date in enumerate(weeks_to_process):
                 current_percent = min(85, int(30 + (idx + 1) * step_span))
@@ -940,7 +944,8 @@ def run_timecard_sync(
                         break
                     except Exception as ex:
                         if wk_attempt == 1:
-                            print(f"Warning: Failed to process week {week_date}: {_scrub_portal_url(ex)}")
+                            failed_weeks += 1
+                            logger.warning("Failed to process week %s: %s", week_date, _scrub_portal_url(ex))
 
             # Also sync Time Off Viewer if requested (throttled to once every 12h when already populated)
             if sync_timeoff and not _is_within_timeoff_cooldown(12.0):
@@ -956,11 +961,14 @@ def run_timecard_sync(
                     timeoff_data = parse_timeoff_html(timeoff_html)
                     option_day_alerts = upsert_entitlements(timeoff_data["entitlements"], profile=timeoff_data.get("profile")) or []
                     _mark_timeoff_synced()
-                    print(f"Time Off Viewer synced: {len(timeoff_data['entitlements'])} entitlements.")
+                    logger.info("Time Off Viewer synced: %d entitlements.", len(timeoff_data["entitlements"]))
                 except Exception as ex:
-                    print(f"Warning: Failed to sync Time Off Viewer: {_scrub_portal_url(ex)}")
+                    logger.warning("Failed to sync Time Off Viewer: %s", _scrub_portal_url(ex))
 
-            msg = f"Successfully synced {weeks_synced} week(s) & Time Off entitlements."
+            if failed_weeks > 0:
+                msg = f"Synced {weeks_synced} week(s) ({failed_weeks} failed — tap Sync to retry)."
+            else:
+                msg = f"Successfully synced {weeks_synced} week(s) & Time Off entitlements."
             context.close()
 
             # On full sync (max_weeks == 0: initial login or Sync button), sync Dayforce paychecks

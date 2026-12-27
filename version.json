@@ -1,12 +1,12 @@
 {
-  "version": "2.24.0",
-  "build": 2026122603,
+  "version": "2.24.1",
+  "build": 2026122604,
   "min_apk_version": 1,
-  "release_notes": "Major sync speedups: smart corrections scoping (0ms skip when no unresolved audits), event-driven waits & DOM fragment capture on Desktop, Android MutationObserver for week loads, and 12h Time Off Bank cooldown.",
+  "release_notes": "Reliability & hygiene: remove emp_id from MongoDB logs, add SQLite PRAGMA user_version schema versioning, switch to structured logging, and surface partial-week sync failures clearly.",
   "github_repo": "solotreason/TvC",
   "ota_bundle_url": "https://github.com/solotreason/TvC/releases/latest/download/ota_bundle.zip",
   "apk_url": "https://github.com/solotreason/TvC/releases/latest/download/Timecard-Tracker.apk",
-  "apk_build": 2026122603,
-  "ota_sha256": "a8029c5a68e3967c1d33ff5aaf32934fe4c85253da5518309b4c56f259c04e49",
-  "apk_sha256": "0677644df4d365543e2c5175cd340a95d5f6d0ae7d1360ff50b65a42266f31c8"
+  "apk_build": 2026122604,
+  "ota_sha256": "8cf1484826e1e4a3c3cb660f282d565babf29d921deebc0dac2e22a4f69aeb49",
+  "apk_sha256": "9da6c65dc1ada7b171e91684c4de159a59cfe04c8e84bdc02b5b9e12261e89ad"
 }

@@ -13,6 +13,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.util.Log;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
@@ -74,8 +75,8 @@ public class MainActivity extends Activity {
     private static final String PREF_DAYFORCE_HISTORY_SYNCED = "dayforce_history_synced_v4";
     private static final String PREF_LAST_DAYFORCE_CHECK_MS = "last_dayforce_check_ms_v4";
     private static final long DAYFORCE_RECHECK_COOLDOWN_MS = 12L * 60L * 60L * 1000L;
-    private static final long APP_BASE_BUILD = 2026122603L;
-    private static final String APP_BASE_VERSION = "2.24.0";
+    private static final long APP_BASE_BUILD = 2026122604L;
+    private static final String APP_BASE_VERSION = "2.24.1";
 
     private static final int MAX_ZIP_ENTRIES = 256;
     private static final long MAX_ZIP_TOTAL_BYTES = 50L * 1024L * 1024L;
@@ -95,7 +96,15 @@ public class MainActivity extends Activity {
     private final List<String> pendingWeeksQueue = new ArrayList<>();
     private int totalWeeksToSync = 0;
     private int weeksSyncedCount = 0;
+    private int weeksFailedCount = 0;
     private int wrapperLoadedPolls = 0;
+
+    private String formatSyncSummaryMessage(String baseMsg) {
+        if (weeksFailedCount > 0) {
+            return "Synced " + weeksSyncedCount + " week(s) (" + weeksFailedCount + " failed — tap Sync to retry)";
+        }
+        return baseMsg;
+    }
     private int syncGeneration = 0;
     private Runnable syncWatchdogRunnable = null;
     private Runnable pendingWeekReadyCallback = null;
@@ -1675,7 +1684,7 @@ public class MainActivity extends Activity {
                 CookieManager.getInstance().flush();
                 sendFinishToDashboard(
                         true,
-                        "Successfully synced " + weeksSyncedCount + " week(s)!",
+                        formatSyncSummaryMessage("Successfully synced " + weeksSyncedCount + " week(s)!"),
                         weeksSyncedCount,
                         false
                 );
@@ -1752,6 +1761,8 @@ public class MainActivity extends Activity {
                                 }
                             });
                         } else {
+                            weeksFailedCount++;
+                            Log.w("TvC", "Failed to read timecard-wrapper for week " + nextWeekDate);
                             processNextWeekInQueue(currentWeekIndex + 1, generation);
                         }
                     });
@@ -1857,7 +1868,7 @@ public class MainActivity extends Activity {
                                     } else {
                                         sendFinishToDashboard(
                                                 true,
-                                                "Successfully synced " + weeksSyncedCount + " week(s) & Time Off bank!",
+                                                formatSyncSummaryMessage("Successfully synced " + weeksSyncedCount + " week(s) & Time Off bank!"),
                                                 weeksSyncedCount,
                                                 false
                                         );
@@ -1915,6 +1926,7 @@ public class MainActivity extends Activity {
                         final int gen = syncGeneration;
                         isSyncRunning = true;
                         weeksSyncedCount = 0;
+        weeksFailedCount = 0;
                         launchChainedDayforceSyncNow(gen, missingAnySnap);
                     } catch (Exception ignored) {}
                 });
@@ -3319,6 +3331,7 @@ public class MainActivity extends Activity {
                 requestedMaxWeeks = 0;
                 requestedSyncTimeoff = true;
                 weeksSyncedCount = 0;
+        weeksFailedCount = 0;
                 wrapperLoadedPolls = 0;
                 armSyncWatchdog(gen, 210_000L);
                 if (scraperWebView != null) {
@@ -3342,6 +3355,7 @@ public class MainActivity extends Activity {
                 requestedMaxWeeks = maxWeeks;
                 requestedSyncTimeoff = syncTimeoff;
                 weeksSyncedCount = 0;
+        weeksFailedCount = 0;
                 wrapperLoadedPolls = 0;
                 armSyncWatchdog(gen, maxWeeks == 1 ? 45_000L : 150_000L);
                 if (scraperWebView != null) {

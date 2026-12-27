@@ -1,12 +1,12 @@
 {
-  "version": "2.24.3",
-  "build": 2026122702,
+  "version": "2.24.4",
+  "build": 2026122703,
   "min_apk_version": 1,
-  "release_notes": "Remove 'Open Login Window' button text; fix login browser window relaunch hanging after closing first attempt.",
+  "release_notes": "Add TeamCare (myteamcare.org) link to Navigation sidebar.",
   "github_repo": "solotreason/TvC",
   "ota_bundle_url": "https://github.com/solotreason/TvC/releases/latest/download/ota_bundle.zip",
   "apk_url": "https://github.com/solotreason/TvC/releases/latest/download/Timecard-Tracker.apk",
   "apk_build": 2026122604,
-  "ota_sha256": "a0d93f256054b7831bc0e6d32f937639242008c0c85a60280fa53551ba30875d",
+  "ota_sha256": "d81a85ed7ae12e12664b7fce670dd0af23b768fa0d9936bad616954f82de1878",
   "apk_sha256": "9da6c65dc1ada7b171e91684c4de159a59cfe04c8e84bdc02b5b9e12261e89ad"
 }

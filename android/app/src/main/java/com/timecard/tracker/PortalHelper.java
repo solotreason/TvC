@@ -77,6 +77,7 @@ final class PortalHelper {
     static final String PREF_BG_COOLDOWN_UNTIL_MS = "bg_cooldown_until_ms_v1";
     static final String PREF_AUTH_SESSION_EXPIRED = "auth_session_expired_v1";
     static final String PREF_SESSION_EXPIRED_NOTIFIED = "session_expired_notified_v1";
+    static final String PREF_SESSION_EXPIRED_STREAK = "session_expired_streak_v1";
     static final String PREF_NOTIFIED_SIGNATURES = "notified_shift_signatures_v2";
     static final String PREF_LAST_NOTIF_KEY = "last_notif_dedup_key_v1";
     static final String PREF_LAST_NOTIF_BODY_HASH = "last_notif_body_hash_v1";
@@ -415,10 +416,14 @@ final class PortalHelper {
                 } else if (f.exists()) {
                     f.delete();
                 }
-                context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                SharedPreferences.Editor ed = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                         .edit()
-                        .putBoolean(PREF_AUTH_SESSION_EXPIRED, !authenticated)
-                        .apply();
+                        .putBoolean(PREF_AUTH_SESSION_EXPIRED, !authenticated);
+                if (authenticated) {
+                    ed.remove(PREF_SESSION_EXPIRED_NOTIFIED)
+                      .putInt(PREF_SESSION_EXPIRED_STREAK, 0);
+                }
+                ed.apply();
             } catch (Exception ignored) {}
         }
     }
@@ -1046,6 +1051,7 @@ final class PortalHelper {
                         .remove(PREF_BG_COOLDOWN_UNTIL_MS)
                         .remove(PREF_AUTH_SESSION_EXPIRED)
                         .remove(PREF_SESSION_EXPIRED_NOTIFIED)
+                        .remove(PREF_SESSION_EXPIRED_STREAK)
                         .remove(PREF_NOTIFIED_SIGNATURES)
                         .remove(PREF_LAST_NOTIF_KEY)
                         .remove(PREF_LAST_NOTIF_BODY_HASH)

@@ -361,10 +361,22 @@ public class TimecardSyncJobService extends JobService {
                 "    }" +
                 "    var href = (window.location.href || '').toLowerCase();" +
                 "    var pathOnly = href.split('?')[0].split('#')[0];" +
-                "    var loginEl = document.querySelector('input[type=\"password\"], input[name=\"loginfmt\"], #i0116, #userID, input[name*=\"user\" i], #idRichContext_DisplaySign, #idTxtBx_SAOTCC_OTC');" +
-                "    var kmsiEl = document.querySelector('#idSIButton9, #btnAskLater, #skipLink');" +
-                "    var isWelcomeOrLoginUrl = pathOnly.indexOf('/welcome') !== -1 || pathOnly.indexOf('/login') !== -1 || pathOnly.indexOf('/signin') !== -1;" +
-                "    var interactiveLogin = !!(isWelcomeOrLoginUrl || (loginEl && isDomShown(loginEl) && !(kmsiEl && isDomShown(kmsiEl))));" +
+                "    var bodyTxt = document.body ? (document.body.innerText || '').toLowerCase() : '';" +
+                "    var loginEl = document.querySelector('input[type=\"password\"], input[name=\"loginfmt\"], #i0116, #i0118, #userID, input[name*=\"user\" i], #idRichContext_DisplaySign, #idTxtBx_SAOTCC_OTC');" +
+                "    var loginShown = !!(loginEl && isDomShown(loginEl));" +
+                "    var kmsiBtn = document.querySelector('#idSIButton9');" +
+                "    var isKmsi = !!(document.querySelector('#KmsiDescription') || document.querySelector('#idBtn_Back') || bodyTxt.indexOf('stay signed in?') !== -1);" +
+                "    if (!loginShown && kmsiBtn && isKmsi && isDomShown(kmsiBtn)) {" +
+                "      try { kmsiBtn.click(); } catch(e) {}" +
+                "      return JSON.stringify({ready: false, interactiveLogin: false});" +
+                "    }" +
+                "    var skipEl = document.querySelector('#btnAskLater, #skipLink');" +
+                "    if (!loginShown && skipEl && isDomShown(skipEl)) {" +
+                "      try { skipEl.click(); } catch(e) {}" +
+                "      return JSON.stringify({ready: false, interactiveLogin: false});" +
+                "    }" +
+                "    var isSettledWelcome = document.readyState === 'complete' && pathOnly.indexOf('/welcome') !== -1 && bodyTxt.indexOf('sign in') !== -1;" +
+                "    var interactiveLogin = !!(loginShown || isSettledWelcome);" +
                 "    var w = document.querySelector('.timecard-wrapper');" +
                 "    var hasRealTimecard = !!(w && (document.querySelector('.timecard-date-dropdown') || document.querySelector('#tcvLoader') || document.querySelector('.list-view') || document.querySelector('tr.timecard-card')));" +
                 "    if (!hasRealTimecard) {" +
@@ -458,22 +470,33 @@ public class TimecardSyncJobService extends JobService {
 
                 if (res.optBoolean("interactiveLogin", false)) {
                     interactiveLoginHits++;
-                    if (interactiveLoginHits >= 5) {
+                    // Wait ~10s (12 * 800ms) so slow cellular/Doze silent SSO redirects finish before counting as expired,
+                    // and require 2 consecutive background jobs to confirm true expiry before alerting the user.
+                    if (interactiveLoginHits >= 12) {
                         SharedPreferences prefs = getSharedPreferences(PortalHelper.PREFS_NAME, MODE_PRIVATE);
-                        boolean alreadyNotified = prefs.getBoolean(PortalHelper.PREF_SESSION_EXPIRED_NOTIFIED, false);
-                        prefs.edit()
-                                .putLong(PortalHelper.PREF_LAST_BG_SYNC_MS, System.currentTimeMillis())
-                                .putBoolean(PortalHelper.PREF_AUTH_SESSION_EXPIRED, true)
-                                .putBoolean(PortalHelper.PREF_SESSION_EXPIRED_NOTIFIED, true)
-                                .apply();
-                        if (!alreadyNotified) {
-                            PortalHelper.postShiftNotification(
-                                    TimecardSyncJobService.this,
-                                    "Session Expired — Sign In Required",
-                                    "Your UPSers session expired. Tap to sign in so background timecard alerts stay active.",
-                                    "",
-                                    ""
-                            );
+                        int streak = prefs.getInt(PortalHelper.PREF_SESSION_EXPIRED_STREAK, 0) + 1;
+                        if (streak >= 2) {
+                            boolean alreadyNotified = prefs.getBoolean(PortalHelper.PREF_SESSION_EXPIRED_NOTIFIED, false);
+                            prefs.edit()
+                                    .putLong(PortalHelper.PREF_LAST_BG_SYNC_MS, System.currentTimeMillis())
+                                    .putInt(PortalHelper.PREF_SESSION_EXPIRED_STREAK, streak)
+                                    .putBoolean(PortalHelper.PREF_AUTH_SESSION_EXPIRED, true)
+                                    .putBoolean(PortalHelper.PREF_SESSION_EXPIRED_NOTIFIED, true)
+                                    .apply();
+                            if (!alreadyNotified) {
+                                PortalHelper.postShiftNotification(
+                                        TimecardSyncJobService.this,
+                                        "Session Expired — Sign In Required",
+                                        "Your UPSers session expired. Tap to sign in so background timecard alerts stay active.",
+                                        "",
+                                        ""
+                                );
+                            }
+                        } else {
+                            // First occurrence could be a transient SSO bounce; record streak=1 silently and retry next cycle
+                            prefs.edit()
+                                    .putInt(PortalHelper.PREF_SESSION_EXPIRED_STREAK, streak)
+                                    .apply();
                         }
                         finishJobCleanly(params, false);
                         return;

@@ -1,12 +1,12 @@
 {
-  "version": "2.24.6",
-  "build": 2026122705,
+  "version": "2.24.7",
+  "build": 2026122801,
   "min_apk_version": 1,
-  "release_notes": "Remove duplicate TeamCare link in Navigation sidebar.",
+  "release_notes": "Fix false-positive 'Session Expired' notifications on Android background sync: auto-click Microsoft KMSI/skip prompts, wait 10s for slow cellular SSO redirects, and require 2 consecutive expired runs before alerting.",
   "github_repo": "solotreason/TvC",
   "ota_bundle_url": "https://github.com/solotreason/TvC/releases/latest/download/ota_bundle.zip",
   "apk_url": "https://github.com/solotreason/TvC/releases/latest/download/Timecard-Tracker.apk",
-  "apk_build": 2026122704,
-  "ota_sha256": "cc9626b69651071c4b29a2b316d689a0dfe2b1d2dd4975c4c2665f4d8096e1b1",
-  "apk_sha256": "8f249dbceaea2ef0cab198e18bff91a0be3a2929da551f14f0caeec67dd1dcb1"
+  "apk_build": 2026122801,
+  "ota_sha256": "6b0229dad4a440c7a1713f60fd5f4037321b61517070a6cd88fc73b1e9a85b79",
+  "apk_sha256": "657a450077abab94e9ee2e12051ca94e58a446baef22beb0a5d5d14db8bb8104"
 }

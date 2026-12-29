@@ -1,12 +1,12 @@
 {
-  "version": "2.24.7",
-  "build": 2026122801,
+  "version": "2.24.8",
+  "build": 2026122802,
   "min_apk_version": 1,
-  "release_notes": "Fix false-positive 'Session Expired' notifications on Android background sync: auto-click Microsoft KMSI/skip prompts, wait 10s for slow cellular SSO redirects, and require 2 consecutive expired runs before alerting.",
+  "release_notes": "Use smaller, single-line 9px font for the Time Off Viewer hours pill.",
   "github_repo": "solotreason/TvC",
   "ota_bundle_url": "https://github.com/solotreason/TvC/releases/latest/download/ota_bundle.zip",
   "apk_url": "https://github.com/solotreason/TvC/releases/latest/download/Timecard-Tracker.apk",
   "apk_build": 2026122801,
-  "ota_sha256": "6b0229dad4a440c7a1713f60fd5f4037321b61517070a6cd88fc73b1e9a85b79",
+  "ota_sha256": "3262adc4e5281c77b506501a78cb76d9a0ee33129f3a48ab2501232b4d673685",
   "apk_sha256": "657a450077abab94e9ee2e12051ca94e58a446baef22beb0a5d5d14db8bb8104"
 }

@@ -1675,16 +1675,23 @@
         const vault = loadPermanentArchiveVault();
         const finalDates = [];
         const allWeeks = (db.weeks || []).slice().sort((a, b) => String(b.week_end_date || '').localeCompare(String(a.week_end_date || '')));
-        let skippedNewestFinal = false;
+        let checkedNewestFinal = false;
+        let lastFinalCheckMs = 0;
+        try { lastFinalCheckMs = Number(localStorage.getItem('tvc_newest_final_checked_ms') || '0'); } catch (e) {}
+        const newestFinalWithinCooldown = lastFinalCheckMs > 0 && (Date.now() - lastFinalCheckMs) < 12 * 3600 * 1000;
+
         allWeeks.forEach(w => {
           if (!w || !w.week_end_date || w.status === 'Pending') return;
           const det = (db.week_details && db.week_details[w.week_end_date]) || (vault.week_details && vault.week_details[w.week_end_date]);
           const hasShifts = !!(det && Array.isArray(det.shifts) && det.shifts.length > 0);
           if (!hasShifts) return;
-          // Always re-check the single most recent Final week in case a late punch correction landed
-          if (!skippedNewestFinal) {
-            skippedNewestFinal = true;
-            return;
+          // Throttle re-checking the single newest Final week to once every 12h so repeat syncs only touch 1 week
+          if (!checkedNewestFinal) {
+            checkedNewestFinal = true;
+            if (!newestFinalWithinCooldown) {
+              try { localStorage.setItem('tvc_newest_final_checked_ms', String(Date.now())); } catch (e) {}
+              return;
+            }
           }
           finalDates.push(w.week_end_date);
         });

@@ -1,12 +1,12 @@
 {
-  "version": "2.24.8",
-  "build": 2026122802,
+  "version": "2.24.9",
+  "build": 2026122803,
   "min_apk_version": 1,
-  "release_notes": "Use smaller, single-line 9px font for the Time Off Viewer hours pill.",
+  "release_notes": "Faster repeat syncs: move Desktop Cloud Vault push to async background after 100% completion, and throttle newest Final week re-check to once per 12h on Desktop & Android.",
   "github_repo": "solotreason/TvC",
   "ota_bundle_url": "https://github.com/solotreason/TvC/releases/latest/download/ota_bundle.zip",
   "apk_url": "https://github.com/solotreason/TvC/releases/latest/download/Timecard-Tracker.apk",
   "apk_build": 2026122801,
-  "ota_sha256": "3262adc4e5281c77b506501a78cb76d9a0ee33129f3a48ab2501232b4d673685",
+  "ota_sha256": "c6c739a957baf27038ae428985d834ddf8dcf7c7406c22b431ddbbac6a51f4fc",
   "apk_sha256": "657a450077abab94e9ee2e12051ca94e58a446baef22beb0a5d5d14db8bb8104"
 }

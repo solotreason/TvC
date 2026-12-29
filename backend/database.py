@@ -777,27 +777,40 @@ def get_all_weeks() -> List[Dict[str, Any]]:
         conn.close()
 
 
-def get_synced_final_week_dates() -> set:
+def get_synced_final_week_dates(newest_final_recheck_hours: float = 12.0) -> set:
     """
-    Returns week_end_date values for Finalized weeks already stored with shift rows,
-    always excluding the single newest Final week so late punch corrections are caught.
+    Returns week_end_date values for Finalized weeks already stored with shift rows.
+    Throttles re-checking the single newest Final week to once every `newest_final_recheck_hours`
+    (default 12h) so repeat syncs during the day only touch 1 week while still catching late edits.
     """
     conn = get_connection()
     try:
         rows = conn.execute("""
-            SELECT w.week_end_date, w.status, COUNT(s.id) AS shift_cnt
+            SELECT w.week_end_date, w.status, w.synced_at, COUNT(s.id) AS shift_cnt
             FROM weeks w
             LEFT JOIN shifts s ON s.week_end_date = w.week_end_date
             GROUP BY w.week_end_date
             ORDER BY w.week_end_date DESC
         """).fetchall()
         skip_dates = set()
-        skipped_newest_final = False
+        checked_newest_final = False
+        now_utc = datetime.utcnow()
         for r in rows:
             if r["status"] == "Pending" or (r["shift_cnt"] or 0) <= 0:
                 continue
-            if not skipped_newest_final:
-                skipped_newest_final = True
+            if not checked_newest_final:
+                checked_newest_final = True
+                # Skip the newest Final week too if it was already synced within the cooldown window
+                synced_raw = str(r["synced_at"] or "").strip()
+                if synced_raw and newest_final_recheck_hours > 0:
+                    try:
+                        synced_dt = datetime.strptime(synced_raw[:19], "%Y-%m-%d %H:%M:%S")
+                        age_hours = (now_utc - synced_dt).total_seconds() / 3600.0
+                        if 0 <= age_hours < newest_final_recheck_hours:
+                            skip_dates.add(r["week_end_date"])
+                            continue
+                    except Exception:
+                        pass
                 continue
             skip_dates.add(r["week_end_date"])
         return skip_dates

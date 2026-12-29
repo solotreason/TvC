@@ -485,8 +485,29 @@ def sync_status():
     }
 
 
+_cloud_sync_lock = threading.Lock()
+
+
+def _run_cloud_vault_sync_async():
+    """Runs encrypted Cloud Vault sync on a background daemon thread so local UI finishes immediately."""
+    if not _cloud_sync_lock.acquire(blocking=False):
+        return
+    try:
+        from .cloud_sync_client import get_cloud_sync_config, sync_with_cloud_vault
+        if get_cloud_sync_config().get("configured"):
+            c_res = sync_with_cloud_vault()
+            if not c_res.get("success"):
+                logger.warning("Background Cloud Vault sync notice: %s", c_res.get("error"))
+    except Exception as cloud_err:
+        from .scraper import _scrub_portal_url
+        logger.warning("Background Cloud Vault sync failed: %s", _scrub_portal_url(cloud_err))
+    finally:
+        _cloud_sync_lock.release()
+
+
 def _execute_sync(max_weeks: int, headless: bool, sync_timeoff: bool):
     global sync_in_progress
+    should_cloud_sync = False
     with sync_lock:
         sync_in_progress = True
         sync_state["new_timecards"] = []
@@ -507,22 +528,16 @@ def _execute_sync(max_weeks: int, headless: bool, sync_timeoff: bool):
                     sync_state["new_audits"] = res["new_audits"]
                 if res.get("option_day_alerts"):
                     sync_state["option_day_alerts"] = res["option_day_alerts"]
-            # Bidirectional Cloud Vault sync (Desktop <-> Android) integrated into main Sync
-            try:
-                from .cloud_sync_client import get_cloud_sync_config, sync_with_cloud_vault
-                if get_cloud_sync_config().get("configured"):
-                    update_sync_progress(95, "Cloud Sync", "Syncing encrypted cloud vault with Android...", False)
-                    c_res = sync_with_cloud_vault()
-                    if c_res.get("success"):
-                        update_sync_progress(100, "Sync Complete!", "Timecard & encrypted cloud vault synced.", False)
-            except Exception as cloud_err:
-                from .scraper import _scrub_portal_url
-                logger.warning("Cloud Vault sync skipped/failed: %s", _scrub_portal_url(cloud_err))
+                should_cloud_sync = bool(res.get("success"))
         except Exception as e:
             from .scraper import _scrub_portal_url
             update_sync_progress(0, "Error", _scrub_portal_url(e), False)
         finally:
             sync_in_progress = False
+
+    # Fire encrypted Cloud Vault sync asynchronously AFTER releasing sync_in_progress so dashboard updates instantly
+    if should_cloud_sync:
+        threading.Thread(target=_run_cloud_vault_sync_async, name="tvc-cloud-sync", daemon=True).start()
 
 
 @app.post("/api/auth/login")

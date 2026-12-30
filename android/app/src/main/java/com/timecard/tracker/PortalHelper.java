@@ -493,10 +493,17 @@ final class PortalHelper {
         settings.setUserAgentString(USER_AGENT_MOBILE);
         settings.setAllowFileAccess(false);
         settings.setAllowContentAccess(false);
-        settings.setAllowFileAccessFromFileURLs(false);
-        settings.setAllowUniversalAccessFromFileURLs(false);
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            disableLegacyFileUrlAccess(settings);
+        }
         settings.setGeolocationEnabled(false);
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+    }
+
+    @SuppressWarnings("deprecation")
+    private static void disableLegacyFileUrlAccess(WebSettings settings) {
+        settings.setAllowFileAccessFromFileURLs(false);
+        settings.setAllowUniversalAccessFromFileURLs(false);
     }
 
     /** Returns true if a URL is a non-essential background image, font, or analytics script. */

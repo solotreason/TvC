@@ -20,17 +20,12 @@ logger = logging.getLogger("tvc.scraper")
 from playwright.sync_api import BrowserContext, Page, Route, sync_playwright
 from .parser import parse_timecard_html
 from .timeoff_parser import parse_timeoff_html
-from .paycheck_parser import (
-    parse_dayforce_earnings_html,
-    parse_dayforce_statement_detail_html,
-    parse_legacy_paychecks_list_html,
-    parse_legacy_paychecks_details_html,
-)
 from .database import (
-    init_db, save_parsed_week, upsert_entitlements, upsert_paychecks, log_sync_start, log_sync_complete,
-    trigger_full_vault_sync, get_synced_final_week_dates, get_paycheck_ids_with_details,
+    init_db, save_parsed_week, upsert_entitlements, log_sync_start, log_sync_complete,
+    trigger_full_vault_sync, get_synced_final_week_dates,
     insert_correction, get_entitlements, get_all_corrections, load_archive_vault
 )
+from .paycheck_scraper import run_paycheck_sync, run_legacy_paycheck_sync
 
 _DEFAULT_PORTAL_BASE = base64.b64decode("aHR0cHM6Ly93d3cudXBzZXJzLmNvbQ==").decode("utf-8")
 _DEFAULT_PAYCHECK_PATH = base64.b64decode(
@@ -991,11 +986,9 @@ def run_timecard_sync(
                 msg = f"Synced {weeks_synced} week(s) ({failed_weeks} failed — tap Sync to retry)."
             else:
                 msg = f"Successfully synced {weeks_synced} week(s) & Time Off entitlements."
-            context.close()
 
-            # On full sync (max_weeks == 0: initial login or Sync button), sync Dayforce paychecks
-            # only if history isn't synced yet OR a new pay week has arrived (> 5 days since latest paycheck),
-            # and run the one-time 2020-2025 legacy paycheck archive sync if not yet completed.
+            # On full sync (max_weeks == 0: initial login or Sync button), reuse the already-open Chromium page
+            # for Dayforce & one-time Legacy paycheck archive (eliminates a redundant 2-4s browser cold start).
             if max_weeks == 0:
                 history_done = _has_dayforce_history_synced()
                 need_dayforce = (not history_done) or (not _is_within_dayforce_cooldown() and _latest_dayforce_paycheck_age_days() > 6)
@@ -1012,28 +1005,43 @@ def run_timecard_sync(
                             progress_callback=None,
                             sync_vault=False,
                             expand_all_months=not history_done,
+                            existing_page=page,
                         )
                         if isinstance(df_res, dict) and df_res.get("success"):
                             _mark_dayforce_history_synced()
                     except Exception as pc_ex:
-                        print(f"[Paychecks] Background chain notice: {_scrub_portal_url(pc_ex)}")
+                        logger.warning("[Paychecks] Background chain notice: %s", _scrub_portal_url(pc_ex))
                 if not _has_legacy_paychecks_synced():
                     try:
                         notify(96, "One-Time Legacy Archive", "Syncing 2020-2025 historical paychecks (one-time)...")
-                        leg_res = run_legacy_paycheck_sync(headless=True, batch_size=25, progress_callback=None, sync_vault=False)
+                        leg_res = run_legacy_paycheck_sync(
+                            headless=True,
+                            batch_size=25,
+                            progress_callback=None,
+                            sync_vault=False,
+                            existing_page=page,
+                        )
                         if isinstance(leg_res, dict) and leg_res.get("success"):
                             _mark_legacy_paychecks_synced()
                     except Exception as leg_ex:
-                        print(f"[Legacy Paychecks] Background chain notice: {_scrub_portal_url(leg_ex)}")
-                msg = f"Successfully synced {weeks_synced} week(s), leave bank & paychecks!"
+                        logger.warning("[Legacy Paychecks] Background chain notice: %s", _scrub_portal_url(leg_ex))
+                if failed_weeks == 0:
+                    msg = f"Successfully synced {weeks_synced} week(s), leave bank & paychecks!"
+
+            context.close()
 
             # Single consolidated local + MongoDB Atlas Cloud Vault sync after all steps finish
             try:
                 vault_res = trigger_full_vault_sync()
                 if vault_res.get("cloud_synced"):
-                    print(f"[MongoDB] Preserved {vault_res.get('total_weeks')} weeks, {vault_res.get('total_audits')} punch audits, and {vault_res.get('total_corrections')} corrections to MongoDB Atlas.")
+                    logger.info(
+                        "[MongoDB] Preserved %d weeks, %d punch audits, and %d corrections to MongoDB Atlas.",
+                        vault_res.get("total_weeks", 0),
+                        vault_res.get("total_audits", 0),
+                        vault_res.get("total_corrections", 0),
+                    )
             except Exception as v_ex:
-                print(f"[MongoDB] Notice: Could not sync to cloud vault: {v_ex}")
+                logger.warning("[MongoDB] Notice: Could not sync to cloud vault: %s", v_ex)
 
             log_sync_complete(sync_id, "SUCCESS", msg, weeks_synced)
             notify(100, "Complete", msg)
@@ -1049,517 +1057,9 @@ def run_timecard_sync(
         except Exception as e:
             clean_err = _scrub_portal_url(e)
             err_msg = f"Sync encountered error: {clean_err}"
-            print(err_msg)
+            logger.warning(err_msg)
             notify(0, "Error", err_msg)
             log_sync_complete(sync_id, "FAILED", err_msg, weeks_synced)
-            try:
-                context.close()
-            except Exception:
-                pass
-            return {"success": False, "error": err_msg}
-
-
-def run_paycheck_sync(
-    headless: bool = True,
-    max_details: int = 6,
-    progress_callback: Optional[Callable[[int, str, str, bool], None]] = None,
-    sync_vault: bool = True,
-    expand_all_months: bool = True,
-) -> Dict[str, Any]:
-    """
-    Navigates through the portal SSO entry URL to Dayforce Earnings, expands all 12 months
-    in #dgrid_0, extracts every statement summary, fetches full Gross/Tax/Deduction/Net/Hours
-    breakdowns for the most recent `max_details` statements, and persists to SQLite + Vault.
-    """
-    def notify(percent: int, stage: str, message: str, requires_login: bool = False):
-        print(f"[Paychecks {percent}%] {stage}: {message}")
-        if progress_callback:
-            try:
-                progress_callback(percent, stage, message, requires_login)
-            except Exception:
-                pass
-
-    init_db()
-    sync_id = log_sync_start()
-    os.makedirs(SESSION_DIR, exist_ok=True)
-    notify(5, "Starting Paycheck Sync", "Launching background engine for Dayforce Earnings...")
-
-    with sync_playwright() as p:
-        try:
-            context: BrowserContext = p.chromium.launch_persistent_context(
-                user_data_dir=SESSION_DIR,
-                headless=headless,
-                viewport={"width": 1280, "height": 900},
-                args=["--disable-blink-features=AutomationControlled"],
-            )
-        except Exception as launch_err:
-            msg = f"Failed to launch browser engine: {_scrub_portal_url(launch_err)}"
-            notify(0, "Error", msg)
-            log_sync_complete(sync_id, "FAILED", msg, 0)
-            return {"success": False, "error": msg}
-
-        page: Page = context.pages[0] if context.pages else context.new_page()
-
-        def route_filter(route: Route):
-            req = route.request
-            if req.resource_type in ["image", "media", "font"]:
-                route.abort()
-            else:
-                route.continue_()
-
-        page.route("**/*", route_filter)
-
-        try:
-            notify(15, "Connecting", "Opening Dayforce SSO portal...")
-            _goto_with_retry(page, PAYCHECK_PORTAL_URL, timeout=60000, retries=2, notify_fn=notify, percent=15, stage="Connecting")
-
-            # Wait for SSO redirect to Dayforce MyDayforce session URL
-            deadline = time.time() + 45.0
-            reached_dayforce = False
-            while time.time() < deadline:
-                curr_url = (page.url or "").lower()
-                if "dayforcehcm.com" in curr_url and "/mydayforce/" in curr_url:
-                    reached_dayforce = True
-                    break
-                # If portal entry page has a launch link to Dayforce, navigate directly (avoid target=_blank popup)
-                if "view-paycheck-dayforce" in curr_url:
-                    try:
-                        launched = page.evaluate("""
-                            () => {
-                                const links = Array.from(document.querySelectorAll('a[href]'));
-                                for (const a of links) {
-                                    const h = (a.href || '').toLowerCase();
-                                    const t = (a.innerText || '').trim().toLowerCase();
-                                    if (h.includes('dayforcehcm.com') || h.includes('mydayforce') || t.includes('view paycheck') || t.includes('launch') || t.includes('go to dayforce')) {
-                                        a.removeAttribute('target');
-                                        window.location.href = a.href;
-                                        return true;
-                                    }
-                                }
-                                return false;
-                            }
-                        """)
-                        if launched:
-                            time.sleep(1.5)
-                            continue
-                    except Exception:
-                        pass
-                # Auto-click Microsoft KMSI if prompted
-                try:
-                    kmsi = page.locator("#idSIButton9")
-                    if kmsi.count() > 0 and kmsi.first.is_visible():
-                        kmsi.first.click()
-                        time.sleep(1.0)
-                        continue
-                except Exception:
-                    pass
-                # Detect login screen in headless mode
-                if headless and (
-                    "login.microsoftonline.com" in curr_url
-                    or "/welcome" in curr_url
-                    or page.locator("input[name='loginfmt'], input[type='password']").count() > 0
-                ):
-                    if time.time() > deadline - 35.0:
-                        context.close()
-                        msg = "Session expired. Please log in first before syncing paychecks."
-                        notify(0, "Login Required", msg, requires_login=True)
-                        log_sync_complete(sync_id, "FAILED", msg, 0)
-                        return {"success": False, "requires_login": True, "error": msg}
-                time.sleep(0.8)
-
-            if not reached_dayforce:
-                msg = "Timed out waiting for Dayforce SSO redirect."
-                notify(0, "Failed", msg, requires_login=True)
-                log_sync_complete(sync_id, "FAILED", msg, 0)
-                context.close()
-                return {"success": False, "requires_login": True, "error": msg}
-
-            notify(30, "Opening Earnings", "Navigating to Dayforce Earnings statements...")
-            page.evaluate(
-                "(h) => { if (window.location.hash !== h) { window.location.hash = h; try { window.dispatchEvent(new HashChangeEvent('hashchange')); } catch(e) {} } }",
-                DAYFORCE_EARNINGS_HASH,
-            )
-
-            # Wait for #dgrid_0 statement rows to mount (with Hub 'Earnings' button fallback)
-            try:
-                page.wait_for_selector("#dgrid_0 .dgrid-row", timeout=8000)
-            except Exception:
-                try:
-                    page.evaluate("""
-                        () => {
-                            const direct = document.querySelector('#earnings-2-anchor, #wallet-earnings-widget-view-earnings-statement');
-                            if (direct) { direct.click(); return true; }
-                            const els = Array.from(document.querySelectorAll('a, button, [role="button"]'));
-                            for (const el of els) {
-                                const t = (el.innerText || '').trim().toLowerCase();
-                                if (t === 'earnings' || t === 'view earnings statement') {
-                                    el.click();
-                                    return true;
-                                }
-                            }
-                            return false;
-                        }
-                    """)
-                    page.wait_for_selector("#dgrid_0 .dgrid-row", timeout=18000)
-                except Exception:
-                    msg = "Earnings grid (#dgrid_0) did not load in time."
-                    notify(0, "Failed", msg)
-                    log_sync_complete(sync_id, "FAILED", msg, 0)
-                    context.close()
-                    return {"success": False, "error": msg}
-
-            if expand_all_months:
-                notify(45, "Expanding Months", "Expanding all 12 months of pay statements...")
-                # Expand every collapsed month group row (.ui-icon-triangle-1-e)
-                for _ in range(16):
-                    res = page.evaluate("""
-                        () => {
-                            const before = document.querySelectorAll('#dgrid_0 .dgrid-row').length;
-                            const rows = document.querySelectorAll('#dgrid_0 .dgrid-row.dgrid-collapsableRow');
-                            let count = 0;
-                            for (const row of rows) {
-                                const collapsed = row.querySelector('.dgrid-expando-icon.ui-icon-triangle-1-e');
-                                const btn = row.querySelector('button.dgrid-cell-tree-button');
-                                if (collapsed && btn) {
-                                    btn.click();
-                                    count++;
-                                }
-                            }
-                            return { clicked: count, before: before };
-                        }
-                    """)
-                    if not res or not res.get("clicked"):
-                        break
-                    try:
-                        page.wait_for_function(
-                            "(prev) => document.querySelectorAll('#dgrid_0 .dgrid-row').length !== prev",
-                            arg=res.get("before", 0),
-                            timeout=500,
-                        )
-                    except Exception:
-                        pass
-            else:
-                notify(50, "Checking Latest Paycheck", "Scanning newest month on Dayforce...")
-
-            grid_html = _get_dom_fragment(page, "#dgrid_0")
-            statements = parse_dayforce_earnings_html(grid_html)
-            upsert_paychecks(statements)
-            notify(60, "Statements Loaded", f"Found {len(statements)} pay statements. Loading breakdowns...")
-
-            # Fetch full Gross/Tax/Deduction/Net/Hours breakdowns ONLY for top `max_details` statements missing details
-            existing_detail_ids = get_paycheck_ids_with_details()
-            needed_statements = [
-                s for s in statements[:max_details]
-                if str(s.get("statement_id") or "") not in existing_detail_ids
-            ]
-            details_fetched = 0
-            detail_target = len(needed_statements)
-            for idx in range(detail_target):
-                stmt = needed_statements[idx]
-                pct = min(92, 60 + int(((idx + 1) / max(1, detail_target)) * 30))
-                notify(pct, f"Statement {idx + 1} of {detail_target}", f"Loading breakdown for {stmt['pay_date']}...")
-                try:
-                    clicked_row = page.evaluate("""
-                        (stmtId) => {
-                            const btns = document.querySelectorAll('#dgrid_0 button.linkButtonClass');
-                            for (const b of btns) {
-                                if ((b.textContent || '').includes(stmtId)) {
-                                    b.click();
-                                    return true;
-                                }
-                            }
-                            return false;
-                        }
-                    """, stmt["statement_id"])
-                    if not clicked_row:
-                        continue
-                    # Ensure Statement tab is active before capturing PDF canvas (prior statement switched to Summary)
-                    page.evaluate("""
-                        () => {
-                            const tabs = Array.from(document.querySelectorAll('.slideOutPanel .dijitTab, .slideOutPanel [role="tab"]'));
-                            for (const t of tabs) {
-                                const tt = (t.innerText || '').trim().toLowerCase();
-                                if (tt.includes('statement') || tt.includes('earnings')) {
-                                    t.click();
-                                    return true;
-                                }
-                            }
-                            return false;
-                        }
-                    """)
-                    # Wait briefly for PDF Statement canvas to render with non-blank ink, capture compressed JPEG data URL
-                    statement_img = ""
-                    for _ in range(8):
-                        time.sleep(0.5)
-                        img_res = page.evaluate("""
-                            () => {
-                                try {
-                                    const canvases = Array.from(document.querySelectorAll('#SlideOutPanel_2 .pdf-canvas-container canvas, .slideOutPanel .pdf-canvas-container canvas, .slideOutPanel canvas')).filter(c => c.width > 120 && c.height > 120);
-                                    if (!canvases.length) return '';
-                                    const maxW = 920;
-                                    let totalH = 0;
-                                    const drawList = [];
-                                    for (const c of canvases.slice(0, 3)) {
-                                        const scale = c.width > maxW ? (maxW / c.width) : 1;
-                                        const w = Math.round(c.width * scale);
-                                        const h = Math.round(c.height * scale);
-                                        drawList.push({ c, w, h });
-                                        totalH += h;
-                                    }
-                                    if (totalH <= 0) return '';
-                                    const outW = Math.max(...drawList.map(i => i.w));
-                                    const out = document.createElement('canvas');
-                                    out.width = outW;
-                                    out.height = totalH;
-                                    const ctx = out.getContext('2d');
-                                    ctx.fillStyle = '#ffffff';
-                                    ctx.fillRect(0, 0, outW, totalH);
-                                    let y = 0;
-                                    for (const item of drawList) {
-                                        ctx.drawImage(item.c, 0, y, item.w, item.h);
-                                        y += item.h;
-                                    }
-                                    try {
-                                        const sample = ctx.getImageData(0, 0, Math.min(outW, 400), Math.min(totalH, 400)).data;
-                                        let hasInk = false;
-                                        for (let p = 0; p < sample.length; p += 16) {
-                                            if (sample[p] < 245 || sample[p + 1] < 245 || sample[p + 2] < 245) { hasInk = true; break; }
-                                        }
-                                        if (!hasInk) return '';
-                                    } catch (e2) {}
-                                    return out.toDataURL('image/jpeg', 0.72);
-                                } catch (e) { return ''; }
-                            }
-                        """)
-                        if isinstance(img_res, str) and img_res.startswith("data:image/"):
-                            statement_img = img_res
-                            break
-
-                    # Switch to 'Summary' tab for structured HTML breakdown
-                    page.evaluate("""
-                        () => {
-                            const tabs = Array.from(document.querySelectorAll('.slideOutPanel .dijitTab, .slideOutPanel [role="tab"]'));
-                            for (const t of tabs) {
-                                if ((t.innerText || '').trim().toLowerCase().includes('summary')) {
-                                    t.click();
-                                    return true;
-                                }
-                            }
-                            return false;
-                        }
-                    """)
-                    try:
-                        page.wait_for_selector("table.breakdown", timeout=6000)
-                    except Exception:
-                        pass
-                    detail_parsed = parse_dayforce_statement_detail_html(
-                        page.content(),
-                        fallback_statement_id=stmt["statement_id"],
-                        fallback_pay_date=stmt["pay_date"],
-                        fallback_check_type=stmt["check_type"],
-                    )
-                    if detail_parsed:
-                        if statement_img:
-                            detail_parsed.setdefault("details", {})["statement_image"] = statement_img
-                        upsert_paychecks([detail_parsed])
-                        details_fetched += 1
-                except Exception as det_ex:
-                    print(f"[Paychecks] Warning fetching detail for {stmt.get('statement_id')}: {det_ex}")
-
-            if sync_vault:
-                try:
-                    trigger_full_vault_sync()
-                except Exception as v_ex:
-                    print(f"[Paychecks] Vault sync warning: {v_ex}")
-
-            msg = f"Synced {len(statements)} paychecks ({details_fetched} full breakdowns)!"
-            notify(100, "Complete", msg)
-            log_sync_complete(sync_id, "SUCCESS", msg, len(statements))
-            context.close()
-            return {
-                "success": True,
-                "paychecks_synced": len(statements),
-                "details_fetched": details_fetched,
-            }
-        except Exception as e:
-            clean_err = _scrub_portal_url(e)
-            err_msg = f"Paycheck sync error: {clean_err}"
-            notify(0, "Error", err_msg)
-            log_sync_complete(sync_id, "FAILED", err_msg, 0)
-            try:
-                context.close()
-            except Exception:
-                pass
-            return {"success": False, "error": err_msg}
-
-
-def run_legacy_paycheck_sync(
-    headless: bool = True,
-    batch_size: int = 25,
-    progress_callback: Optional[Callable[[int, str, str, bool], None]] = None,
-    sync_vault: bool = True,
-) -> Dict[str, Any]:
-    """
-    Syncs historical paychecks (2020-2025) from the legacy paycheck archive portal in fast batches
-    using POST /ViewPayCheckDetails/LoadPage -> GET redirectTo, skipping any already saved locally.
-    """
-    def notify(percent: int, stage: str, message: str, requires_login: bool = False):
-        print(f"[Legacy Paychecks {percent}%] {stage}: {message}")
-        if progress_callback:
-            try:
-                progress_callback(percent, stage, message, requires_login)
-            except Exception:
-                pass
-
-    init_db()
-    sync_id = log_sync_start()
-    os.makedirs(SESSION_DIR, exist_ok=True)
-    notify(5, "Starting Legacy Sync", "Connecting to Legacy Paycheck Archive...")
-
-    with sync_playwright() as p:
-        try:
-            context: BrowserContext = p.chromium.launch_persistent_context(
-                user_data_dir=SESSION_DIR,
-                headless=headless,
-                viewport={"width": 1280, "height": 900},
-                args=["--disable-blink-features=AutomationControlled"],
-            )
-        except Exception as launch_err:
-            msg = f"Failed to launch browser engine: {_scrub_portal_url(launch_err)}"
-            notify(0, "Error", msg)
-            log_sync_complete(sync_id, "FAILED", msg, 0)
-            return {"success": False, "error": msg}
-
-        page: Page = context.pages[0] if context.pages else context.new_page()
-
-        def route_filter(route: Route):
-            req = route.request
-            if req.resource_type in ["image", "media", "font"]:
-                route.abort()
-            else:
-                route.continue_()
-
-        page.route("**/*", route_filter)
-
-        try:
-            notify(12, "Connecting", "Opening Legacy Paycheck Archive...")
-            _goto_with_retry(page, LEGACY_PAYCHECK_PORTAL_URL, timeout=60000, retries=2, notify_fn=notify, percent=12, stage="Connecting")
-
-            deadline = time.time() + 45.0
-            list_ready = False
-            while time.time() < deadline:
-                curr_url = (page.url or "").lower()
-                if page.locator("#tableBodyData tr.checkPayNumberRow").count() > 0:
-                    list_ready = True
-                    break
-                try:
-                    kmsi = page.locator("#idSIButton9")
-                    if kmsi.count() > 0 and kmsi.first.is_visible():
-                        kmsi.first.click()
-                        time.sleep(1.0)
-                        continue
-                except Exception:
-                    pass
-                if headless and (
-                    "login.microsoftonline.com" in curr_url
-                    or page.locator("input[name='loginfmt'], input[type='password']").count() > 0
-                ):
-                    if time.time() > deadline - 35.0:
-                        context.close()
-                        msg = "Session expired. Please log in first before syncing legacy paychecks."
-                        notify(0, "Login Required", msg, requires_login=True)
-                        log_sync_complete(sync_id, "FAILED", msg, 0)
-                        return {"success": False, "requires_login": True, "error": msg}
-                time.sleep(0.8)
-
-            if not list_ready:
-                msg = "Timed out waiting for Legacy Paycheck Archive list to load."
-                notify(0, "Failed", msg, requires_login=True)
-                log_sync_complete(sync_id, "FAILED", msg, 0)
-                context.close()
-                return {"success": False, "requires_login": True, "error": msg}
-
-            list_html = page.content()
-            all_dtos = parse_legacy_paychecks_list_html(list_html)
-            existing_detail_ids = get_paycheck_ids_with_details()
-            missing_dtos = [
-                d for d in all_dtos
-                if str(d.get("statement_id") or d.get("CheckNumber") or "") not in existing_detail_ids
-            ]
-            total_found = len(all_dtos)
-            total_missing = len(missing_dtos)
-            if total_missing == 0:
-                msg = f"All {total_found} legacy paychecks are already saved in Archive!"
-                notify(100, "Complete", msg)
-                log_sync_complete(sync_id, "SUCCESS", msg, total_found)
-                context.close()
-                return {"success": True, "paychecks_synced": 0, "total_available": total_found}
-
-            notify(22, "Legacy Archive Loaded", f"Found {total_found} historical paychecks ({total_missing} new to sync)...")
-            synced_total = 0
-            step = max(1, min(int(batch_size or 25), 50))
-            for start in range(0, total_missing, step):
-                chunk = missing_dtos[start:start + step]
-                payload_dtos = [
-                    {
-                        "CheckNumber": d["CheckNumber"],
-                        "CheckDt": d["CheckDt"],
-                        "PayEndDt": d["PayEndDt"],
-                    }
-                    for d in chunk
-                ]
-                end = min(start + step, total_missing)
-                pct = min(94, 24 + int((end / max(1, total_missing)) * 68))
-                notify(pct, "Syncing Legacy Paychecks", f"Fetching paychecks {start + 1}-{end} of {total_missing}...")
-                try:
-                    batch_html = page.evaluate(
-                        """
-                        async (dtos) => {
-                            const r1 = await fetch('/ViewPayCheckDetails/LoadPage', {
-                                method: 'POST',
-                                credentials: 'same-origin',
-                                headers: {
-                                    'Content-Type': 'application/json; charset=utf-8',
-                                    'X-Requested-With': 'XMLHttpRequest'
-                                },
-                                body: JSON.stringify({ checkDetailsItemDtos: dtos, sDate: '', tDate: '' })
-                            });
-                            const data = await r1.json();
-                            if (!data || !data.redirectTo) return '';
-                            const r2 = await fetch(data.redirectTo, { method: 'GET', credentials: 'same-origin' });
-                            return await r2.text();
-                        }
-                        """,
-                        payload_dtos,
-                    )
-                    if isinstance(batch_html, str) and batch_html.strip():
-                        parsed_records = parse_legacy_paychecks_details_html(batch_html)
-                        if parsed_records:
-                            upsert_paychecks(parsed_records)
-                            synced_total += len(parsed_records)
-                except Exception as batch_ex:
-                    print(f"[Legacy Paychecks] Batch {start + 1}-{end} warning: {_scrub_portal_url(batch_ex)}")
-
-            if sync_vault:
-                try:
-                    trigger_full_vault_sync()
-                except Exception as v_ex:
-                    print(f"[Legacy Paychecks] Vault sync warning: {v_ex}")
-
-            msg = f"Synced {synced_total} legacy paycheck(s) into Archive ({total_found} total available)!"
-            notify(100, "Complete", msg)
-            log_sync_complete(sync_id, "SUCCESS", msg, synced_total)
-            context.close()
-            return {
-                "success": True,
-                "paychecks_synced": synced_total,
-                "total_available": total_found,
-            }
-        except Exception as e:
-            clean_err = _scrub_portal_url(e)
-            err_msg = f"Legacy paycheck sync error: {clean_err}"
-            notify(0, "Error", err_msg)
-            log_sync_complete(sync_id, "FAILED", err_msg, 0)
             try:
                 context.close()
             except Exception:

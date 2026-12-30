@@ -9,7 +9,7 @@ import logging
 import os
 import re
 import threading
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Dict, Any, List, Optional
 
 logger = logging.getLogger("tvc.database")
@@ -794,7 +794,7 @@ def get_synced_final_week_dates(newest_final_recheck_hours: float = 12.0) -> set
         """).fetchall()
         skip_dates = set()
         checked_newest_final = False
-        now_utc = datetime.utcnow()
+        now_utc = datetime.now(timezone.utc).replace(tzinfo=None)
         for r in rows:
             if r["status"] == "Pending" or (r["shift_cnt"] or 0) <= 0:
                 continue

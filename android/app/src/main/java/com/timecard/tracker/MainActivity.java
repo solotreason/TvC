@@ -75,8 +75,8 @@ public class MainActivity extends Activity {
     private static final String PREF_DAYFORCE_HISTORY_SYNCED = "dayforce_history_synced_v4";
     private static final String PREF_LAST_DAYFORCE_CHECK_MS = "last_dayforce_check_ms_v4";
     private static final long DAYFORCE_RECHECK_COOLDOWN_MS = 12L * 60L * 60L * 1000L;
-    private static final long APP_BASE_BUILD = 2026122801L;
-    private static final String APP_BASE_VERSION = "2.24.7";
+    private static final long APP_BASE_BUILD = 2026122901L;
+    private static final String APP_BASE_VERSION = "2.25.0";
 
     private static final int MAX_ZIP_ENTRIES = 256;
     private static final long MAX_ZIP_TOTAL_BYTES = 50L * 1024L * 1024L;
@@ -1423,13 +1423,9 @@ public class MainActivity extends Activity {
                 CookieManager.getInstance().flush();
                 hidePortalOverlayImmediately(scraperWebView);
                 sendProgressToDashboard(25, "Processing", "Time Card Viewer loaded. Expanding shift cards...", false);
-                mainHandler.postDelayed(() -> {
-                    if (isSyncRunning && generation == syncGeneration) {
-                        extractInitialWeekAndQueueDropdown(generation);
-                    }
-                }, 120);
+                extractInitialWeekAndQueueDropdown(generation);
             } else if ("PORTAL_LOADING".equals(status)) {
-                // Only reached when .timecard-wrapper genuinely exists in the DOM!
+                // .timecard-wrapper is already mounted; use MutationObserver to wake immediately once #tcvLoader hides & cards mount
                 if (wrapperLoadedPolls == 0) {
                     isInteractiveLoginMode = false;
                     setAuthenticatedFlag(true);
@@ -1438,7 +1434,49 @@ public class MainActivity extends Activity {
                     sendProgressToDashboard(20, "Authenticated", "Signed in! Loading your timecards in background...", false);
                 }
                 wrapperLoadedPolls++;
-                mainHandler.postDelayed(() -> pollForTimecardWrapper(attempt + 1, generation), 350);
+                if (pendingWeekReadyFallback != null) {
+                    mainHandler.removeCallbacks(pendingWeekReadyFallback);
+                }
+                pendingWeekReadyCallback = () -> {
+                    if (!isSyncRunning || generation != syncGeneration) return;
+                    wrapperLoadedPolls = 0;
+                    sendProgressToDashboard(25, "Processing", "Time Card Viewer loaded. Expanding shift cards...", false);
+                    extractInitialWeekAndQueueDropdown(generation);
+                };
+                pendingWeekReadyFallback = () -> {
+                    if (!isSyncRunning || generation != syncGeneration) return;
+                    pendingWeekReadyCallback = null;
+                    pendingWeekReadyFallback = null;
+                    pollForTimecardWrapper(attempt + 1, generation);
+                };
+                mainHandler.postDelayed(pendingWeekReadyFallback, 2500);
+                String initObsJs = "(function(gen){" +
+                        "try { if (window.__tvcWeekObs) { window.__tvcWeekObs.disconnect(); window.__tvcWeekObs = null; } } catch(e) {}" +
+                        "var fired = false;" +
+                        "var checkReady = function(){" +
+                        "  if (fired) return true;" +
+                        "  var loader = document.querySelector('#tcvLoader');" +
+                        "  var loaderVis = !!(loader && window.getComputedStyle(loader).display !== 'none');" +
+                        "  var rows = document.querySelectorAll('tr.timecard-card');" +
+                        "  var opts = document.querySelectorAll('.timecard-date-dropdown select option');" +
+                        "  if (!loaderVis && (rows.length > 0 || opts.length > 0)) {" +
+                        "    fired = true;" +
+                        "    try { if (window.__tvcWeekObs) { window.__tvcWeekObs.disconnect(); window.__tvcWeekObs = null; } } catch(e) {}" +
+                        "    if (window.__tvcObs && window.__tvcObs.onWeekReady) window.__tvcObs.onWeekReady(gen);" +
+                        "    return true;" +
+                        "  }" +
+                        "  return false;" +
+                        "};" +
+                        "if (!checkReady()) {" +
+                        "  var target = document.querySelector('.timecard-wrapper') || document.body;" +
+                        "  if (target) {" +
+                        "    window.__tvcWeekObs = new MutationObserver(function(){ checkReady(); });" +
+                        "    window.__tvcWeekObs.observe(target, { childList: true, subtree: true, attributes: true, attributeFilter: ['style', 'class'] });" +
+                        "  }" +
+                        "}" +
+                        "return 'OBSERVING';" +
+                        "})(" + generation + ");";
+                scraperWebView.evaluateJavascript(initObsJs, null);
             } else if ("FORCE_REDIRECT_PORTAL".equals(status)) {
                 hidePortalOverlayImmediately(scraperWebView);
                 scraperWebView.loadUrl(getTimecardPortalUrl());
@@ -1565,7 +1603,7 @@ public class MainActivity extends Activity {
                         });
                     });
                 });
-            }, 220);
+            }, 80);
         });
     }
 

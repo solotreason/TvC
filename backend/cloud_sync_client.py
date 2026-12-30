@@ -26,23 +26,7 @@ IV_BYTES = 12
 _STMT_ID_RE = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
 
 
-def _load_env_if_needed():
-    root_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    env_file = os.path.join(root_dir, ".env")
-    if os.path.exists(env_file):
-        try:
-            with open(env_file, "r", encoding="utf-8") as f:
-                for line in f:
-                    line = line.strip()
-                    if line and not line.startswith("#") and "=" in line:
-                        k, v = line.split("=", 1)
-                        k = k.strip()
-                        v = v.strip().strip("'").strip('"')
-                        if k and k not in os.environ:
-                            os.environ[k] = v
-        except Exception:
-            pass
-
+from .env_loader import load_env_if_needed as _load_env_if_needed
 
 _load_env_if_needed()
 

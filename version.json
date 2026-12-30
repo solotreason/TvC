@@ -1,12 +1,12 @@
 {
-  "version": "2.25.1",
-  "build": 2026122902,
+  "version": "2.26.0",
+  "build": 2026122903,
   "min_apk_version": 1,
-  "release_notes": "Replace FontAwesome sidebar icons with crisp inline SVGs so all Navigation, Employee Discounts, TeamCare, close, and external-link icons render reliably on Desktop and Android.",
+  "release_notes": "20-item architecture & polish release: 100% self-hosted inline SVG icons (zero FontAwesome CDN, stricter CSP), AbortController week fetch cancellation, unified modal/ARIA helpers, backend env_loader + structured logging + WAL checkpoint + endpoint locks + scripts/release_tools extraction, 0-warning Android build + ExecutorService + OtaUpdateManager/PaycheckSyncController, CI workflow, and new JS/fixture tests.",
   "github_repo": "solotreason/TvC",
   "ota_bundle_url": "https://github.com/solotreason/TvC/releases/latest/download/ota_bundle.zip",
   "apk_url": "https://github.com/solotreason/TvC/releases/latest/download/Timecard-Tracker.apk",
-  "apk_build": 2026122901,
-  "ota_sha256": "fb6b7b7ef8a7c257f8497d017bf7f58196bbeaa4b23f6e9b6f5908ec3bfbdc97",
-  "apk_sha256": "60135a925d5328b1604f235d7d61ec3c019b0a48b1728371cd569b065523cc2c"
+  "apk_build": 2026122903,
+  "ota_sha256": "cb1a34aa3762cf070ddab362f6973306c62019578c9cc6096e1bf6a410243a66",
+  "apk_sha256": "35545bc24bbc7651901ef7473e305c91d8286610a7da69a651cb6ed4a3a9b58e"
 }

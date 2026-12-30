@@ -34,7 +34,10 @@ from .database import (
     load_archive_vault,
     reconcile_paychecks_with_weeks,
 )
+from .env_loader import configure_logging
 from .mongo_vault import sync_cloud_archive
+
+configure_logging()
 from .ota import (
     DEFAULT_REPO as _DEFAULT_REPO,
     GITHUB_REPO_RE as _GITHUB_REPO_RE,
@@ -67,6 +70,15 @@ def _sanitize_emp_id(raw_emp_id: Optional[str]) -> Optional[str]:
 async def lifespan(app: FastAPI):
     init_db()
     yield
+    try:
+        from .database import get_connection
+        conn = get_connection()
+        try:
+            conn.execute("PRAGMA wal_checkpoint(TRUNCATE);")
+        finally:
+            conn.close()
+    except Exception as ex:
+        logger.debug("WAL checkpoint on shutdown skipped: %s", ex)
 
 
 app = FastAPI(
@@ -101,8 +113,8 @@ async def add_security_and_cache_headers(request, call_next):
     response.headers["Content-Security-Policy"] = (
         "default-src 'self'; "
         "script-src 'self'; "
-        "style-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com; "
-        "font-src 'self' https://cdnjs.cloudflare.com; "
+        "style-src 'self' 'unsafe-inline'; "
+        "font-src 'self'; "
         "img-src 'self' data:; "
         "connect-src 'self'; "
         "object-src 'none'; "
@@ -567,12 +579,30 @@ def get_ota_status():
     return _load_version_metadata()
 
 
+_ota_check_lock = threading.Lock()
+
+
 @app.post("/api/ota/check")
 def check_ota_updates():
     """
     Read-only OTA update check against GitHub version metadata without mutating local files or state.
+    Guarded by a non-blocking lock to prevent duplicate concurrent remote requests.
     """
-    return check_remote_ota_updates(get_ota_status())
+    if not _ota_check_lock.acquire(blocking=False):
+        local_meta = get_ota_status()
+        return {
+            "status": "OK",
+            "checked_remote": False,
+            "update_available": False,
+            "up_to_date": True,
+            "apk_update_available": False,
+            "version": str(local_meta.get("version", "2.5.4")),
+            "build": int(local_meta.get("build", 0) or 0),
+        }
+    try:
+        return check_remote_ota_updates(get_ota_status())
+    finally:
+        _ota_check_lock.release()
 
 
 @app.get("/api/cloud-sync/status")
@@ -583,8 +613,13 @@ def get_cloud_sync_status():
 
 @app.post("/api/cloud-sync/run")
 def run_cloud_sync():
-    from .cloud_sync_client import sync_with_cloud_vault
-    return sync_with_cloud_vault()
+    if not _cloud_sync_lock.acquire(blocking=False):
+        return JSONResponse(status_code=409, content={"success": False, "message": "Cloud Vault sync already in progress"})
+    try:
+        from .cloud_sync_client import sync_with_cloud_vault
+        return sync_with_cloud_vault()
+    finally:
+        _cloud_sync_lock.release()
 
 
 @app.get("/sw.js")

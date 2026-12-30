@@ -19,22 +19,7 @@ def _sanitize_error(err: Any) -> str:
     """Redacts any embedded MongoDB credentials from error messages."""
     return re.sub(r"(mongodb(?:\+srv)?://)[^@\s]+@", r"\1***@", str(err))
 
-def _load_env_file():
-    root_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    env_file = os.path.join(root_dir, ".env")
-    if os.path.exists(env_file):
-        try:
-            with open(env_file, "r", encoding="utf-8") as f:
-                for line in f:
-                    line = line.strip()
-                    if line and not line.startswith("#") and "=" in line:
-                        k, v = line.split("=", 1)
-                        k = k.strip()
-                        v = v.strip().strip("'").strip('"')
-                        if k and k not in os.environ:
-                            os.environ[k] = v
-        except Exception:
-            pass
+from .env_loader import load_env_if_needed as _load_env_file
 
 _load_env_file()
 

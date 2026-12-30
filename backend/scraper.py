@@ -360,7 +360,7 @@ def _wait_for_timecard_with_bypass(page: Page, timeout_seconds: int = 180) -> bo
                         or "stay signed in?" in (page.locator("body").inner_text().lower() if page.locator("body").count() > 0 else "")
                     )
                     if has_kmsi_marker and kmsi_btn.count() > 0 and kmsi_btn.first.is_visible():
-                        print("[Auth] Auto-clicking Microsoft 'Stay signed in?' (Yes)...")
+                        logger.info("[Auth] Auto-clicking Microsoft 'Stay signed in?' (Yes)...")
                         kmsi_btn.first.click()
                         time.sleep(1.2)
                         continue
@@ -377,7 +377,7 @@ def _wait_for_timecard_with_bypass(page: Page, timeout_seconds: int = 180) -> bo
                     "button:has-text('Skip setup'), a:has-text('No thanks'), button:has-text('No thanks')"
                 )
                 if skip_locator.count() > 0 and skip_locator.first.is_visible():
-                    print("[Auth] Auto-clicking Microsoft 'Skip for now' / 'Ask later' security bypass...")
+                    logger.info("[Auth] Auto-clicking Microsoft 'Skip for now' / 'Ask later' security bypass...")
                     skip_locator.first.click()
                     time.sleep(1.5)
                     continue
@@ -398,7 +398,7 @@ def _wait_for_timecard_with_bypass(page: Page, timeout_seconds: int = 180) -> bo
             if is_sec_screen:
                 security_screen_hits += 1
                 if security_screen_hits >= 2:
-                    print("[Auth] Bypassing Microsoft security enrollment screen -> Navigating directly to application...")
+                    logger.info("[Auth] Bypassing Microsoft security enrollment screen -> Navigating directly to application...")
                     page.goto(TIMECARD_PORTAL_URL, wait_until="domcontentloaded", timeout=30000)
                     security_screen_hits = 0
                     time.sleep(2.0)
@@ -418,7 +418,7 @@ def _wait_for_timecard_with_bypass(page: Page, timeout_seconds: int = 180) -> bo
             if on_portal_home:
                 portal_non_viewer_hits += 1
                 if portal_non_viewer_hits >= 2:
-                    print("[Auth] Signed in on portal home -> Navigating to Time Card Viewer...")
+                    logger.info("[Auth] Signed in on portal home -> Navigating to Time Card Viewer...")
                     page.goto(TIMECARD_PORTAL_URL, wait_until="domcontentloaded", timeout=30000)
                     portal_non_viewer_hits = 0
                     time.sleep(1.5)
@@ -511,7 +511,7 @@ def run_timecard_sync(
     and saves to SQLite. If session is missing or expired, prompts/opens login upfront.
     """
     def notify(percent: int, stage: str, message: str, requires_login: bool = False):
-        print(f"[{percent}%] {stage}: {message}")
+        logger.info("[%d%%] %s: %s", percent, stage, message)
         if progress_callback:
             try:
                 progress_callback(percent, stage, message, requires_login)
@@ -889,7 +889,7 @@ def run_timecard_sync(
 
             # Find all available weeks in dropdown
             available_options = initial_parsed.get("available_weeks", [])
-            print(f"Discovered {len(available_options)} available weeks in dropdown.")
+            logger.info("Discovered %d available weeks in dropdown.", len(available_options))
 
             # Smart incremental sync: skip older Finalized weeks already stored locally with shifts,
             # EXCEPT one-time backfill for any finalized week that has Punch Audits still missing a real 'edited_by' name.

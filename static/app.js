@@ -1173,9 +1173,17 @@ function notifyPunchAuditsDetected(newAudits, fallbackWeekEndDate = '') {
   return notifySyncCycleAlerts({ newAudits, fallbackWeekEndDate });
 }
 
-// Load details for a selected week (Instant 0ms from cache, or fetch)
+let activeWeekFetchController = null;
+
+// Load details for a selected week (Instant 0ms from cache, or fetch with AbortController cancellation)
 async function loadWeekDetails(weekEndDate, forceRefresh = false, suppressNotify = false) {
   if (!weekEndDate) return;
+
+  // Cancel any stale in-flight week fetch when user steps rapidly across weeks
+  if (activeWeekFetchController) {
+    try { activeWeekFetchController.abort(); } catch (e) {}
+    activeWeekFetchController = null;
+  }
 
   // Start each week view with all day accordions collapsed by default
   expandedRows.clear();
@@ -1188,10 +1196,14 @@ async function loadWeekDetails(weekEndDate, forceRefresh = false, suppressNotify
     return;
   }
 
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  activeWeekFetchController = controller;
   try {
-    const res = await fetch(`/api/weeks/${encodeURIComponent(weekEndDate)}`);
+    const fetchOpts = controller ? { signal: controller.signal } : {};
+    const res = await fetch(`/api/weeks/${encodeURIComponent(weekEndDate)}`, fetchOpts);
     if (!res.ok) throw new Error('Week not found');
     const data = await res.json();
+    if (controller && activeWeekFetchController !== controller) return;
 
     // Detect if any new completed daily timecard or Option Day appeared in an already-known week
     const activeShifts = (data.shifts || []).filter(
@@ -1219,7 +1231,12 @@ async function loadWeekDetails(weekEndDate, forceRefresh = false, suppressNotify
     currentWeekData = data;
     renderWeek(data);
   } catch (err) {
+    if (err && err.name === 'AbortError') return;
     console.error('Failed to load week details:', err);
+  } finally {
+    if (controller && activeWeekFetchController === controller) {
+      activeWeekFetchController = null;
+    }
   }
 }
 
@@ -1889,7 +1906,8 @@ async function startLoginFlow() {
   stageTitle.textContent = 'Awaiting Portal Login';
   statusMsg.textContent = 'Opening portal sign-in...';
   syncDetails.textContent = 'Complete sign-in & 2FA in window';
-  progressBar.style.width = '15%';
+  if (window.TvcUi) window.TvcUi.setProgress(progressBar, 15);
+  else if (progressBar.style && progressBar.style.setProperty) progressBar.style.setProperty('--progress', '15%');
   percentBadge.textContent = 'Auth';
   syncBtn.disabled = true;
   syncIcon.classList.add('fa-spin');
@@ -2006,7 +2024,8 @@ async function triggerSync(headless = true, maxWeeks = 0, syncTimeoff = true, si
       ? 'Opening login window upfront...'
       : (isCurrentWeekOnly ? 'Refreshing Current Week Only...' : 'Syncing All 8+ Weeks...');
     percentBadge.textContent = '10%';
-    progressBar.style.width = '10%';
+    if (window.TvcUi) window.TvcUi.setProgress(progressBar, 10);
+    else if (progressBar.style && progressBar.style.setProperty) progressBar.style.setProperty('--progress', '10%');
     statusMsg.textContent = !headless
       ? 'Please enter your credentials and 2FA...'
       : (isCurrentWeekOnly
@@ -2061,7 +2080,8 @@ async function checkSyncStatus() {
 
     if (!isSilentSync) {
       const pct = Math.max(5, Math.min(100, data.percent || 0));
-      progressBar.style.width = `${pct}%`;
+      if (window.TvcUi) window.TvcUi.setProgress(progressBar, pct);
+      else if (progressBar.style && progressBar.style.setProperty) progressBar.style.setProperty('--progress', `${pct}%`);
       percentBadge.textContent = `${pct}%`;
 
       if (data.stage) stageTitle.textContent = data.stage;
@@ -2095,7 +2115,8 @@ async function checkSyncStatus() {
           (data.latest_log && data.latest_log.status === 'SUCCESS') ||
           (!data.requires_login && (data.percent >= 100 || String(data.stage || '').toLowerCase().includes('complete')));
         if (isCleanSuccess) {
-          progressBar.style.width = '100%';
+          if (window.TvcUi) window.TvcUi.setProgress(progressBar, 100);
+          else if (progressBar.style && progressBar.style.setProperty) progressBar.style.setProperty('--progress', '100%');
           percentBadge.textContent = '100%';
           stageTitle.textContent = 'Sync Complete!';
           statusMsg.textContent = (data.latest_log && data.latest_log.message) || data.message || 'Sync complete!';
@@ -2574,7 +2595,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     refreshOtaModalInfo();
     refreshCloudSyncUI();
     applyOtaModalPlatformVisibility();
-    if (otaModal) otaModal.classList.remove('hidden');
+    if (window.TvcModal) window.TvcModal.open(otaModal);
+    else if (otaModal) otaModal.classList.remove('hidden');
   };
 
   const footerVersionBtn = document.getElementById('footerVersionBadge');
@@ -2588,23 +2610,24 @@ document.addEventListener('DOMContentLoaded', async () => {
     });
   }
 
-  const closeOtaModal = () => {
-    if (otaModal) otaModal.classList.add('hidden');
-  };
-
-  if (closeOtaModalBtn) {
-    closeOtaModalBtn.addEventListener('click', closeOtaModal);
-  }
-  if (otaModal) {
-    otaModal.addEventListener('click', (e) => {
-      if (e.target === otaModal) closeOtaModal();
+  if (window.TvcModal) {
+    window.TvcModal.bind(otaModal, closeOtaModalBtn);
+  } else {
+    const closeOtaModal = () => {
+      if (otaModal) otaModal.classList.add('hidden');
+    };
+    if (closeOtaModalBtn) closeOtaModalBtn.addEventListener('click', closeOtaModal);
+    if (otaModal) {
+      otaModal.addEventListener('click', (e) => {
+        if (e.target === otaModal) closeOtaModal();
+      });
+    }
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && otaModal && !otaModal.classList.contains('hidden')) {
+        closeOtaModal();
+      }
     });
   }
-  document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && otaModal && !otaModal.classList.contains('hidden')) {
-      closeOtaModal();
-    }
-  });
   applyOtaModalPlatformVisibility();
 
   if (otaModalCheckBtn) {

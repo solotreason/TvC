@@ -783,17 +783,13 @@ final class PortalHelper {
             int flags = PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE;
             PendingIntent pendingIntent = PendingIntent.getActivity(context, notifId, intent, flags);
 
-            Notification.Builder publicBuilder = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
-                    ? new Notification.Builder(context, NOTIFICATION_CHANNEL_ID)
-                    : new Notification.Builder(context);
+            Notification.Builder publicBuilder = new Notification.Builder(context, NOTIFICATION_CHANNEL_ID);
             publicBuilder.setSmallIcon(R.drawable.ic_stat_tvc)
                     .setColor(0xFFF59E0B)
                     .setContentTitle("TvC Timecard")
                     .setContentText("New timecard activity available. Unlock to view.");
 
-            Notification.Builder builder = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
-                    ? new Notification.Builder(context, NOTIFICATION_CHANNEL_ID)
-                    : new Notification.Builder(context);
+            Notification.Builder builder = new Notification.Builder(context, NOTIFICATION_CHANNEL_ID);
 
             builder.setSmallIcon(R.drawable.ic_stat_tvc)
                     .setColor(0xFFF59E0B)

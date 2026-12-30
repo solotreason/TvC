@@ -1029,6 +1029,108 @@ function runScenario(hasAndroidNative) {
         self.assertEqual(results["webRes"]["firstPass"]["browser"], 1)
         self.assertEqual(results["webRes"]["secondPass"]["browser"], 1)
 
+    def test_corrections_viewer_date_matching_and_editor_resolution(self):
+        import json
+        import shutil
+        import subprocess
+
+        root_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        app_js_path = os.path.join(root_dir, "static", "app.js")
+        node_bin = shutil.which("node")
+        self.assertIsNotNone(node_bin)
+
+        harness = r"""
+const fs = require('fs');
+const vm = require('vm');
+const code = fs.readFileSync(process.argv[1], 'utf8');
+const startIdx = code.indexOf('function findModifierForAuditLog(');
+const endIdx = code.indexOf('function renderAuditHistoryForCurrentWeek(');
+const fnSrc = code.slice(startIdx, endIdx);
+const sandbox = {
+  allCorrectionsList: [
+    { timestamp: '02 Dec 2026 21:35', item: 'Start Time', old_val: '16:30', new_val: '16:15', edited_by: 'more_vert' },
+    { timestamp: '02 Dec 2026 21:35', item: 'Start Time', old_val: '16:30', new_val: '16:15', edited_by: 'Ali, Syed' }
+  ]
+};
+vm.createContext(sandbox);
+vm.runInContext(fnSrc, sandbox);
+const matched = sandbox.findModifierForAuditLog({ date: '2026-12-02', week_end_date: '2026-12-05', field_changed: 'Start Time' });
+const unmatched = sandbox.findModifierForAuditLog({ date: '2026-11-10', week_end_date: '2026-11-14', field_changed: 'Start Time' });
+console.log(JSON.stringify({ matched, unmatched }));
+"""
+        proc = subprocess.run([node_bin, "-e", harness, app_js_path], capture_output=True, text=True, timeout=15, check=True)
+        res = json.loads(proc.stdout.strip().splitlines()[-1])
+        self.assertIsNotNone(res["matched"])
+        self.assertEqual(res["matched"]["edited_by"], "Ali, Syed")
+        self.assertIsNone(res["unmatched"])
+
+    def test_android_bridge_smart_skip_and_corrections_scoping(self):
+        import json
+        import shutil
+        import subprocess
+
+        root_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        bridge_path = os.path.join(root_dir, "static", "android_bridge.js")
+        node_bin = shutil.which("node")
+        self.assertIsNotNone(node_bin)
+
+        harness = r"""
+const fs = require('fs');
+const vm = require('vm');
+const code = fs.readFileSync(process.argv[1], 'utf8');
+const store = {};
+const ls = {
+  getItem: (k) => (k in store ? store[k] : null),
+  setItem: (k, v) => { store[k] = String(v); },
+  removeItem: (k) => { delete store[k]; }
+};
+const sandbox = {
+  window: { AndroidNative: {}, location: { hostname: 'appassets.local' }, fetch: () => Promise.resolve({ ok: true, json: async () => ({}) }) },
+  localStorage: ls,
+  console,
+  Date, JSON, Set, Map, Array, Object, Number, String, RegExp, Math, Error, isNaN, parseInt, parseFloat, encodeURIComponent, decodeURIComponent
+};
+sandbox.globalThis = sandbox.window;
+sandbox.self = sandbox.window;
+sandbox.window.localStorage = ls;
+vm.createContext(sandbox);
+vm.runInContext(code, sandbox);
+
+const bridge = sandbox.window.TimecardBridge;
+// 1. Time Off cooldown: should not skip initially when empty
+const skipBefore = bridge.shouldSkipTimeoffSync();
+// Seed DB + Vault with 1 unresolved audit on 2026-12-02 and 1 entitlement
+const dbObj = {
+  weeks: [{ week_end_date: '2026-12-05', status: 'Final' }, { week_end_date: '2026-11-28', status: 'Final' }],
+  week_details: {
+    '2026-12-05': { shifts: [{ date: '2026-12-02' }] },
+    '2026-11-28': { shifts: [{ date: '2026-11-25' }] }
+  },
+  entitlements: [{ title: 'Vacation', available_time: 40 }],
+  audit_logs: [{ week_end_date: '2026-12-05', date: '2026-12-02', field_changed: 'Start Time' }],
+  corrections: []
+};
+ls.setItem('timecard_ondevice_db_v4', JSON.stringify(dbObj));
+ls.setItem('tvc_permanent_archive_v1', JSON.stringify(dbObj));
+ls.setItem('tvc_last_timeoff_sync_ms', String(Date.now()));
+
+const skipAfter = bridge.shouldSkipTimeoffSync();
+const neededBefore = JSON.parse(bridge.getDatesNeedingCorrectionsJson('2026-12-05'));
+bridge.ingestCorrectionsJson(JSON.stringify([{ timestamp: '02 Dec 2026 21:35', item: 'Start Time', old_val: '16:30', new_val: '16:15', edited_by: 'Ali, Syed' }]));
+const neededAfter = JSON.parse(bridge.getDatesNeedingCorrectionsJson('2026-12-05'));
+const finalPass1 = JSON.parse(bridge.getSyncedFinalWeekDatesJson());
+const finalPass2 = JSON.parse(bridge.getSyncedFinalWeekDatesJson());
+console.log(JSON.stringify({ skipBefore, skipAfter, neededBefore, neededAfter, finalPass1, finalPass2 }));
+"""
+        proc = subprocess.run([node_bin, "-e", harness, bridge_path], capture_output=True, text=True, timeout=15, check=True)
+        res = json.loads(proc.stdout.strip().splitlines()[-1])
+        self.assertEqual(res["skipBefore"], "0")
+        self.assertEqual(res["skipAfter"], "1")
+        self.assertIn("2026-12-02", res["neededBefore"])
+        self.assertEqual(res["neededAfter"], [])
+        self.assertEqual(res["finalPass1"], ["2026-11-28"])
+        self.assertEqual(res["finalPass2"], ["2026-12-05", "2026-11-28"])
+
     @classmethod
     def tearDownClass(cls):
         conn = get_connection()

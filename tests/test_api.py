@@ -457,11 +457,12 @@ class TestAppEndpoints(unittest.TestCase):
         self.assertEqual(res_ok.status_code, 200)
         self.assertEqual(res_ok.json().get("statement_id"), "394860150")
 
-        # 2. FontAwesome stylesheet in static/index.html must NOT use CSP-blocked inline onload=
+        # 2. Icons in static/index.html must be 100% self-hosted (/static/icons.js) with zero external CDN or CSP-blocked onload=
         root_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         with open(os.path.join(root_dir, "static", "index.html"), "r", encoding="utf-8") as f:
             html_src = f.read()
-        self.assertIn("font-awesome/6.5.1/css/all.min.css", html_src)
+        self.assertIn("/static/icons.js", html_src)
+        self.assertNotIn("cdnjs.cloudflare.com", html_src)
         self.assertNotIn('onload="this.media=', html_src)
 
     def test_pay_code_audit_and_no_false_meal_audit_on_clockout(self):

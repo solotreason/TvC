@@ -53,6 +53,8 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
@@ -75,8 +77,8 @@ public class MainActivity extends Activity {
     private static final String PREF_DAYFORCE_HISTORY_SYNCED = "dayforce_history_synced_v4";
     private static final String PREF_LAST_DAYFORCE_CHECK_MS = "last_dayforce_check_ms_v4";
     private static final long DAYFORCE_RECHECK_COOLDOWN_MS = 12L * 60L * 60L * 1000L;
-    private static final long APP_BASE_BUILD = 2026122901L;
-    private static final String APP_BASE_VERSION = "2.25.0";
+    private static final long APP_BASE_BUILD = 2026122903L;
+    private static final String APP_BASE_VERSION = "2.26.0";
 
     private static final int MAX_ZIP_ENTRIES = 256;
     private static final long MAX_ZIP_TOTAL_BYTES = 50L * 1024L * 1024L;
@@ -88,6 +90,7 @@ public class MainActivity extends Activity {
     private LinearLayout loginOverlayContainer;
     private TextView loginOverlayTitle;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private final ExecutorService bgExecutor = Executors.newSingleThreadExecutor();
 
     private boolean isSyncRunning = false;
     private boolean isInteractiveLoginMode = false;
@@ -947,7 +950,7 @@ public class MainActivity extends Activity {
         if (!isOtaCheckRunning.compareAndSet(false, true)) {
             return;
         }
-        new Thread(() -> {
+        bgExecutor.execute(() -> {
             try {
                 String repo = getActiveGitHubRepo();
                 long nowTs = System.currentTimeMillis();
@@ -1215,7 +1218,7 @@ public class MainActivity extends Activity {
             } finally {
                 isOtaCheckRunning.set(false);
             }
-        }).start();
+        });
     }
 
     private int dpToPx(int dp) {
@@ -1283,7 +1286,7 @@ public class MainActivity extends Activity {
                             .remove(PortalHelper.PREF_SESSION_EXPIRED_NOTIFIED)
                             .apply();
                 } catch (Exception ignored) {}
-                new Thread(() -> {
+                bgExecutor.execute(() -> {
                     try {
                         JSONObject cfg = new JSONObject(PortalHelper.getCloudSyncConfigPublicJson(MainActivity.this));
                         if (cfg.optBoolean("configured", false)) {
@@ -1298,7 +1301,7 @@ public class MainActivity extends Activity {
                             });
                         }
                     } catch (Exception ignored) {}
-                }).start();
+                });
             }
         });
     }
@@ -3076,7 +3079,7 @@ public class MainActivity extends Activity {
             );
         }
 
-        new Thread(() -> {
+        bgExecutor.execute(() -> {
             File apkFile = ApkFileProvider.getApkUpdateFile(MainActivity.this);
             try {
                 String repo = getActiveGitHubRepo();
@@ -3170,7 +3173,7 @@ public class MainActivity extends Activity {
                 isApkDownloading = false;
                 mainHandler.post(() -> Toast.makeText(MainActivity.this, "APK update failed: " + e.getMessage(), Toast.LENGTH_LONG).show());
             }
-        }).start();
+        });
     }
 
     private long lastAutoOtaCheckMs = 0L;
@@ -3211,6 +3214,7 @@ public class MainActivity extends Activity {
         }
         cancelSyncWatchdog();
         mainHandler.removeCallbacksAndMessages(null);
+        bgExecutor.shutdownNow();
         try {
             if (scraperWebView != null) {
                 scraperWebView.stopLoading();
@@ -3300,7 +3304,7 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void saveArchiveJson(final String jsonInput) {
             if (jsonInput == null || jsonInput.trim().isEmpty()) return;
-            new Thread(() -> PortalHelper.mergeAndSaveArchiveJsonSync(MainActivity.this, jsonInput)).start();
+            bgExecutor.execute(() -> PortalHelper.mergeAndSaveArchiveJsonSync(MainActivity.this, jsonInput));
         }
 
         @JavascriptInterface
@@ -3475,7 +3479,7 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public void runCloudVaultSyncNow() {
-            new Thread(() -> {
+            bgExecutor.execute(() -> {
                 String resJson = PortalHelper.syncWithCloudVault(MainActivity.this);
                 mainHandler.post(() -> {
                     if (dashboardWebView != null) {
@@ -3485,7 +3489,7 @@ public class MainActivity extends Activity {
                         );
                     }
                 });
-            }).start();
+            });
         }
     }
 }

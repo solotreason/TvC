@@ -11,14 +11,9 @@
   <link rel="alternate icon" type="image/png" href="/static/favicon.png">
   <link rel="apple-touch-icon" href="/static/icon-192.png">
   <title>TvC - Timecard Viewer</title>
-  <!-- Precompiled Tailwind CSS (25 KB static build — zero runtime eval) -->
-  <link rel="stylesheet" href="/static/tailwind.css?v=2026122902">
-  <!-- FontAwesome Icons (Subresource Integrity verified, CSP-compliant) -->
-  <link rel="preconnect" href="https://cdnjs.cloudflare.com" crossorigin>
-  <link id="faStylesheet" rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css"
-    integrity="sha512-DTOQO9RWCH3ppGqcWaEA1BIZOC6xxalwEsw9c2QQeAIftl+Vegovlnee1c9QX4TctnWMn13TZye+giMm8e2LwA=="
-    crossorigin="anonymous" referrerpolicy="no-referrer">
-  <link rel="stylesheet" href="/static/styles.css?v=2026122902">
+  <!-- Precompiled Tailwind CSS (25 KB static build — zero runtime eval, zero external CDN) -->
+  <link rel="stylesheet" href="/static/tailwind.css?v=2026122903">
+  <link rel="stylesheet" href="/static/styles.css?v=2026122903">
 </head>
 
 <body class="h-full flex flex-col font-sans bg-[#f8f9fa] text-[#212529] antialiased">
@@ -171,7 +166,7 @@
     </div>
 
     <!-- Background Sync Progression Bar Card -->
-    <div id="statusBanner"
+    <div id="statusBanner" role="status" aria-live="polite"
       class="hidden rounded-lg border border-[#dee2e6] bg-white p-3.5 sm:p-4 shadow-sm space-y-2.5 transition-all">
       <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
         <div class="flex items-center gap-2">
@@ -192,8 +187,7 @@
       <!-- Progression Bar Track & Fill -->
       <div class="w-full bg-[#e9ecef] rounded-full h-2.5 overflow-hidden border border-[#dee2e6]">
         <div id="syncProgressBar"
-          class="bg-gradient-to-r from-[#f59e0b] to-[#d97706] h-2.5 rounded-full transition-all duration-300 ease-out"
-          style="width: 0%"></div>
+          class="bg-gradient-to-r from-[#f59e0b] to-[#d97706] h-2.5 rounded-full transition-all duration-300 ease-out"></div>
       </div>
 
       <div class="flex items-center justify-between text-[11px] text-[#6c757d]">
@@ -510,7 +504,7 @@
   </footer>
 
   <!-- Paycheck Statement Detail Modal (Opened from Archive -> View Paycheck) -->
-  <div id="paycheckModal" class="hidden fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-2 sm:p-4">
+  <div id="paycheckModal" role="dialog" aria-modal="true" aria-labelledby="paycheckModalTitle" class="hidden fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-2 sm:p-4">
     <div id="paycheckModalCard" class="bg-white rounded-xl shadow-2xl max-w-4xl w-[96vw] sm:w-full max-h-[92vh] flex flex-col overflow-hidden border border-[#dee2e6]">
       <div class="bg-[#1e293b] text-white px-4 py-3 flex items-center justify-between shrink-0">
         <div class="flex items-center gap-2">
@@ -527,7 +521,7 @@
   </div>
 
   <!-- OTA Settings & Update Status Modal -->
-  <div id="otaModal" class="hidden fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+  <div id="otaModal" role="dialog" aria-modal="true" aria-label="App Updates and Cloud Vault" class="hidden fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
     <div class="bg-white rounded-xl shadow-2xl max-w-sm w-full overflow-hidden border border-[#dee2e6]">
       <div class="bg-[#1e293b] text-white px-4 py-3 flex items-center justify-between">
         <div class="flex items-center gap-2">
@@ -545,15 +539,15 @@
         <div class="bg-[#f8f9fa] rounded-lg p-3 border border-[#dee2e6] space-y-1.5">
           <div class="flex justify-between">
             <span class="text-[#6c757d]">Installed Version:</span>
-            <span class="font-bold text-[#1e293b]" id="otaModalVersion">v2.25.1</span>
+            <span class="font-bold text-[#1e293b]" id="otaModalVersion">v2.26.0</span>
           </div>
           <div class="flex justify-between">
             <span class="text-[#6c757d]">Web Bundle Build:</span>
-            <span class="font-mono text-[#1e293b]" id="otaModalBuild">2026122902</span>
+            <span class="font-mono text-[#1e293b]" id="otaModalBuild">2026122903</span>
           </div>
           <div class="flex justify-between">
             <span class="text-[#6c757d]">Native APK Build:</span>
-            <span class="font-mono text-[#1e293b]" id="otaModalApkBuild">2026122901</span>
+            <span class="font-mono text-[#1e293b]" id="otaModalApkBuild">2026122903</span>
           </div>
           <div class="flex justify-between">
             <span class="text-[#6c757d]">GitHub Repository:</span>
@@ -668,12 +662,14 @@
 
     <div class="px-4 py-3 border-t border-[#dee2e6] bg-[#f8f9fa] text-[11px] text-[#6c757d] flex items-center justify-between shrink-0">
       <span>TvC Timecard Viewer</span>
-      <span id="sidebarVersionBadge" class="font-mono font-semibold text-[#495057]">v2.25.1</span>
+      <span id="sidebarVersionBadge" class="font-mono font-semibold text-[#495057]">v2.26.0</span>
     </div>
   </aside>
 
-  <script src="/static/android_bridge.js?v=2026122902"></script>
-  <script src="/static/app.js?v=2026122902"></script>
+  <script src="/static/icons.js?v=2026122903"></script>
+  <script src="/static/modal_manager.js?v=2026122903"></script>
+  <script src="/static/android_bridge.js?v=2026122903"></script>
+  <script src="/static/app.js?v=2026122903"></script>
 </body>
 
 </html>

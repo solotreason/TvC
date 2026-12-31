@@ -10,7 +10,7 @@ on:
 
 jobs:
   verify:
-    name: Syntax, Compile & Unit Tests
+    name: Syntax, Lint & Unit Tests
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -27,15 +27,21 @@ jobs:
         with:
           node-version: "20"
 
-      - name: Install Python dependencies
+      - name: Install Python dependencies & ruff
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -r requirements.txt httpx pyyaml
+          python -m pip install -r requirements.txt httpx pyyaml ruff
+
+      - name: Lint Python with ruff
+        run: |
+          ruff check run.py backend scripts tests --select E9,F63,F7,F82
 
       - name: Check JS syntax
         run: |
           node --check static/icons.js
           node --check static/modal_manager.js
+          node --check static/paychecks_ui.js
+          node --check static/ota_cloud.js
           node --check static/android_bridge.js
           node --check static/app.js
           node --check static/sw.js
@@ -47,3 +53,26 @@ jobs:
       - name: Run unit tests
         run: |
           python -m unittest discover tests -v
+
+  android-compile:
+    name: Android Java Compile Gate
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Configure Android SDK
+        run: |
+          ANDROID_HOME="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          printf 'sdk.dir=%s\n' "$ANDROID_HOME" > android/local.properties
+
+      - name: Compile Android Java sources (zero-error check)
+        run: |
+          chmod +x android/gradlew
+          (cd android && ./gradlew compileReleaseJavaWithJavac --no-daemon --console=plain)

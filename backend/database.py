@@ -898,6 +898,19 @@ _ARCHIVE_FILE_LOCK = threading.Lock()
 def _write_archive_vault_atomic(payload: Dict[str, Any]) -> None:
     with _ARCHIVE_FILE_LOCK:
         os.makedirs(os.path.dirname(ARCHIVE_FILE), mode=0o700, exist_ok=True)
+        # Maintain a rolling .bak copy of the last known-good archive before replacing primary
+        bak_path = f"{ARCHIVE_FILE}.bak"
+        if os.path.isfile(ARCHIVE_FILE) and os.path.getsize(ARCHIVE_FILE) > 2:
+            try:
+                with open(ARCHIVE_FILE, "rb") as src_fp:
+                    prev_bytes = src_fp.read()
+                bak_fd = os.open(bak_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+                with os.fdopen(bak_fd, "wb") as bak_fp:
+                    bak_fp.write(prev_bytes)
+                    bak_fp.flush()
+            except Exception as bak_ex:
+                logger.debug("Rolling archive backup skipped: %s", type(bak_ex).__name__)
+
         tmp_path = f"{ARCHIVE_FILE}.tmp"
         fd = os.open(tmp_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         try:
@@ -923,7 +936,7 @@ def _write_archive_vault_atomic(payload: Dict[str, Any]) -> None:
 def load_archive_vault() -> Dict[str, Any]:
     """
     Reads the permanent archive vault file (cached in memory by path + mtime_ns + size).
-    If not present or running on a new machine, checks MongoDB cloud vault to restore history automatically.
+    Automatically recovers from rolling .bak backup if primary JSON is ever truncated/corrupted.
     """
     if os.path.exists(ARCHIVE_FILE):
         try:
@@ -938,7 +951,18 @@ def load_archive_vault() -> Dict[str, Any]:
                     _ARCHIVE_VAULT_CACHE["data"] = data
                     return data
         except Exception as ex:
-            print(f"[ArchiveVault] Failed reading local archive vault: {type(ex).__name__}")
+            logger.warning("[ArchiveVault] Failed reading primary archive vault (%s); checking .bak backup", type(ex).__name__)
+            bak_path = f"{ARCHIVE_FILE}.bak"
+            if os.path.isfile(bak_path):
+                try:
+                    with open(bak_path, "r", encoding="utf-8") as bf:
+                        bak_data = json.load(bf)
+                    if isinstance(bak_data, dict):
+                        _write_archive_vault_atomic(bak_data)
+                        logger.info("[ArchiveVault] Recovered archive vault from rolling .bak backup.")
+                        return bak_data
+                except Exception as bak_err:
+                    logger.warning("[ArchiveVault] Rolling .bak recovery also failed: %s", type(bak_err).__name__)
 
     if "test_timecard.db" not in DB_FILE:
         try:
@@ -951,7 +975,7 @@ def load_archive_vault() -> Dict[str, Any]:
                     _write_archive_vault_atomic(cloud_doc)
                     return cloud_doc
         except Exception as ex:
-            print(f"[ArchiveVault] Cloud fallback unavailable: {type(ex).__name__}")
+            logger.debug("[ArchiveVault] Cloud fallback unavailable: %s", type(ex).__name__)
 
     return {"archived_weeks": [], "week_details": {}, "audit_logs": [], "corrections": [], "paychecks": []}
 

@@ -238,6 +238,74 @@ class TestDesktopCloudSyncRoute(unittest.TestCase):
         self.assertNotIn("token", body)
         self.assertNotIn("passphrase", body)
 
+    def test_health_endpoint_and_hardened_headers(self):
+        client = TestClient(desktop_app)
+        res = client.get("/api/health")
+        self.assertEqual(res.status_code, 200)
+        body = res.json()
+        self.assertTrue(body["ok"])
+        self.assertTrue(body["db_ok"])
+        self.assertTrue(body["vault_ok"])
+        self.assertGreaterEqual(body["schema_version"], 1)
+        self.assertEqual(res.headers.get("cross-origin-opener-policy"), "same-origin")
+        self.assertEqual(res.headers.get("cross-origin-resource-policy"), "same-origin")
+        self.assertEqual(res.headers.get("x-permitted-cross-domain-policies"), "none")
+        self.assertIn("no-store", res.headers.get("cache-control", ""))
+
+    def test_cross_device_vault_conflict_merge_preserves_both_sides(self):
+        from backend.cloud_sync_client import _merge_vault_dicts
+
+        local_v = {
+            "emp_id": "1234567",
+            "archived_weeks": [{"week_end_date": "2026-12-26", "gross_pay": 1100.0}],
+            "week_details": {"2026-12-26": {"shifts": [{"date": "2026-12-22"}]}},
+            "audit_logs": [{"week_end_date": "2026-12-26", "date": "2026-12-22", "field_name": "start_time", "old_value": "16:00", "new_value": "16:15"}],
+            "corrections": [{"timestamp": "22 Dec 2026 21:00", "item": "Start Time", "old_val": "16:00", "new_val": "16:15", "edited_by": "Ali, Syed"}],
+            "paychecks": [{"statement_id": "P1", "pay_date": "2026-12-24", "gross_pay": 1100.0, "details": {"has_snapshot": True}}],
+        }
+        remote_v = {
+            "emp_id": "1234567",
+            "archived_weeks": [{"week_end_date": "2026-12-19", "gross_pay": 980.0}],
+            "week_details": {"2026-12-19": {"shifts": [{"date": "2026-12-15"}]}},
+            "audit_logs": [{"week_end_date": "2026-12-19", "date": "2026-12-15", "field_name": "end_time", "old_value": "20:00", "new_value": "20:30"}],
+            "corrections": [{"timestamp": "22 Dec 2026 21:00", "item": "Start Time", "old_val": "16:00", "new_val": "16:15", "edited_by": "more_vert"}],
+            "paychecks": [{"statement_id": "P2", "pay_date": "2026-12-17", "gross_pay": 980.0, "details": {}}],
+        }
+        merged = _merge_vault_dicts(local_v, remote_v)
+        self.assertEqual([w["week_end_date"] for w in merged["archived_weeks"]], ["2026-12-26", "2026-12-19"])
+        self.assertEqual(len(merged["audit_logs"]), 2)
+        self.assertEqual({p["statement_id"] for p in merged["paychecks"]}, {"P1", "P2"})
+        # Named editor from local must win over stale 'more_vert' from remote
+        self.assertEqual(merged["corrections"][0]["edited_by"], "Ali, Syed")
+
+    def test_archive_vault_rolling_bak_recovery(self):
+        import tempfile
+        import backend.database as db
+
+        with tempfile.TemporaryDirectory() as tmp:
+            fake_archive = os.path.join(tmp, "timecard_archive.json")
+            orig_archive = db.ARCHIVE_FILE
+            try:
+                db.ARCHIVE_FILE = fake_archive
+                db._ARCHIVE_VAULT_CACHE["key"] = None
+                db._ARCHIVE_VAULT_CACHE["data"] = None
+                good_v1 = {"archived_weeks": [{"week_end_date": "2026-12-19"}], "week_details": {}, "audit_logs": [], "corrections": [], "paychecks": []}
+                good_v2 = {"archived_weeks": [{"week_end_date": "2026-12-26"}], "week_details": {}, "audit_logs": [], "corrections": [], "paychecks": []}
+                db._write_archive_vault_atomic(good_v1)
+                db._write_archive_vault_atomic(good_v2)
+                self.assertTrue(os.path.isfile(fake_archive + ".bak"))
+                # Corrupt primary archive file and verify automatic recovery from .bak
+                with open(fake_archive, "w", encoding="utf-8") as f:
+                    f.write("{truncated-corrupt-json")
+                db._ARCHIVE_VAULT_CACHE["key"] = None
+                db._ARCHIVE_VAULT_CACHE["data"] = None
+                recovered = db.load_archive_vault()
+                self.assertEqual(recovered["archived_weeks"][0]["week_end_date"], "2026-12-19")
+            finally:
+                db.ARCHIVE_FILE = orig_archive
+                db._ARCHIVE_VAULT_CACHE["key"] = None
+                db._ARCHIVE_VAULT_CACHE["data"] = None
+
 
 if __name__ == "__main__":
     unittest.main()

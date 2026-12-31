@@ -11,7 +11,9 @@ import base64
 import hashlib
 import json
 import os
+import random
 import re
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -109,26 +111,41 @@ def _http_json(
     token: str,
     body_obj: Optional[Dict[str, Any]] = None,
     timeout: float = 15.0,
+    max_retries: int = 2,
 ) -> Tuple[int, Optional[Dict[str, Any]]]:
+    """HTTP JSON helper with bounded retry + jitter on transient 502/503/504 or network errors."""
     data = json.dumps(body_obj).encode("utf-8") if body_obj is not None else None
     headers = {
         "Authorization": f"Bearer {token}",
-        "User-Agent": "TvC-Desktop/2.20.0",
+        "User-Agent": "TvC-Desktop/2.27.0",
         "Accept": "application/json",
     }
     if data is not None:
         headers["Content-Type"] = "application/json"
-    req = urllib.request.Request(url, data=data, headers=headers, method=method)
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            raw = resp.read(14 * 1024 * 1024).decode("utf-8")
-            return resp.status, (json.loads(raw) if raw.strip() else {})
-    except urllib.error.HTTPError as e:
+
+    last_code = 0
+    for attempt in range(max_retries + 1):
+        req = urllib.request.Request(url, data=data, headers=headers, method=method)
         try:
-            e.close()
-        except Exception:
-            pass
-        return e.code, None
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                raw = resp.read(14 * 1024 * 1024).decode("utf-8")
+                return resp.status, (json.loads(raw) if raw.strip() else {})
+        except urllib.error.HTTPError as e:
+            last_code = e.code
+            try:
+                e.close()
+            except Exception:
+                pass
+            if e.code in (502, 503, 504) and attempt < max_retries:
+                time.sleep(0.5 * (2 ** attempt) + random.uniform(0.05, 0.25))
+                continue
+            return e.code, None
+        except urllib.error.URLError:
+            if attempt < max_retries:
+                time.sleep(0.5 * (2 ** attempt) + random.uniform(0.05, 0.25))
+                continue
+            return 0, None
+    return last_code, None
 
 
 def _merge_vault_dicts(local_vault: Dict[str, Any], remote_vault: Dict[str, Any]) -> Dict[str, Any]:

@@ -3,7 +3,7 @@
  * Provides 100% offline capability for iPhone (iOS PWA), Android, and desktop browsers.
  * Caches core application shell, styles, scripts, brand icons, and recent API responses.
  */
-const CACHE_NAME = 'tvc-timecard-b2026122903';
+const CACHE_NAME = 'tvc-timecard-b2026123001';
 
 const STATIC_PRECACHE = [
   '/',
@@ -12,6 +12,8 @@ const STATIC_PRECACHE = [
   '/static/tailwind.css',
   '/static/icons.js',
   '/static/modal_manager.js',
+  '/static/paychecks_ui.js',
+  '/static/ota_cloud.js',
   '/static/app.js',
   '/static/android_bridge.js',
   '/static/favicon.svg',

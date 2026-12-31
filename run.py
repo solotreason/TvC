@@ -198,11 +198,14 @@ def main():
     free_port(args.port)
 
     local_ip = get_local_ip()
+    if args.host == "0.0.0.0" and not os.environ.get("TVC_LOCAL_API_TOKEN"):
+        import secrets
+        os.environ["TVC_LOCAL_API_TOKEN"] = secrets.token_urlsafe(24)
     print("\n=======================================================")
     print("  TvC - Timecard Viewer is running!")
     print(f"  PC / Mac:      http://localhost:{args.port}")
     if args.host == "0.0.0.0" and local_ip != "127.0.0.1":
-        print(f"  LAN (Warning: unauthenticated): http://{local_ip}:{args.port}")
+        print(f"  LAN (Bearer token required): http://{local_ip}:{args.port}")
     print("=======================================================\n")
     uvicorn.run("backend.app:app", host=args.host, port=args.port, reload=False)
 

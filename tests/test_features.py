@@ -1131,6 +1131,19 @@ console.log(JSON.stringify({ skipBefore, skipAfter, neededBefore, neededAfter, f
         self.assertEqual(res["finalPass1"], ["2026-11-28"])
         self.assertEqual(res["finalPass2"], ["2026-12-05", "2026-11-28"])
 
+    def test_ota_update_manager_zip_slip_and_sha256_contracts(self):
+        root_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        ota_mgr_path = os.path.join(
+            root_dir, "android", "app", "src", "main", "java", "com", "timecard", "tracker", "OtaUpdateManager.java"
+        )
+        with open(ota_mgr_path, "r", encoding="utf-8") as f:
+            src = f.read()
+        self.assertIn("computeSha256Hex", src)
+        self.assertIn("MessageDigest.getInstance(\"SHA-256\")", src)
+        self.assertIn("extractZipSafely", src)
+        self.assertIn("Blocked Zip-Slip entry", src)
+        self.assertIn("getCanonicalPath()", src)
+
     @classmethod
     def tearDownClass(cls):
         conn = get_connection()

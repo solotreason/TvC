@@ -90,6 +90,13 @@ app = FastAPI(
 
 @app.middleware("http")
 async def add_security_and_cache_headers(request, call_next):
+    # Optional local API bearer token guard (auto-enabled when TVC_LOCAL_API_TOKEN is set, e.g. --host 0.0.0.0)
+    local_api_token = (os.environ.get("TVC_LOCAL_API_TOKEN") or "").strip()
+    if local_api_token and request.url.path.startswith("/api/") and request.url.path != "/api/health":
+        auth_hdr = (request.headers.get("authorization") or "").strip()
+        if auth_hdr != f"Bearer {local_api_token}":
+            return JSONResponse(status_code=401, content={"detail": "Valid Bearer token required"})
+
     # Origin/Referer-based CSRF protection on state-mutating requests
     if request.method in ("POST", "PUT", "PATCH", "DELETE"):
         req_host = (request.headers.get("host") or "").split(":")[0].lower()
@@ -110,10 +117,16 @@ async def add_security_and_cache_headers(request, call_next):
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["Referrer-Policy"] = "no-referrer"
     response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
+    response.headers["Cross-Origin-Opener-Policy"] = "same-origin"
+    response.headers["Cross-Origin-Resource-Policy"] = "same-origin"
+    response.headers["X-Permitted-Cross-Domain-Policies"] = "none"
+    if request.url.path.startswith("/api/"):
+        response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate"
+        response.headers["Pragma"] = "no-cache"
     response.headers["Content-Security-Policy"] = (
         "default-src 'self'; "
         "script-src 'self'; "
-        "style-src 'self' 'unsafe-inline'; "
+        "style-src 'self'; "
         "font-src 'self'; "
         "img-src 'self' data:; "
         "connect-src 'self'; "
@@ -144,6 +157,42 @@ class SyncRequest(BaseModel):
     max_weeks: int = Field(default=0, ge=0, le=52)  # 0 = All available weeks (8-10 weeks)
     headless: bool = True  # Run completely in background by default
     sync_timeoff: bool = True
+
+
+@app.get("/api/health")
+def health_check():
+    """Diagnostics probe verifying SQLite integrity, schema version, and local archive vault readability."""
+    from .database import get_connection
+    db_ok = False
+    schema_version = 0
+    try:
+        conn = get_connection()
+        try:
+            chk = conn.execute("PRAGMA quick_check;").fetchone()
+            db_ok = bool(chk and str(chk[0]).lower() == "ok")
+            ver_row = conn.execute("PRAGMA user_version;").fetchone()
+            schema_version = int(ver_row[0] or 0) if ver_row else 0
+        finally:
+            conn.close()
+    except Exception:
+        db_ok = False
+
+    vault_ok = False
+    try:
+        v = load_archive_vault()
+        vault_ok = isinstance(v, dict)
+    except Exception:
+        vault_ok = False
+
+    meta = get_ota_status()
+    return {
+        "ok": db_ok and vault_ok,
+        "db_ok": db_ok,
+        "schema_version": schema_version,
+        "vault_ok": vault_ok,
+        "version": str(meta.get("version", "")),
+        "build": int(meta.get("build", 0) or 0),
+    }
 
 
 @app.get("/api/weeks")

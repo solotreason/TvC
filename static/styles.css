@@ -16,9 +16,14 @@
   animation: tvc-spin 1s linear infinite;
 }
 
-/* CSS custom property progress bar fill */
+/* CSS custom property progress bar & paycheck zoom width */
 #syncProgressBar {
   width: var(--progress, 0%);
+}
+
+#paycheckStatementImg {
+  width: var(--zoom-width, 100%);
+  max-width: none;
 }
 
 /* Clean Light Theme Color Palette & Layout Styles */

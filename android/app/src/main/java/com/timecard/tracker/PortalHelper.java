@@ -1251,43 +1251,63 @@ final class PortalHelper {
     }
 
     private static CloudHttpResult httpCloudRequest(String method, String urlStr, String token, String jsonBody) throws Exception {
-        HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
-        conn.setRequestMethod(method);
-        conn.setConnectTimeout(15_000);
-        conn.setReadTimeout(25_000);
-        conn.setInstanceFollowRedirects(false);
-        conn.setRequestProperty("Authorization", "Bearer " + token);
-        conn.setRequestProperty("Accept", "application/json");
-        conn.setRequestProperty("User-Agent", "TvC-Android/2.20.0");
-        if (jsonBody != null) {
-            conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
-            conn.setDoOutput(true);
-            byte[] outBytes = jsonBody.getBytes(StandardCharsets.UTF_8);
-            try (OutputStream os = conn.getOutputStream()) {
-                os.write(outBytes);
-            }
-        }
-        int code = conn.getResponseCode();
-        InputStream is = (code >= 200 && code < 300) ? conn.getInputStream() : conn.getErrorStream();
-        String body = "";
-        if (is != null) {
+        final int maxRetries = 2;
+        Exception lastEx = null;
+        for (int attempt = 0; attempt <= maxRetries; attempt++) {
+            HttpURLConnection conn = null;
             try {
-                ByteArrayOutputStream baos = new ByteArrayOutputStream();
-                byte[] buf = new byte[8192];
-                int n;
-                int total = 0;
-                while ((n = is.read(buf)) != -1) {
-                    total += n;
-                    if (total > 16 * 1024 * 1024) break;
-                    baos.write(buf, 0, n);
+                conn = (HttpURLConnection) new URL(urlStr).openConnection();
+                conn.setRequestMethod(method);
+                conn.setConnectTimeout(15_000);
+                conn.setReadTimeout(25_000);
+                conn.setInstanceFollowRedirects(false);
+                conn.setRequestProperty("Authorization", "Bearer " + token);
+                conn.setRequestProperty("Accept", "application/json");
+                conn.setRequestProperty("User-Agent", "TvC-Android/2.27.0");
+                if (jsonBody != null) {
+                    conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+                    conn.setDoOutput(true);
+                    byte[] outBytes = jsonBody.getBytes(StandardCharsets.UTF_8);
+                    try (OutputStream os = conn.getOutputStream()) {
+                        os.write(outBytes);
+                    }
                 }
-                body = new String(baos.toByteArray(), StandardCharsets.UTF_8);
+                int code = conn.getResponseCode();
+                InputStream is = (code >= 200 && code < 300) ? conn.getInputStream() : conn.getErrorStream();
+                String body = "";
+                if (is != null) {
+                    try {
+                        ByteArrayOutputStream baos = new ByteArrayOutputStream();
+                        byte[] buf = new byte[8192];
+                        int n;
+                        int total = 0;
+                        while ((n = is.read(buf)) != -1) {
+                            total += n;
+                            if (total > 16 * 1024 * 1024) break;
+                            baos.write(buf, 0, n);
+                        }
+                        body = new String(baos.toByteArray(), StandardCharsets.UTF_8);
+                    } finally {
+                        try { is.close(); } catch (Exception ignored) {}
+                    }
+                }
+                if ((code == 502 || code == 503 || code == 504) && attempt < maxRetries) {
+                    try { Thread.sleep(500L * (1L << attempt) + (long) (Math.random() * 200)); } catch (InterruptedException ie) { Thread.currentThread().interrupt(); }
+                    continue;
+                }
+                return new CloudHttpResult(code, body);
+            } catch (Exception ex) {
+                lastEx = ex;
+                if (attempt < maxRetries) {
+                    try { Thread.sleep(500L * (1L << attempt) + (long) (Math.random() * 200)); } catch (InterruptedException ie) { Thread.currentThread().interrupt(); }
+                    continue;
+                }
+                throw ex;
             } finally {
-                try { is.close(); } catch (Exception ignored) {}
+                if (conn != null) conn.disconnect();
             }
         }
-        conn.disconnect();
-        return new CloudHttpResult(code, body);
+        throw lastEx != null ? lastEx : new RuntimeException("Cloud HTTP request failed");
     }
 
     static String syncWithCloudVault(Context context) {

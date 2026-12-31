@@ -18,6 +18,7 @@ from typing import Dict, Any, Optional, Callable
 
 logger = logging.getLogger("tvc.scraper")
 from playwright.sync_api import BrowserContext, Page, Route, sync_playwright
+from . import portal_selectors as SEL
 from .parser import parse_timecard_html
 from .timeoff_parser import parse_timeoff_html
 from .database import (
@@ -71,13 +72,22 @@ def _is_within_timeoff_cooldown(max_age_hours: float = 12.0) -> bool:
         return False
 
 
-def _mark_timeoff_synced():
+def _write_marker_atomic(marker_path: str):
+    """Atomically writes a timestamp marker file inside SESSION_DIR with restrictive permissions."""
     try:
-        os.makedirs(SESSION_DIR, mode=0o700, exist_ok=True)
-        with open(TIMEOFF_SYNC_MARKER_FILE, "w", encoding="utf-8") as f:
+        _ensure_session_dir()
+        tmp_path = f"{marker_path}.tmp"
+        fd = os.open(tmp_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.write(str(int(time.time())))
+            f.flush()
+        os.replace(tmp_path, marker_path)
     except Exception:
         pass
+
+
+def _mark_timeoff_synced():
+    _write_marker_atomic(TIMEOFF_SYNC_MARKER_FILE)
 
 
 def _get_dom_fragment(page: Page, selector: str) -> str:
@@ -209,12 +219,7 @@ def _has_legacy_paychecks_synced() -> bool:
 
 
 def _mark_legacy_paychecks_synced():
-    try:
-        os.makedirs(SESSION_DIR, exist_ok=True)
-        with open(LEGACY_SYNCED_MARKER_FILE, "w", encoding="utf-8") as f:
-            f.write(str(int(time.time())))
-    except Exception:
-        pass
+    _write_marker_atomic(LEGACY_SYNCED_MARKER_FILE)
 
 
 def _scrub_portal_url(text: Any) -> str:
@@ -230,28 +235,22 @@ def _ensure_session_dir():
 
 
 def _mark_authenticated():
-    try:
-        _ensure_session_dir()
-        with open(AUTH_MARKER_FILE, "w", encoding="utf-8") as f:
-            f.write(str(int(time.time())))
-    except Exception:
-        pass
+    _write_marker_atomic(AUTH_MARKER_FILE)
 
 
 def check_auth_status() -> Dict[str, Any]:
     """
-    Instant pre-flight check (~1ms) that checks the verified auth marker
-    and Chromium's SQLite cookie store without launching any browser processes.
+    Instant pre-flight check (~1ms) that verifies live non-expired SSO cookies
+    in Chromium's SQLite cookie store without launching any browser processes.
     """
-    if os.path.exists(AUTH_MARKER_FILE):
-        return {"logged_in": True, "message": "Logged In"}
-
     cookie_paths = [
         os.path.join(SESSION_DIR, "Default", "Network", "Cookies"),
         os.path.join(SESSION_DIR, "Default", "Cookies")
     ]
     cookie_file = next((p for p in cookie_paths if os.path.exists(p) and os.path.getsize(p) > 0), None)
     if not cookie_file:
+        if os.path.exists(AUTH_MARKER_FILE):
+            return {"logged_in": True, "message": "Logged In"}
         return {"logged_in": False, "message": "Not logged in (no session found)"}
 
     try:

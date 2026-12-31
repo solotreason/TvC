@@ -77,8 +77,8 @@ public class MainActivity extends Activity {
     private static final String PREF_DAYFORCE_HISTORY_SYNCED = "dayforce_history_synced_v4";
     private static final String PREF_LAST_DAYFORCE_CHECK_MS = "last_dayforce_check_ms_v4";
     private static final long DAYFORCE_RECHECK_COOLDOWN_MS = 12L * 60L * 60L * 1000L;
-    private static final long APP_BASE_BUILD = 2026122903L;
-    private static final String APP_BASE_VERSION = "2.26.0";
+    private static final long APP_BASE_BUILD = 2026123001L;
+    private static final String APP_BASE_VERSION = "2.27.0";
 
     private static final int MAX_ZIP_ENTRIES = 256;
     private static final long MAX_ZIP_TOTAL_BYTES = 50L * 1024L * 1024L;
@@ -169,50 +169,23 @@ public class MainActivity extends Activity {
     }
 
     private boolean isLegacyPaychecksSynced() {
-        try {
-            return getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
-                    .getBoolean(PREF_LEGACY_PAYCHECKS_SYNCED, false);
-        } catch (Exception ignored) {
-            return false;
-        }
+        return PaycheckSyncController.isLegacyPaychecksSynced(this);
     }
 
     private void markLegacyPaychecksSynced() {
-        try {
-            getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
-                    .edit()
-                    .putBoolean(PREF_LEGACY_PAYCHECKS_SYNCED, true)
-                    .apply();
-        } catch (Exception ignored) {}
+        PaycheckSyncController.markLegacyPaychecksSynced(this);
     }
 
     private boolean isDayforceHistorySynced() {
-        try {
-            return getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
-                    .getBoolean(PREF_DAYFORCE_HISTORY_SYNCED, false);
-        } catch (Exception ignored) {
-            return false;
-        }
+        return PaycheckSyncController.isDayforceHistorySynced(this);
     }
 
     private void markDayforceHistorySynced() {
-        try {
-            getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
-                    .edit()
-                    .putBoolean(PREF_DAYFORCE_HISTORY_SYNCED, true)
-                    .putLong(PREF_LAST_DAYFORCE_CHECK_MS, System.currentTimeMillis())
-                    .apply();
-        } catch (Exception ignored) {}
+        PaycheckSyncController.markDayforceHistorySynced(this);
     }
 
     private boolean isWithinDayforceCooldown() {
-        try {
-            long lastMs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
-                    .getLong(PREF_LAST_DAYFORCE_CHECK_MS, 0L);
-            return lastMs > 0L && (System.currentTimeMillis() - lastMs) < DAYFORCE_RECHECK_COOLDOWN_MS;
-        } catch (Exception ignored) {
-            return false;
-        }
+        return PaycheckSyncController.isWithinDayforceCooldown(this);
     }
 
     /**
@@ -667,22 +640,7 @@ public class MainActivity extends Activity {
     }
 
     private static String computeFileSha256(File file) throws Exception {
-        MessageDigest digest = MessageDigest.getInstance("SHA-256");
-        try (InputStream fis = new BufferedInputStream(new FileInputStream(file))) {
-            byte[] buf = new byte[8192];
-            int n;
-            while ((n = fis.read(buf)) > 0) {
-                digest.update(buf, 0, n);
-            }
-        }
-        byte[] hashBytes = digest.digest();
-        char[] hex = new char[hashBytes.length * 2];
-        for (int i = 0; i < hashBytes.length; i++) {
-            int v = hashBytes[i] & 0xFF;
-            hex[i * 2] = HEX_CHARS[v >>> 4];
-            hex[i * 2 + 1] = HEX_CHARS[v & 0x0F];
-        }
-        return new String(hex);
+        return OtaUpdateManager.computeSha256Hex(file);
     }
 
     private static boolean isValidSha256Hex(String sha256) {
@@ -1528,21 +1486,10 @@ public class MainActivity extends Activity {
     // Batch-expand all shift accordions and extract initial week + dropdown options
     private void extractInitialWeekAndQueueDropdown(final int generation) {
         if (!isSyncRunning || generation != syncGeneration) return;
-        String batchExpandJs = "(function(){" +
-                "try {" +
-                "  var lv = document.querySelector('.list-view');" +
-                "  if (lv && !lv.classList.contains('active')) lv.click();" +
-                "  document.querySelectorAll('tr.timecard-card').forEach(function(r){" +
-                "    if(!r.classList.contains('activeRow')) r.click();" +
-                "  });" +
-                "} catch(e) {}" +
-                "return 'EXPANDED';" +
-                "})();";
-
-        scraperWebView.evaluateJavascript(batchExpandJs, v -> {
+        scraperWebView.evaluateJavascript(ScraperScripts.BATCH_EXPAND_JS, v -> {
             mainHandler.postDelayed(() -> {
                 if (!isSyncRunning || generation != syncGeneration) return;
-                scraperWebView.evaluateJavascript("(function(){var el = document.querySelector('.timecard-wrapper'); return el ? el.outerHTML : (document.documentElement ? document.documentElement.outerHTML : '');})()", htmlJson -> {
+                scraperWebView.evaluateJavascript(ScraperScripts.EXTRACT_TIMECARD_WRAPPER_JS, htmlJson -> {
                     if (!isSyncRunning || generation != syncGeneration) return;
                     String rawHtml = unquoteJsString(htmlJson);
                     if (rawHtml == null || rawHtml.trim().isEmpty() || !rawHtml.contains("timecard-wrapper")) {
@@ -1772,20 +1719,10 @@ public class MainActivity extends Activity {
 
         final Runnable proceedToExpandAndIngest = () -> {
             if (!isSyncRunning || generation != syncGeneration) return;
-            String expandJs = "(function(){" +
-                    "try {" +
-                    "  var lv = document.querySelector('.list-view');" +
-                    "  if (lv && !lv.classList.contains('active')) lv.click();" +
-                    "  document.querySelectorAll('tr.timecard-card').forEach(function(r){" +
-                    "    if(!r.classList.contains('activeRow')) r.click();" +
-                    "  });" +
-                    "} catch(e) {}" +
-                    "return 'OK';" +
-                    "})();";
-            scraperWebView.evaluateJavascript(expandJs, v2 -> {
+            scraperWebView.evaluateJavascript(ScraperScripts.BATCH_EXPAND_JS, v2 -> {
                 mainHandler.postDelayed(() -> {
                     if (!isSyncRunning || generation != syncGeneration) return;
-                    scraperWebView.evaluateJavascript("(function(){var el = document.querySelector('.timecard-wrapper'); return el ? el.outerHTML : (document.documentElement ? document.documentElement.outerHTML : '');})()", htmlJson -> {
+                    scraperWebView.evaluateJavascript(ScraperScripts.EXTRACT_TIMECARD_WRAPPER_JS, htmlJson -> {
                         if (!isSyncRunning || generation != syncGeneration) return;
                         String rawHtml = unquoteJsString(htmlJson);
                         if (rawHtml != null && rawHtml.contains("timecard-wrapper")) {
@@ -1895,7 +1832,7 @@ public class MainActivity extends Activity {
             public void run() {
                 if (!isSyncRunning || generation != syncGeneration) return;
                 scraperWebView.evaluateJavascript(
-                        "(function(){var w = document.querySelector('.timeoff-wrapper'); var l = document.querySelector('#tovLoader, #toLoader'); var lv = !!(l && window.getComputedStyle(l).display !== 'none'); return (w && !lv) ? w.outerHTML : '';})()",
+                        ScraperScripts.TIMEOFF_READY_JS,
                         htmlJson -> {
                             if (!isSyncRunning || generation != syncGeneration) return;
                             String rawHtml = unquoteJsString(htmlJson);

@@ -2,7 +2,6 @@
 Unit and integration tests for Dayforce Paycheck parsing, SQLite + Permanent Vault
 storage, Timecard-vs-Paycheck reconciliation, and /api/paychecks endpoint.
 """
-import json
 import os
 import tempfile
 import unittest

@@ -27,7 +27,6 @@ import android.webkit.WebViewClient;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
-import org.json.JSONTokener;
 
 import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;

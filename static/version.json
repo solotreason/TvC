@@ -1,12 +1,12 @@
 {
-  "version": "2.27.0",
-  "build": 2026123001,
+  "version": "2.27.1",
+  "build": 2026123002,
   "min_apk_version": 1,
-  "release_notes": "10/10 engineering hardening: strict zero-inline-style CSP (style-src 'self'), COOP/CORP/no-store headers, /api/health probe, rolling .bak archive recovery, atomic session markers, centralized portal_selectors + TypedDict models, bounded retry+jitter on Cloud Vault HTTP, frontend paychecks_ui/ota_cloud split, MainActivity delegation + ScraperScripts.java, Playwright E2E Chromium smoke test, and ruff + Android Gradle CI gates.",
+  "release_notes": "Full repo letter-to-letter audit & dead code removal: zero unused imports/constants across Python & Java, wired portal_selectors.py across both scrapers, removed unreferenced static/logo.svg.",
   "github_repo": "solotreason/TvC",
   "ota_bundle_url": "https://github.com/solotreason/TvC/releases/latest/download/ota_bundle.zip",
   "apk_url": "https://github.com/solotreason/TvC/releases/latest/download/Timecard-Tracker.apk",
-  "apk_build": 2026123001,
-  "ota_sha256": "5938b82bf210f261a0a39de010c818e63af9035af3c178f02afae80b0840c957",
-  "apk_sha256": "3968f3304ebd0e43677c2ff9bc377c69c34288a0b7946a69b9ecdc552ff52a85"
+  "apk_build": 2026123002,
+  "ota_sha256": "d751d73b9ee910d0c44236dc645720b5c916d45ce920f088eef8184cb1a3c4cf",
+  "apk_sha256": "e895f87a251d35b1aa371699629f3a9dce658351acf06d8df44b12a2d69f8208"
 }

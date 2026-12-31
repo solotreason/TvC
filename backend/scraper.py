@@ -335,7 +335,7 @@ def _wait_for_timecard_with_bypass(page: Page, timeout_seconds: int = 180) -> bo
         # Check if Time Card Viewer wrapper is loaded (also check any newly opened SSO popup tab)
         try:
             for pg in open_pages:
-                if pg.locator(".timecard-wrapper").count() > 0:
+                if pg.locator(SEL.TIMECARD_WRAPPER).count() > 0:
                     return True
         except Exception:
             pass
@@ -346,16 +346,16 @@ def _wait_for_timecard_with_bypass(page: Page, timeout_seconds: int = 180) -> bo
             is_ms_login = "login.microsoftonline.com" in curr_url_l or "login.live.com" in curr_url_l
             if is_ms_login:
                 has_cred_input = False
-                for sel in ("#i0116", "#i0118", "input[name='loginfmt']", "input[type='password']", "input[name='otc']"):
+                for sel in SEL.MS_CRED_INPUTS:
                     loc = page.locator(sel)
                     if loc.count() > 0 and loc.first.is_visible():
                         has_cred_input = True
                         break
                 if not has_cred_input:
-                    kmsi_btn = page.locator("#idSIButton9")
+                    kmsi_btn = page.locator(SEL.MS_KMSI_YES_BTN)
                     has_kmsi_marker = (
-                        page.locator("#KmsiDescription").count() > 0
-                        or page.locator("#idBtn_Back").count() > 0
+                        page.locator(SEL.MS_KMSI_DESC).count() > 0
+                        or page.locator(SEL.MS_KMSI_BACK_BTN).count() > 0
                         or "stay signed in?" in (page.locator("body").inner_text().lower() if page.locator("body").count() > 0 else "")
                     )
                     if has_kmsi_marker and kmsi_btn.count() > 0 and kmsi_btn.first.is_visible():
@@ -612,11 +612,11 @@ def run_timecard_sync(
 
             # Wait for initial AJAX loader (#tcvLoader) to finish and shift rows to populate (event-driven, no fixed sleep)
             try:
-                page.wait_for_selector("#tcvLoader", state="hidden", timeout=8000)
+                page.wait_for_selector(SEL.TIMECARD_LOADER, state="hidden", timeout=8000)
             except Exception:
                 pass
             try:
-                page.wait_for_selector("tr.timecard-card", timeout=8000)
+                page.wait_for_selector(SEL.TIMECARD_CARD_ROW, timeout=8000)
             except Exception:
                 pass
 
@@ -869,7 +869,7 @@ def run_timecard_sync(
             expand_all_accordions_fast()
 
             # Parse initial week (fragment-only capture avoids serializing full page)
-            initial_html = _get_dom_fragment(page, ".timecard-wrapper")
+            initial_html = _get_dom_fragment(page, SEL.TIMECARD_WRAPPER)
             initial_parsed = parse_timecard_html(initial_html)
             new_audits = []
             option_day_alerts = []
@@ -968,12 +968,12 @@ def run_timecard_sync(
                 notify(90, "Time Off Viewer", "Fetching leave balances & Entitlement Bank...")
                 try:
                     _goto_with_retry(page, TIMEOFF_PORTAL_URL, timeout=30000, retries=1, notify_fn=notify, percent=90, stage="Time Off Viewer")
-                    page.wait_for_selector(".timeoff-wrapper", timeout=15000)
+                    page.wait_for_selector(SEL.TIMEOFF_WRAPPER, timeout=15000)
                     try:
-                        page.wait_for_selector("#toLoader, .loading-spinner", state="hidden", timeout=3000)
+                        page.wait_for_selector(SEL.TIMEOFF_LOADER, state="hidden", timeout=3000)
                     except Exception:
                         pass
-                    timeoff_html = _get_dom_fragment(page, ".timeoff-wrapper")
+                    timeoff_html = _get_dom_fragment(page, SEL.TIMEOFF_WRAPPER)
                     timeoff_data = parse_timeoff_html(timeoff_html)
                     option_day_alerts = upsert_entitlements(timeoff_data["entitlements"], profile=timeoff_data.get("profile")) or []
                     _mark_timeoff_synced()

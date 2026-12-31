@@ -10,6 +10,7 @@ from typing import Any, Callable, Dict, Optional
 
 from playwright.sync_api import BrowserContext, Page, Route, sync_playwright
 
+from . import portal_selectors as SEL
 from .database import (
     get_paycheck_ids_with_details,
     init_db,
@@ -75,7 +76,7 @@ def _run_dayforce_on_page(
             except Exception:
                 pass
         try:
-            kmsi = page.locator("#idSIButton9")
+            kmsi = page.locator(SEL.MS_KMSI_YES_BTN)
             if kmsi.count() > 0 and kmsi.first.is_visible():
                 kmsi.first.click()
                 time.sleep(1.0)
@@ -107,7 +108,7 @@ def _run_dayforce_on_page(
     )
 
     try:
-        page.wait_for_selector("#dgrid_0 .dgrid-row", timeout=8000)
+        page.wait_for_selector(SEL.DAYFORCE_GRID_ROW, timeout=8000)
     except Exception:
         try:
             page.evaluate("""
@@ -164,7 +165,7 @@ def _run_dayforce_on_page(
     else:
         notify(50, "Checking Latest Paycheck", "Scanning newest month on Dayforce...")
 
-    grid_html = dom_fragment_fn(page, "#dgrid_0")
+    grid_html = dom_fragment_fn(page, SEL.DAYFORCE_GRID_ROOT)
     statements = parse_dayforce_earnings_html(grid_html)
     upsert_paychecks(statements)
     notify(60, "Statements Loaded", f"Found {len(statements)} pay statements. Loading breakdowns...")
@@ -268,7 +269,7 @@ def _run_dayforce_on_page(
                 }
             """)
             try:
-                page.wait_for_selector("table.breakdown", timeout=6000)
+                page.wait_for_selector(SEL.DAYFORCE_SUMMARY_BREAKDOWN, timeout=6000)
             except Exception:
                 pass
             detail_parsed = parse_dayforce_statement_detail_html(
@@ -426,11 +427,11 @@ def _run_legacy_on_page(
     list_ready = False
     while time.time() < deadline:
         curr_url = (page.url or "").lower()
-        if page.locator("#tableBodyData tr.checkPayNumberRow").count() > 0:
+        if page.locator(SEL.LEGACY_CHECK_ROW).count() > 0:
             list_ready = True
             break
         try:
-            kmsi = page.locator("#idSIButton9")
+            kmsi = page.locator(SEL.MS_KMSI_YES_BTN)
             if kmsi.count() > 0 and kmsi.first.is_visible():
                 kmsi.first.click()
                 time.sleep(1.0)

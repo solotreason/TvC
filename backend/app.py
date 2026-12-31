@@ -2,7 +2,6 @@
 FastAPI application for Timecard Tracker & Time Off Auditor.
 Provides REST endpoints and serves the modern dashboard frontend.
 """
-import json
 import logging
 import os
 import re
@@ -18,7 +17,6 @@ from pydantic import BaseModel, Field
 logger = logging.getLogger("tvc.app")
 
 from .database import (
-    ARCHIVE_FILE,
     _merge_paycheck_records,
     _write_archive_vault_atomic,
     clear_all_data,
@@ -39,10 +37,7 @@ from .mongo_vault import sync_cloud_archive
 
 configure_logging()
 from .ota import (
-    DEFAULT_REPO as _DEFAULT_REPO,
-    GITHUB_REPO_RE as _GITHUB_REPO_RE,
     check_remote_ota_updates,
-    is_allowed_ota_url as _is_allowed_ota_url,
     load_version_metadata,
 )
 from .scraper import check_auth_status, launch_login_flow, logout_portal_session, run_timecard_sync

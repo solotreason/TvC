@@ -915,7 +915,7 @@ def _write_archive_vault_atomic(payload: Dict[str, Any]) -> None:
         fd = os.open(tmp_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as f:
-                json.dump(payload, f, indent=2)
+                json.dump(payload, f, separators=(",", ":"))
                 f.flush()
                 os.fsync(f.fileno())
         except Exception:

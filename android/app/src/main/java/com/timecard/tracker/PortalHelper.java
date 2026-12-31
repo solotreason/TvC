@@ -78,6 +78,27 @@ final class PortalHelper {
     static final String PREF_AUTH_SESSION_EXPIRED = "auth_session_expired_v1";
     static final String PREF_SESSION_EXPIRED_NOTIFIED = "session_expired_notified_v1";
     static final String PREF_SESSION_EXPIRED_STREAK = "session_expired_streak_v1";
+    static final String PREF_FG_SYNC_ACTIVE_UNTIL_MS = "fg_sync_active_until_ms_v1";
+
+    static void setForegroundSyncActive(Context context, boolean active) {
+        try {
+            long untilMs = active ? (System.currentTimeMillis() + 3L * 60L * 1000L) : 0L;
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .edit()
+                    .putLong(PREF_FG_SYNC_ACTIVE_UNTIL_MS, untilMs)
+                    .apply();
+        } catch (Exception ignored) {}
+    }
+
+    static boolean isForegroundSyncActive(Context context) {
+        try {
+            long untilMs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .getLong(PREF_FG_SYNC_ACTIVE_UNTIL_MS, 0L);
+            return untilMs > System.currentTimeMillis();
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
     static final String PREF_NOTIFIED_SIGNATURES = "notified_shift_signatures_v2";
     static final String PREF_LAST_NOTIF_KEY = "last_notif_dedup_key_v1";
     static final String PREF_LAST_NOTIF_BODY_HASH = "last_notif_body_hash_v1";

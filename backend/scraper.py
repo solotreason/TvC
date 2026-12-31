@@ -104,6 +104,21 @@ def _get_dom_fragment(page: Page, selector: str) -> str:
     return page.content()
 
 
+_FATAL_NETWORK_ERRORS = (
+    "ERR_INTERNET_DISCONNECTED",
+    "ERR_NAME_NOT_RESOLVED",
+    "ERR_NETWORK_CHANGED",
+    "ERR_ADDRESS_UNREACHABLE",
+    "ERR_CONNECTION_REFUSED",
+    "ERR_NETWORK_IO_SUSPENDED",
+)
+
+
+def _is_fatal_network_error(exc: Exception) -> bool:
+    txt = str(exc or "")
+    return any(tok in txt for tok in _FATAL_NETWORK_ERRORS)
+
+
 def _goto_with_retry(
     page: Page,
     url: str,
@@ -113,7 +128,7 @@ def _goto_with_retry(
     percent: int = 15,
     stage: str = "Connecting",
 ):
-    """Navigates to url with exponential backoff on transient network/timeout hiccups."""
+    """Navigates to url with exponential backoff on transient hiccups; fails fast when offline."""
     last_err: Optional[Exception] = None
     for attempt in range(retries + 1):
         try:
@@ -121,7 +136,7 @@ def _goto_with_retry(
             return
         except Exception as ex:
             last_err = ex
-            if attempt >= retries:
+            if _is_fatal_network_error(ex) or attempt >= retries:
                 raise
             if notify_fn:
                 notify_fn(percent, stage, f"Retrying connection ({attempt + 1}/{retries})...", False)
@@ -916,8 +931,15 @@ def run_timecard_sync(
             ]
             step_span = 55.0 / max(1, len(weeks_to_process))
             failed_weeks = 0
+            sync_deadline = time.time() + (150.0 if headless else 300.0)
+            network_dropped = False
 
             for idx, week_date in enumerate(weeks_to_process):
+                if time.time() > sync_deadline:
+                    logger.warning("Global sync deadline reached; stopping remaining weeks cleanly.")
+                    break
+                if network_dropped:
+                    break
                 current_percent = min(85, int(30 + (idx + 1) * step_span))
 
                 if week_date == week_summary.get("week_end_date"):
@@ -959,6 +981,11 @@ def run_timecard_sync(
                         week_ok = True
                         break
                     except Exception as ex:
+                        if _is_fatal_network_error(ex):
+                            failed_weeks += 1
+                            network_dropped = True
+                            logger.warning("Network disconnected during week %s; aborting remaining weeks.", week_date)
+                            break
                         if wk_attempt == 1:
                             failed_weeks += 1
                             logger.warning("Failed to process week %s: %s", week_date, _scrub_portal_url(ex))

@@ -551,6 +551,7 @@ function renderArchivedWeeksForMonth(yyyyMmOrAllYear, prebuiltEntries = null) {
   if (netEl) netEl.textContent = formatCurrency(totalNet);
 
   tbody.innerHTML = '';
+  const frag = document.createDocumentFragment();
   entriesInMonth.forEach(entry => {
     const w = entry.week;
     const p = entry.paycheck;
@@ -630,8 +631,9 @@ function renderArchivedWeeksForMonth(yyyyMmOrAllYear, prebuiltEntries = null) {
         openPaycheckModal(p, w);
       });
     }
-    tbody.appendChild(tr);
+    frag.appendChild(tr);
   });
+  tbody.appendChild(frag);
 }
 
 // openPaycheckModal is implemented in static/paychecks_ui.js

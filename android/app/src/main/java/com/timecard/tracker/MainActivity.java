@@ -2,6 +2,7 @@ package com.timecard.tracker;
 
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.content.ComponentCallbacks2;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
@@ -21,6 +22,7 @@ import android.view.Window;
 import android.view.WindowManager;
 import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
+import android.webkit.RenderProcessGoneDetail;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
@@ -72,8 +74,8 @@ public class MainActivity extends Activity {
     private static final String OTA_VERSION_FILENAME = "ota_version.json";
     private static final String PREFS_NAME = "tvc_prefs";
     private static final String PREF_KEY_GITHUB_REPO = "github_repo";
-    private static final long APP_BASE_BUILD = 2026123002L;
-    private static final String APP_BASE_VERSION = "2.27.1";
+    private static final long APP_BASE_BUILD = 2026123003L;
+    private static final String APP_BASE_VERSION = "2.28.0";
 
     private static final int MAX_ZIP_ENTRIES = 256;
     private static final long MAX_ZIP_TOTAL_BYTES = 50L * 1024L * 1024L;
@@ -386,6 +388,23 @@ public class MainActivity extends Activity {
                 }
                 return false;
             }
+
+            @Override
+            public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+                Log.w("TvC", "dashboardWebView render process gone (low memory); recreating activity cleanly.");
+                if (dashboardWebView != null) {
+                    try {
+                        ViewGroup parent = (ViewGroup) dashboardWebView.getParent();
+                        if (parent != null) parent.removeView(dashboardWebView);
+                        dashboardWebView.destroy();
+                    } catch (Exception ignored) {}
+                    dashboardWebView = null;
+                }
+                mainHandler.post(() -> {
+                    if (!isFinishing() && !isDestroyed()) recreate();
+                });
+                return true;
+            }
         });
 
         rootLayout.addView(dashboardWebView, new FrameLayout.LayoutParams(
@@ -493,6 +512,26 @@ public class MainActivity extends Activity {
             public void onPageCommitVisible(WebView view, String url) {
                 super.onPageCommitVisible(view, url);
                 updateOverlayVisibilityForUrl(view, url);
+            }
+
+            @Override
+            public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+                Log.w("TvC", "scraperWebView render process gone under low memory; aborting active scrape.");
+                if (isSyncRunning) {
+                    sendFinishToDashboard(false, "Background renderer restarted under low memory. Tap Sync to retry.", weeksSyncedCount, false);
+                }
+                if (scraperWebView != null) {
+                    try {
+                        ViewGroup parent = (ViewGroup) scraperWebView.getParent();
+                        if (parent != null) parent.removeView(scraperWebView);
+                        scraperWebView.destroy();
+                    } catch (Exception ignored) {}
+                    scraperWebView = null;
+                }
+                mainHandler.post(() -> {
+                    if (!isFinishing() && !isDestroyed()) recreate();
+                });
+                return true;
             }
 
             @Override
@@ -1207,6 +1246,7 @@ public class MainActivity extends Activity {
     private void sendFinishToDashboard(boolean success, String msg, int weeksSynced, boolean reqLogin) {
         syncGeneration++;
         isSyncRunning = false;
+        PortalHelper.setForegroundSyncActive(this, false);
         chainedFullSyncDoneMsg = null;
         chainedFullSyncCount = 0;
         isInteractiveLoginMode = false;
@@ -1897,6 +1937,7 @@ public class MainActivity extends Activity {
                         syncGeneration++;
                         final int gen = syncGeneration;
                         isSyncRunning = true;
+                PortalHelper.setForegroundSyncActive(MainActivity.this, true);
                         weeksSyncedCount = 0;
         weeksFailedCount = 0;
                         launchChainedDayforceSyncNow(gen, missingAnySnap);
@@ -3136,7 +3177,22 @@ public class MainActivity extends Activity {
     }
 
     @Override
+    public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW && !isSyncRunning && !isInteractiveLoginMode) {
+            if (scraperWebView != null) {
+                try {
+                    scraperWebView.stopLoading();
+                    scraperWebView.loadUrl("about:blank");
+                    scraperWebView.clearCache(false);
+                } catch (Exception ignored) {}
+            }
+        }
+    }
+
+    @Override
     protected void onDestroy() {
+        PortalHelper.setForegroundSyncActive(this, false);
         if (Build.VERSION.SDK_INT >= 33 && predictiveBackCallback != null) {
             try {
                 getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(predictiveBackCallback);
@@ -3300,6 +3356,7 @@ public class MainActivity extends Activity {
                 // so the portal's own timecard background never flashes.
                 final int gen = ++syncGeneration;
                 isSyncRunning = true;
+                PortalHelper.setForegroundSyncActive(MainActivity.this, true);
                 isInteractiveLoginMode = true;
                 requestedMaxWeeks = 0;
                 requestedSyncTimeoff = true;
@@ -3324,6 +3381,7 @@ public class MainActivity extends Activity {
             mainHandler.post(() -> {
                 final int gen = ++syncGeneration;
                 isSyncRunning = true;
+                PortalHelper.setForegroundSyncActive(MainActivity.this, true);
                 isInteractiveLoginMode = false;
                 requestedMaxWeeks = maxWeeks;
                 requestedSyncTimeoff = syncTimeoff;

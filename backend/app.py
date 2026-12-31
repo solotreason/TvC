@@ -505,7 +505,7 @@ class LogoutRequest(BaseModel):
 @app.post("/api/auth/logout")
 def logout_session(req: Optional[LogoutRequest] = None):
     """Logs out of portal session and optionally clears synced local data."""
-    if sync_in_progress:
+    if sync_in_progress or _cloud_sync_lock.locked():
         return JSONResponse(status_code=409, content={"message": "Cannot log out while a sync is in progress"})
     res = logout_portal_session()
     should_clear = True if req is None else req.clear_data
@@ -549,6 +549,8 @@ def _run_cloud_vault_sync_async():
     if not _cloud_sync_lock.acquire(blocking=False):
         return
     try:
+        if not check_auth_status().get("logged_in"):
+            return
         from .cloud_sync_client import get_cloud_sync_config, sync_with_cloud_vault
         if get_cloud_sync_config().get("configured"):
             c_res = sync_with_cloud_vault()

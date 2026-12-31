@@ -19,6 +19,7 @@ import android.os.Looper;
 import android.os.PowerManager;
 import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
+import android.webkit.RenderProcessGoneDetail;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
@@ -183,6 +184,11 @@ public class TimecardSyncJobService extends JobService {
         if (!hasValidatedNetwork()) {
             return false;
         }
+        if (PortalHelper.isForegroundSyncActive(this)) {
+            // Yield cleanly to active foreground MainActivity sync to avoid CookieManager/archive contention
+            mainHandler.post(() -> schedule(TimecardSyncJobService.this));
+            return false;
+        }
         if (!PortalHelper.checkCookiesLoggedIn(this)) {
             return false;
         }
@@ -329,6 +335,12 @@ public class TimecardSyncJobService extends JobService {
                     super.onPageFinished(view, url);
                     CookieManager.getInstance().flush();
                     PortalHelper.injectMicrosoftSecurityBypass(TimecardSyncJobService.this, view);
+                }
+
+                @Override
+                public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+                    finishJobCleanly(params, false);
+                    return true;
                 }
             });
 

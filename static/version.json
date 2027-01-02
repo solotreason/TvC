@@ -1,12 +1,12 @@
 {
-  "version": "2.28.0",
-  "build": 2026123003,
+  "version": "2.28.1",
+  "build": 2027010101,
   "min_apk_version": 1,
-  "release_notes": "Stress-case hardening: Android WebView onRenderProcessGone & onTrimMemory low-memory recovery, foreground/background sync collision guard, Desktop logout vs. async Cloud Vault lock, compact archive JSON + DocumentFragment batching, and Playwright offline fail-fast + global sync deadline.",
+  "release_notes": "Notify immediately when new APK or OTA updates drop: add lightweight closed-app background update check in TimecardSyncJobService (15m throttle, <1 KB, zero WebView), notify on both APK and OTA releases in MainActivity, and tighten onResume check to 3m.",
   "github_repo": "solotreason/TvC",
   "ota_bundle_url": "https://github.com/solotreason/TvC/releases/latest/download/ota_bundle.zip",
   "apk_url": "https://github.com/solotreason/TvC/releases/latest/download/Timecard-Tracker.apk",
-  "apk_build": 2026123003,
-  "ota_sha256": "91c328491b1c82430750bc3d4dcf6059c0ebcb91d2d8861bd3e4eb64da8d7796",
-  "apk_sha256": "b24199b82daa7687985c467c5d2bac7021630dd1a6573dc03e4157b9a16948a9"
+  "apk_build": 2027010101,
+  "ota_sha256": "07c81cac1a027a266df17e56efbcffdc33431289ec3ee7fb7aeb5457a8a1382d",
+  "apk_sha256": "42cfa2f57f423b2a7c5b755679112fb7c1b8aae82184b576dab69f74fb3337c3"
 }

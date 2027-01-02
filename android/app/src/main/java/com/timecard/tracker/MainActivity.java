@@ -74,8 +74,12 @@ public class MainActivity extends Activity {
     private static final String OTA_VERSION_FILENAME = "ota_version.json";
     private static final String PREFS_NAME = "tvc_prefs";
     private static final String PREF_KEY_GITHUB_REPO = "github_repo";
-    private static final long APP_BASE_BUILD = 2026123003L;
-    private static final String APP_BASE_VERSION = "2.28.0";
+    private static final long APP_BASE_BUILD = 2027010101L;
+    private static final String APP_BASE_VERSION = "2.28.1";
+
+    static long getAppBaseBuild() {
+        return APP_BASE_BUILD;
+    }
 
     private static final int MAX_ZIP_ENTRIES = 256;
     private static final long MAX_ZIP_TOTAL_BYTES = 50L * 1024L * 1024L;
@@ -573,7 +577,7 @@ public class MainActivity extends Activity {
             );
         }
         mainHandler.postDelayed(() -> handleNotificationIntent(getIntent()), 900);
-        mainHandler.postDelayed(() -> performOtaCheckAndDownload(false), 3500);
+        mainHandler.postDelayed(() -> performOtaCheckAndDownload(false), 1200);
     }
 
     @Override
@@ -984,6 +988,16 @@ public class MainActivity extends Activity {
                 JSONObject current = getCurrentOtaInfo();
                 long currentBuild = current.optLong("build", APP_BASE_BUILD);
 
+                // Immediately post Android notification whenever a new APK or OTA release is available
+                OtaUpdateManager.notifyIfNewUpdate(
+                        MainActivity.this,
+                        remoteVersion,
+                        remoteBuild,
+                        remoteApkBuild,
+                        currentBuild,
+                        APP_BASE_BUILD
+                );
+
                 // When a newer Native APK is available, skip redundant Web OTA download & reload:
                 // the APK already bundles the latest web UI, so present a single 1-tap APK install prompt.
                 if (apkUpdateAvailable || remoteBuild <= currentBuild) {
@@ -1009,21 +1023,6 @@ public class MainActivity extends Activity {
                             );
                             dashboardWebView.evaluateJavascript(js, null);
                         } else if (apkUpdateAvailable) {
-                            // Notify once per new APK build so user is alerted automatically without manual checking
-                            try {
-                                SharedPreferences upPrefs = getSharedPreferences(PortalHelper.PREFS_NAME, MODE_PRIVATE);
-                                long lastNotifiedBuild = upPrefs.getLong("notified_apk_update_build_v1", 0L);
-                                if (remoteApkBuild > lastNotifiedBuild) {
-                                    upPrefs.edit().putLong("notified_apk_update_build_v1", remoteApkBuild).apply();
-                                    PortalHelper.postShiftNotification(
-                                            MainActivity.this,
-                                            "TvC Update Available (v" + remoteVersion + ")",
-                                            "A new app update is ready. Tap to open TvC and install in 1 tap.",
-                                            "",
-                                            ""
-                                    );
-                                }
-                            } catch (Exception ignored) {}
                             String apkJs = String.format(
                                     Locale.US,
                                     "if(window.TimecardBridge && window.TimecardBridge.onApkUpdateAvailable){window.TimecardBridge.onApkUpdateAvailable({version:%s,apk_build:%d,local_apk_build:%d,apk_url:%s,notes:%s});}",
@@ -3155,9 +3154,9 @@ public class MainActivity extends Activity {
         super.onResume();
         TimecardSyncJobService.schedule(this);
         long nowMs = System.currentTimeMillis();
-        if (nowMs - lastAutoOtaCheckMs >= 15L * 60L * 1000L) {
+        if (nowMs - lastAutoOtaCheckMs >= 3L * 60L * 1000L) {
             lastAutoOtaCheckMs = nowMs;
-            mainHandler.postDelayed(() -> performOtaCheckAndDownload(false), 1800);
+            mainHandler.postDelayed(() -> performOtaCheckAndDownload(false), 1200);
         }
         if (pendingApkInstallAfterPermission) {
             pendingApkInstallAfterPermission = false;

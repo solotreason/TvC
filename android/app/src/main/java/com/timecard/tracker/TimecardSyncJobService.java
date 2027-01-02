@@ -184,6 +184,8 @@ public class TimecardSyncJobService extends JobService {
         if (!hasValidatedNetwork()) {
             return false;
         }
+        // Lightweight (<1 KB, zero-WebView) check for new GitHub releases even when app is closed
+        OtaUpdateManager.checkAndNotifyBackgroundUpdate(getApplicationContext(), MainActivity.getAppBaseBuild());
         if (PortalHelper.isForegroundSyncActive(this)) {
             // Yield cleanly to active foreground MainActivity sync to avoid CookieManager/archive contention
             mainHandler.post(() -> schedule(TimecardSyncJobService.this));
